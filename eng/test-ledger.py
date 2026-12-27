@@ -53,7 +53,7 @@ each method new since the nearest ancestor (every method, with none) gets introd
 "history-gap", and the file is written so the results can be read, with exit 1.
 
 existing-working-history, from git and GitHub alone; the archive is not needed to decide it. A run whose commit does not
-hold this script (git cat-file -e <sha>:eng/test-ledger.py) never wrote a ledger. With no verified ancestor, the build is
+hold this script (git ls-tree <sha> -- eng/test-ledger.py) never wrote a ledger. With no verified ancestor, the build is
 the first to keep a ledger when every listed ancestor run's commit predates the script and so does every first-parent
 ancestor of this build that no candidate names: the history of the work already merged is left as it is, so every
 method gets introduced null with introduced-unknown "existing-working-history" and no first-run, never this build's

@@ -1750,7 +1750,7 @@ jobs:
           artifacts: ${{ env.PROBE_FILTERED != 'true' && format('coverage-{0} evidence-{0}', matrix.rid) || format('evidence-{0}', matrix.rid) }}
 
   # The Rust quality gate per OS (rust/REQUIREMENTS.md F4 F5 F7 F8: format, lint with warnings as errors, tests with
-  # coverage >= 75%, custom rules R1-R12), on its own so it no longer lengthens the OS jobs, and with a narrow proof key
+  # coverage >= 75%, custom rules R1-R13), on its own so it no longer lengthens the OS jobs, and with a narrow proof key
   # (the rust-gate units in the plan). A run that misses its proof compiles from nothing (no build cache).
   rust-gate:
     needs: plan
@@ -1771,7 +1771,7 @@ jobs:
       - uses: ./.github/actions/install-pinned-rust
         with:
           checks: 'true'
-      - name: Rust gate — format, lint (warnings are errors), tests, coverage ≥ 75%, custom rules R1-R12 (rust/REQUIREMENTS.md F4 F5 F7 F8)
+      - name: Rust gate — format, lint (warnings are errors), tests, coverage ≥ 75%, custom rules R1-R13 (rust/REQUIREMENTS.md F4 F5 F7 F8)
         shell: bash
         env:
           DENICE_EXPECT_RID: ${{ matrix.rid }}  # names the per-crate coverage record, rust-coverage-<rid>.json
@@ -2114,6 +2114,8 @@ jobs:
   # out this run's test history before the build needs it, reading the Azure archive read-only only for a lost ledger.
   # It is called by its remote reference so a pull request's code never runs with its identity.
   prepare:
+    # A probe (workflow_dispatch) builds a temporary branch with no push history and no gate; its record names no ledger.
+    if: github.event_name != 'workflow_dispatch'
     uses: denice-aios/denice/.github/workflows/ci-prepare.yml@working
     permissions:
       contents: read
@@ -2125,7 +2127,7 @@ jobs:
   # It has no Azure identity. A history it cannot complete fails it: a remaining gap is never dated or waived.
   ledger:
     needs: [prepare, plan, work-check, version, macos, windows, linux, target-tests, rust-gate]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -2133,7 +2135,6 @@ jobs:
       actions: read              # this run's artifacts and the work-check record (the ledger's source facts)
     env:
       GH_TOKEN: ${{ github.token }}
-      LEDGER: ${{ runner.temp }}/test-ledger
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -2166,14 +2167,14 @@ jobs:
           while IFS= read -r results; do
             args+=(--results "$results")
           done < <(find "$inputs" \( -name 'tests-*.json' -o -name 'rust-tests-*.json' \) | sort)
-          mkdir -p "$LEDGER"
-          python3 -IB eng/test-ledger.py build "${args[@]}" --recovered --out "$LEDGER/test-ledger.json"
+          mkdir -p "$RUNNER_TEMP/test-ledger"
+          python3 -IB eng/test-ledger.py build "${args[@]}" --recovered --out "$RUNNER_TEMP/test-ledger/test-ledger.json"
       - name: Keep the test ledger for the release and the record
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-ledger
-          path: ${{ env.LEDGER }}
+          path: ${{ runner.temp }}/test-ledger
           if-no-files-found: warn
           retention-days: 90
 
@@ -2584,6 +2585,7 @@ jobs:
           python3 -IB eng/test-test-results.py
           python3 -IB eng/test-test-catalogs.py
           python3 -IB eng/test-test-ledger.py
+          python3 -IB eng/test-ledger-history.py
           python3 -IB eng/test-rust-test-monikers.py
           python3 -IB eng/test-rust-test-results.py
           python3 -IB eng/test-check-recording.py
@@ -2915,6 +2917,10 @@ jobs:
           CERTS=(); TRUST=()
           if [ "$DENICE_MACOS_SIGNING" = test ]; then CERTS+=(denice-macos-public.cer); TRUST+=(trust-cert.sh); fi
           if [ "$DENICE_WINDOWS_SIGNING" = test ]; then CERTS+=(denice-windows-public.cer); TRUST+=(trust-cert.ps1); fi
+          # Each target's Rust test results, exactly the files the signed release record lists (none until the Rust
+          # gate runs its tests under nextest and its CI units are marked tests: true).
+          RUST_TESTS=()
+          while IFS= read -r file; do RUST_TESTS+=("$file"); done < <(jq -r '(.rust_tests // {}) | .[] | .file' release-record.json)
           {
             printf 'Channel: %s\n\n' "$CHANNEL_LINE"
             if [ "$DENICE_MACOS_SIGNING" = test ] && [ "$DENICE_WINDOWS_SIGNING" = test ]; then
@@ -2956,7 +2962,8 @@ jobs:
             coverage-*.json \
             rust-coverage-*.json \
             tests-*.json \
-            rust-tests-*.json \
+            test-ledger.json \
+            ${RUST_TESTS[@]+"${RUST_TESTS[@]}"} \
             ${CERTS[@]+"${CERTS[@]}"} \
             ${TRUST[@]+"${TRUST[@]}"}
 

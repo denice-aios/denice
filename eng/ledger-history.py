@@ -67,7 +67,7 @@ names, and git says its commit is an ancestor of this build's commit (git merge-
 an ancestor is refused however new it is. The nearest is the verified candidate whose commit every other verified
 commit is an ancestor of, the newest attempt on that commit.
 
-The gap and the first ledger (choose). A run whose commit does not hold eng/test-ledger.py (git cat-file -e), the
+The gap and the first ledger (choose). A run whose commit does not hold eng/test-ledger.py (git ls-tree <sha> -- <path>), the
 script that writes ledgers, never wrote one. A lost ledger is a gap only between the nearest ancestor and HEAD. With no
 nearest, a listed ancestor run that holds the script and left no readable ledger is a gap of its attempt, and HEAD's
 first-parent ancestors that hold the script and that no candidate names are a gap of commits when they are older than
@@ -258,13 +258,16 @@ def shallow(git):
 
 
 def tool_check(git):
-    """has_tool(commit): whether the commit holds this script, eng/test-ledger.py (git cat-file -e <sha>:<path>), so its
-    run could have written a ledger; None when the clone does not hold the commit at all, which is a gap, never "no
-    tool"."""
+    """has_tool(commit): whether the commit holds this script, eng/test-ledger.py, so its run could have written a ledger;
+    None when the clone does not hold the commit at all, which is a gap, never "no tool". The path is resolved through
+    the commit's trees only (git ls-tree --name-only <sha> -- <path>), never the file's contents, so a clone made without
+    file contents (--filter=blob:none) answers locally and never fetches anything lazily (git rev-parse --verify and
+    git cat-file -e both need the file's contents there)."""
     def has_tool(commit):
         if git_answer(git, "cat-file", "-e", f"{commit}^{{commit}}")[0] != 0:
             return None
-        return git_answer(git, "cat-file", "-e", f"{commit}:{TOOL}")[0] == 0
+        code, listed = git_answer(git, "ls-tree", "--name-only", commit, "--", TOOL)
+        return code == 0 and listed == TOOL
     return has_tool
 
 

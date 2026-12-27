@@ -504,6 +504,35 @@ class MissingRunHistory(unittest.TestCase):
                          "GitHub lists no run at all: nothing is known to be complete")
 
 
+class BloblessClone(unittest.TestCase):
+    """Prepare and the ledger job check out without file contents (filter: blob:none): whether a commit holds the ledger
+    tool is read from its trees, so git never fetches a file's contents lazily (GIT_NO_LAZY_FETCH refuses any)."""
+
+    def test_the_tools_presence_is_read_from_trees_without_fetching_contents(self):
+        with tempfile.TemporaryDirectory() as root:
+            source, clone = Path(root, "source"), Path(root, "clone")
+            git = lambda where, *args: subprocess.run(["git", "-C", str(where), *args], check=True, capture_output=True,
+                                                      text=True).stdout.strip()
+            subprocess.run(["git", "init", "-q", str(source)], check=True)
+            git(source, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "before")
+            before = git(source, "rev-parse", "HEAD")
+            (source / "eng").mkdir()
+            (source / history.TOOL).write_text("# the tool\n")
+            git(source, "add", ".")
+            git(source, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "tool")
+            after = git(source, "rev-parse", "HEAD")
+            git(source, "config", "uploadpack.allowFilter", "true")
+            subprocess.run(["git", "clone", "-q", "--no-checkout", "--filter=blob:none", source.as_uri(), str(clone)],
+                           check=True)
+            with unittest.mock.patch.dict(os.environ, {"GIT_NO_LAZY_FETCH": "1"}):
+                has_tool = history.tool_check(clone)
+                self.assertIs(has_tool(after), True)
+                self.assertIs(has_tool(before), False)
+                self.assertIsNone(has_tool("1" * 40), "a commit the clone does not hold is a gap, never 'no tool'")
+            self.assertEqual(git(clone, "cat-file", "--batch-all-objects", "--batch-check=%(objecttype)").split().count("blob"),
+                             0, "no file contents were fetched")
+
+
 class Commands(unittest.TestCase):
     """history and fetch as Prepare runs them: separate processes, with the fake gh and az first on PATH."""
 
