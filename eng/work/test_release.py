@@ -359,6 +359,24 @@ class Record(unittest.TestCase):
         self.assertEqual(document["tests"]["win-x64"]["origin"], {"run": 51100000000, "attempt": 2, "sha": "f" * 40})
         self.assertEqual(document["tests"]["linux-arm64"]["origin"]["run"], RUN)
 
+    def test_a_reused_result_whose_origin_names_no_attempt_or_full_commit_fails(self):
+        """A published result must name the run, attempt and full commit that produced it; an origin.json with a null,
+        missing or invalid attempt, or no full commit, fails the release before anything is written."""
+        found = release.release_targets()
+        for name, written, wanted in (
+                ("null attempt", {"run": 51100000000, "attempt": None, "sha": "f" * 40}, "names no attempt"),
+                ("no attempt key", {"run": 51100000000, "sha": "f" * 40}, "is not an origin.json of run, attempt and sha"),
+                ("attempt zero", {"run": 51100000000, "attempt": 0, "sha": "f" * 40}, "names no attempt: 0"),
+                ("null commit", {"run": 51100000000, "attempt": 2, "sha": None}, "names no full commit: None"),
+                ("short commit", {"run": 51100000000, "attempt": 2, "sha": "abc1234"}, "names no full commit: 'abc1234'")):
+            with self.subTest(name), History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
+                (evidence.evidence / found.tests["win-x64"] / "origin.json").write_text(json.dumps(written))
+                code, out, document = record(history, alpha(history, *tabs()), "fast", "0.2.104-internal", evidence)
+                self.assertNotEqual(code, 0, out)
+                self.assertIn(wanted, out)
+                self.assertIsNone(document, "no record is written")
+                self.assertFalse((evidence.dist / release.RECORD).exists())
+
     def test_the_test_ledger_is_required_with_its_origin(self):
         """The ledger goes into the release record the way the test results do: required, copied for publishing, with
         the run that produced it; a ledger restored from an earlier run keeps that run and must be that run's commit's."""

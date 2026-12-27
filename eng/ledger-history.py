@@ -201,6 +201,18 @@ def origin(run, attempt, sha):
     return {"run": run, "attempt": attempt, "sha": sha}
 
 
+def verified_origin(found):
+    """The origin a published record may carry: a run, an attempt and a full commit, each recorded. A release refuses
+    any result whose producer it cannot name exactly ("If signing or verification fails, or any required file is
+    missing, fail the run"); origin() keeps reading an attempt or commit that was not recorded, for history only."""
+    found = origin(found.get("run"), found.get("attempt"), found.get("sha"))
+    if found["attempt"] is None:
+        raise Refused(f"an origin of run {found['run']} names no attempt")
+    if not isinstance(found["sha"], str) or not COMMIT.fullmatch(found["sha"]):
+        raise Refused(f"an origin of run {found['run']} attempt {found['attempt']} names no full commit: {found['sha']!r}")
+    return found
+
+
 def read_origin(folder):
     """The origin.json in the folder (an artifact restored from an earlier run, or a reused test project), or None when
     there is none; Refused when it is not {run, attempt, sha}."""
