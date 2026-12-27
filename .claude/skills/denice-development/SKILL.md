@@ -127,6 +127,7 @@ Where a correction goes depends on how far the work has come. Using the spec's e
 | The Task is still on the Feature branch | Revise it in place on the branch; keep the Task. |
 | The Task merged into working and the Feature is still in progress | A new Task under the same Feature, with `corrects: [<task>]`. The merged Task stays closed and its record is kept. |
 | The Feature has its `/denice development` comment | A new top-level Feature with `corrects: [<feature>]`, even when only one Task's code changes. The original requirements stay locked. |
+| The Bug has its `/denice completed` comment | A new Bug with `corrects: [<bug>]`. A Task or Feature that corrects a completed Bug fails the validator. |
 
 - A Feature reaches Development when all its required work has merged into working and the required checks pass; CI then posts the `/denice development` comment, and the Feature's completed requirements are locked (`lock-at-development`). A published Alpha release already counts as shipped.
 - An edit to a locked requirement fails the validator; open a new Feature that corrects the old one instead.

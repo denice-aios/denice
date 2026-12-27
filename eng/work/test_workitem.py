@@ -680,6 +680,17 @@ class Corrections(unittest.TestCase):
         blocks[491] = {"corrects": 411}
         self.assertEqual(workitem.corrected_by(411, blocks), [412, 490], "a \"corrects:\" that is not a list names nothing")
 
+    def test_a_completed_bug_is_corrected_only_by_a_new_bug(self):
+        """A completed Bug (it has its completion record) is corrected by a new Bug, as a locked Feature is by a new
+        Feature; a Task or a Feature naming it in "corrects:" is refused."""
+        self.arrange(locked=False)
+        self.add(issue(450, "Bug", BUG), record=True)
+        self.assertEqual(self.problems(issue(451, "Bug", BUG + "corrects: [450]\n")), [])
+        for item in (self.task_412("corrects: [450]\n"), self.feature_490("[450]")):
+            with self.subTest(type=item.type):
+                self.assertEqual(self.problems(item), [f"#{item.number}: #450 is a completed Bug; only a new Bug can "
+                                                       "correct it. Open one with \"corrects: [450]\"."])
+
 
 class SeparateTaskPullRequest(unittest.TestCase):
     """Section 4.2: a separate Task pull request's dated request and prior approval (requirement task-pr-exception).

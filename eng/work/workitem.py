@@ -307,12 +307,14 @@ def correction_problems(issue, block, lookup, people, trusted=lambda run, commit
     Tasks. Link the new Feature to the original Feature ... If the parent Feature is still in progress and a completed
     Task has already merged into working, create a new Task under that same Feature. Link it to the locked Task").
     `lookup(number)` gives an issue, or None when there is no such issue; a Feature is locked once it has its
-    Development record (records). Refused: a Task under a locked Feature that is neither completed nor cancelled (new
-    work on locked work); a "corrects:" entry naming no issue or the issue itself; a Task correcting anything but a Task
-    of its own parent Feature; an issue other than a Feature correcting a locked Feature or one of its Tasks; a Feature
-    correcting a Feature, or a Task of a Feature, that is not locked (the correction is a Task under that open Feature:
-    "If saving the order proves faulty, add a correction Task to that open Feature"); and a Feature correcting a Task of
-    a locked Feature without linking that Feature."""
+    Development record, and a Bug is completed once it has its completion record (records). Refused: a Task under a
+    locked Feature that is neither completed nor cancelled (new work on locked work); a "corrects:" entry naming no
+    issue or the issue itself; a Task or Feature correcting a completed Bug (completed work is corrected by a new item
+    of its own type, so a completed Bug only by a new Bug); a Task correcting anything but a Task of its own parent
+    Feature; an issue other than a Feature correcting a locked Feature or one of its Tasks; a Feature correcting a
+    Feature, or a Task of a Feature, that is not locked (the correction is a Task under that open Feature: "If saving
+    the order proves faulty, add a correction Task to that open Feature"); and a Feature correcting a Task of a locked
+    Feature without linking that Feature."""
     n = f"#{issue.number}"
     problems = []
 
@@ -342,7 +344,10 @@ def correction_problems(issue, block, lookup, people, trusted=lambda run, commit
             problems.append(f"{n}: \"corrects:\" names #{number}, which is not an issue. Correct the number.")
             continue
         feature = feature_of(target)
-        if issue.type == "Task":
+        if target.type == "Bug" and issue.type in ("Task", "Feature") and records(target, trusted):
+            problems.append(f"{n}: #{number} is a completed Bug; only a new Bug can correct it. Open one with "
+                            f"\"corrects: [{number}]\".")
+        elif issue.type == "Task":
             same_parent = (target.type == "Task" and target.parent is not None and issue.parent is not None
                            and target.parent.number == issue.parent.number)
             if not same_parent:
