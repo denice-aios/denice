@@ -104,8 +104,34 @@ def task_pr_approval(task, people, opened_at):
     """The problems with a separate Task pull request's prior approval (requirement task-pr-exception): a request
     comment on the Task carrying the exact justification as JSON, and the developer's
     `/denice approve task-pr <request comment id> sha256:<hash>` posted before the pull request opened. An edited or
-    deleted request or approval does not count, and an approval for one Task never covers another."""
+    deleted request or approval does not count, and an approval for one Task never covers another. Every approval is
+    read: one valid approval is enough, so an older approval for a former parent never blocks a newer valid one. With
+    none valid, the most recent approval's problem is reported."""
     n = f"#{task.number}"
+    requests = _task_requests(task)
+    parent = task.parent.number if task.parent else None
+    problems = []
+    for comment in task.comments:
+        match = TASK_APPROVE.match(comment.body.strip())
+        if not match or comment.author not in people or comment.edited:
+            continue
+        request_id, digest = int(match.group(1)), match.group(2)
+        if request_id not in requests or requests[request_id][0] != digest:
+            continue
+        _, requested_at, requested_parent = requests[request_id]
+        problem = _approval_problem(n, requested_at, requested_parent, parent, comment.created, opened_at)
+        if problem is None:
+            return []
+        problems.append(problem)
+    if problems:
+        return problems[-1:]
+    return [f"{n} is a Task delivered in its own pull request, and {n} has no approval of a separate Task pull request "
+            "from a human developer dated before the pull request opened. Close this pull request and deliver "
+            f"{n} in its Feature's pull request, or obtain approval first and open a new pull request."]
+
+
+def _task_requests(task):
+    """The Task's unedited request comments for itself, by comment id: (justification hash, posted at, parent)."""
     requests = {}
     for comment in task.comments:
         match = TASK_REQUEST.match(comment.body.strip())
@@ -117,32 +143,25 @@ def task_pr_approval(task, people, opened_at):
             continue
         if not comment.edited and data.get("issue") == task.number and isinstance(data.get("justification"), str):
             requests[comment.id] = (workitem.fingerprint(match.group(1)), comment.created, data.get("parent"))
-    parent = task.parent.number if task.parent else None
-    for comment in task.comments:
-        match = TASK_APPROVE.match(comment.body.strip())
-        if not match or comment.author not in people or comment.edited:
-            continue
-        request_id, digest = int(match.group(1)), match.group(2)
-        if request_id not in requests or requests[request_id][0] != digest:
-            continue
-        _, requested_at, requested_parent = requests[request_id]
-        # Spec 4.2: "Record the Task, its parent and the exact justification in a dated request ... Check the author,
-        # Task, request hash and timestamps."
-        if not requested_at < comment.created:
-            return [f"{n}: the approval of a separate pull request is not later than the request it names. The "
-                    "developer approves a request after it is posted; post the request again and get it approved."]
-        if requested_parent != parent:
-            return [f"{n}: the approved request names parent Feature {_number(requested_parent)}, but {n}'s parent is "
-                    f"now {_number(parent)}. Post a new request for this parent and get it approved before opening the "
-                    "pull request."]
-        if comment.created >= opened_at:
-            return [f"{n}: the approval of a separate pull request was posted after the pull request opened. The "
-                    "developer approves the justification before the pull request is opened; close this one and open a "
-                    "new pull request."]
-        return []
-    return [f"{n} is a Task delivered in its own pull request, and {n} has no approval of a separate Task pull request "
-            "from a human developer dated before the pull request opened. Close this pull request and deliver "
-            f"{n} in its Feature's pull request, or obtain approval first and open a new pull request."]
+    return requests
+
+
+def _approval_problem(n, requested_at, requested_parent, parent, approved_at, opened_at):
+    """Why one approval of a matching request does not count, or None when it does."""
+    # Spec 4.2: "Record the Task, its parent and the exact justification in a dated request ... Check the author,
+    # Task, request hash and timestamps."
+    if not requested_at < approved_at:
+        return (f"{n}: the approval of a separate pull request is not later than the request it names. The "
+                "developer approves a request after it is posted; post the request again and get it approved.")
+    if requested_parent != parent:
+        return (f"{n}: the approved request names parent Feature {_number(requested_parent)}, but {n}'s parent is "
+                f"now {_number(parent)}. Post a new request for this parent and get it approved before opening the "
+                "pull request.")
+    if approved_at >= opened_at:
+        return (f"{n}: the approval of a separate pull request was posted after the pull request opened. The "
+                "developer approves the justification before the pull request is opened; close this one and open a "
+                "new pull request.")
+    return None
 
 
 def _number(value):
