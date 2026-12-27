@@ -27,7 +27,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-import unittest.mock
 
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / "test-ledger.py"
@@ -35,14 +34,15 @@ FIXTURE = HERE / "fixtures/test-ledger"
 _spec = importlib.util.spec_from_file_location("test_ledger", SCRIPT)
 ledger = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ledger)
+_spec = importlib.util.spec_from_file_location("test_ledger_history", HERE / "test-ledger-history.py")
+story = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(story)
 _spec = importlib.util.spec_from_file_location("rust_test_monikers", HERE / "rust-test-monikers.py")
 rust_test_monikers = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(rust_test_monikers)
 
 TARGETS = ("linux-x64", "win-x64")
-RUNS = {"P": 50, "A": 100, "B": 200, "C": 300, "D": 400, "E": 500, "X": 999}
-DATES = {"P": "2026-12-20T09:00:00Z", "A": "2026-12-21T09:00:00Z", "B": "2026-12-22T09:00:00Z", "C": "2026-12-23T09:00:00Z",
-         "D": "2026-12-25T09:00:00Z", "E": "2026-12-26T15:00:00Z", "X": "2026-12-26T09:00:00Z"}
+RUNS, DATES = story.RUNS, story.DATES
 WORK = {"P": [], "A": [], "B": [{"pr": 308, "issue": 410, "role": "completes", "requirements": ["tabs-r3"]}],
         "C": [{"pr": 309, "issue": 411, "role": "contributes", "requirements": []}],
         "D": [{"pr": 312, "issue": 410, "role": "contributes", "requirements": ["tabs-r4"]}], "E": [], "X": []}
@@ -60,42 +60,8 @@ NUL = "hosting::tests::nul_in_an_argument_is_refused"
 NO_ARCHIVED_LEDGER = {"runs": [], "schema": 1, "source": "archive"}
 
 
-class History:
-    """A git repository holding the story's commits, each made at a fixed time so its hash never changes."""
-
-    def __init__(self):
-        self.root = Path(tempfile.mkdtemp())
-        self.git_dir = self.root / "repo"
-        self.git_dir.mkdir()
-        self.git("init", "-q", "-b", "working")
-        self.commits = {}
-        # P is the history before the ledger existed; A is where eng/test-ledger.py lands.
-        self.commit("P", {"tests/Denice.Tests/Denice.Tests.csproj": "<Project />\n",
-                          "tests/Denice.Runtime.Tests/Denice.Runtime.Tests.csproj": "<Project />\n"})
-        self.commit("A", {ledger.TOOL: "# the test ledger\n"})
-        for name in "BCD":
-            self.commit(name, {f"{name}.txt": name})
-        self.git("checkout", "-q", "-b", "side", self.commits["A"])
-        self.commit("X", {"X.txt": "X"})
-        self.git("checkout", "-q", "working")
-        self.commit("E", {"E.txt": "E"})
-        self.work = self.root / "work"
-        self.work.mkdir()
-
-    def git(self, *arguments):
-        env = dict(os.environ, GIT_AUTHOR_NAME="Ledger Test", GIT_AUTHOR_EMAIL="ledger@example.invalid",
-                   GIT_COMMITTER_NAME="Ledger Test", GIT_COMMITTER_EMAIL="ledger@example.invalid",
-                   GIT_AUTHOR_DATE="2026-12-20T00:00:00Z", GIT_COMMITTER_DATE="2026-12-20T00:00:00Z", GIT_CONFIG_GLOBAL="/dev/null")
-        return subprocess.run(["git", "-C", str(self.git_dir), *arguments], capture_output=True, text=True, check=True,
-                              env=env).stdout.strip()
-
-    def commit(self, name, files):
-        for path, text in files.items():
-            (self.git_dir / path).parent.mkdir(parents=True, exist_ok=True)
-            (self.git_dir / path).write_text(text)
-        self.git("add", "-A")
-        self.git("commit", "-q", "-m", name)
-        self.commits[name] = self.git("rev-parse", "HEAD")
+class History(story.Story):
+    """The story's git history (eng/test-ledger-history.py Story), with each build's run record and its ledger build."""
 
     def record(self, name, attempt=1, run=None, **changes):
         """The build's ci-record.json, its run and source parts as eng/ci-record.py writes them; `run` gives another run
@@ -108,19 +74,15 @@ class History:
                                     "source": source}))
         return path
 
-    def candidate(self, name, attempt=1, status=ledger.READABLE, path=None, reason=None):
-        return {"attempt": attempt, "commit": self.commits[name], "created": DATES[name],
-                "ledger": str(path or self.work / f"ledger-{name}-{attempt}.json") if status == ledger.READABLE else None,
-                "reason": reason, "run": RUNS[name], "status": status}
-
     def build(self, name, candidates=(), attempt=1, recovered=False, catalogs=None, results=None, record=None,
-              out=None, monikers=True, archive=NO_ARCHIVED_LEDGER, rust_list=None, git=None, gaps=None):
+              out=None, monikers=True, archive=NO_ARCHIVED_LEDGER, rust_list=None, git=None, gaps=None, oldest=None):
         """Runs `build` for one of the story's builds; (exit code, ledger or None, error output). monikers is True for
         the fixture workspace's report, a path for another report, or False for none; rust_list replaces the build's
-        own nextest list."""
+        own nextest list; oldest names the build of the oldest push run GitHub still lists."""
         files = FIXTURE / name
         listing = self.work / f"candidates-{name}-{attempt}.json"
-        listing.write_text(json.dumps({"branch": "working", "head": self.commits[name], "runs": list(candidates), "schema": 1}))
+        listing.write_text(json.dumps({"branch": "working", "head": self.commits[name], "runs": list(candidates), "schema": 1,
+                                       "oldest": {"commit": self.commits[oldest], "run": RUNS[oldest]} if oldest else None}))
         out = out or self.work / f"ledger-{name}-{attempt}.json"
         if out.exists():
             out.unlink()  # a build that writes nothing must not show an earlier build's file
@@ -170,11 +132,6 @@ class History:
         return {"attempt": attempt, "commit": self.commits[name], "date": DATES[name], "pr": PRS.get(name),
                 "run": RUNS[name], "work": WORK[name]}
 
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *failure):
-        shutil.rmtree(self.root)
 
 
 def test(document, project, method):
@@ -204,8 +161,6 @@ class FirstLedger(unittest.TestCase):
             code, document, err = history.build("A", [history.candidate("P", status=ledger.LOST, reason="expired")],
                                                 record=record, archive=None)
         self.assertEqual((code, document["history"], document["commit"]), (0, ledger.EXISTING, merge), err)
-        self.assertEqual(ledger.base_branch({"GITHUB_EVENT_NAME": "pull_request", "GITHUB_BASE_REF": "working",
-                                             "GITHUB_REF_NAME": "500/merge"}), "working")
 
     def test_an_earlier_attempt_of_the_same_commit_without_a_ledger_hides_nothing(self):
         with History() as history:
@@ -236,7 +191,7 @@ class FirstLedger(unittest.TestCase):
             commit_a = history.commits["A"]
             self.assertEqual((code, document), (3, None), err)
             self.assertIn(f"GAP commits count=1 nearest={commit_a} :: 1 first-parent ancestors of this build hold "
-                          "eng/test-ledger.py and GitHub lists no run for them", err)
+                          "eng/test-ledger.py, GitHub lists no run for them", err)
             self.assertEqual(ledger.read_gaps(gaps), ([], [commit_a]))
             code, document, err = history.build("B", archive=archived, recovered=True)
         self.assertEqual(code, 1, err)
@@ -532,34 +487,16 @@ class Gaps(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(document["history"], "ancestor")
 
-    def test_a_shallow_clone_that_cannot_place_a_candidate_is_a_gap(self):
-        candidates = [{"attempt": 1, "commit": "a" * 40, "ledger": None, "run": 1, "status": ledger.LOST},
-                      {"attempt": 1, "commit": "b" * 40, "ledger": None, "run": 2, "status": ledger.NO_LEDGER}]
-        nearest, refused, _, gaps = ledger.choose(candidates, "c" * 40, (3, 1), lambda ancestor, descendant: None,
-                                                  lambda commit: True, lambda head: ([], "root"))
-        self.assertEqual((nearest, refused), (None, []))
-        self.assertEqual([piece["kind"] for piece in gaps], [ledger.GAP_HISTORY] * 2)
-        self.assertIn("the shallow clone cannot tell whether", gaps[0]["text"])
-
     def test_a_commit_missing_from_a_shallow_clone_is_a_gap_never_no_tool(self):
         with History() as history:
             history.chain("D")
             clone = history.root / "shallow"
             history.git("clone", "-q", "--depth", "1", "--branch", "working", f"file://{history.git_dir}", str(clone))
-            has_tool = ledger.tool_check(clone)
-            self.assertIsNone(has_tool(history.commits["C"]), "not in the clone: unknown, never False")
-            self.assertTrue(has_tool(history.commits["E"]))
             code, document, err = history.build("E", [history.candidate("D", status=ledger.LOST, reason="expired")],
                                                 git=clone, archive=None)
         self.assertEqual((code, document), (3, None), err)
         self.assertIn("the shallow clone cannot tell whether", err)
-        nearest, _, _, gaps = ledger.choose([{"attempt": 1, "commit": "c" * 40, "ledger": None, "run": 1,
-                                              "status": ledger.LOST}], "d" * 40, (2, 1),
-                                             lambda ancestor, descendant: True, lambda commit: None,
-                                             lambda head: (["c" * 40], "root"))
-        self.assertEqual(nearest, None)
-        self.assertEqual(gaps, [ledger.gap(ledger.GAP_HISTORY, f"the clone does not hold {'c' * 40} (run 1 attempt 1), so it "
-                                           "cannot tell whether that run wrote a ledger: fetch the history")])
+
 
     def test_expired_history_is_recovered_from_the_archive_or_left_a_gap(self):
         """Every ledger since the script landed has expired on GitHub: a gap, never a first ledger."""
@@ -683,48 +620,40 @@ class CommitWalk(unittest.TestCase):
         self.assertEqual((code, document["history"]), (1, ledger.GAP), err)
         self.assertIn("first-parent ancestors of this build hold eng/test-ledger.py", document["gaps"][0])
 
-    def test_the_walk_stops_at_the_last_run_github_lists(self):
+    def test_a_listed_run_is_left_to_its_attempt_and_the_rest_are_walked(self):
         with History() as history:
             history.chain("C")
             gaps = history.work / "gaps.json"
             lost_b = history.candidate("B", status=ledger.LOST, reason="ci-record-1 has expired")
             code, _, err = history.build("D", [lost_b], archive=None, gaps=gaps)
             self.assertEqual(code, 3, err)
-            self.assertEqual(ledger.read_gaps(gaps), ([(200, 1)], [history.commits["C"]]))
+            self.assertEqual(ledger.read_gaps(gaps), ([(200, 1)], [history.commits["C"], history.commits["A"]]))
 
-    def test_the_walk_follows_first_parents_and_is_bounded(self):
+    def test_no_build_at_c_while_githubs_listing_is_complete_gives_d_the_date(self):
+        """B has a ledger and GitHub lists push runs back to A's, none at C: no build ran at C, so a test C added is
+        first held by D, and D's date is the right one."""
         with History() as history:
-            commits = [history.commits[name] for name in "CBAP"]
-            self.assertEqual(ledger.first_parent_walk(history.git_dir)(history.commits["D"]), (commits, "root"))
-            self.assertEqual(ledger.first_parent_walk(history.git_dir, cap=2)(history.commits["D"]), (commits[:2], "cap"))
-        pieces = ledger.unlisted_commits("d" * 40, set(), lambda commit: True, lambda head: (["c" * 40, "b" * 40], "cap"))
-        self.assertEqual([(piece["kind"], piece.get("commits")) for piece in pieces],
-                         [(ledger.GAP_COMMITS, ["c" * 40, "b" * 40]), (ledger.GAP_HISTORY, None)])
-        self.assertIn(f"the {ledger.WALK_CAP} nearest first-parent ancestors", pieces[1]["text"])
+            history.chain("B")
+            code, document, err = history.build("D", [history.candidate("B")], oldest="A")
+            facts_d = history.facts("D")
+        self.assertEqual((document["history"], document["ancestor"]["run"], document["gaps"]), ("ancestor", 200, []))
+        self.assertEqual(test(document, P, REUSED)["introduced"], facts_d, "added at C, first built at D")
+        # D's rename of the name C gave its test finds no former test: no build ever recorded that name.
+        self.assertEqual(code, 1, err)
+        self.assertIn("names RenamedFrom 'Denice.Tests.RestoreTabsTests.DuplicateAddressesReopenSeparately', which "
+                      "matches 0 former tests", err)
 
-    def test_a_newer_run_on_an_older_commit_does_not_displace_the_nearer_ancestor(self):
-        """B built again later, as run 600: its run is newer than C's, its commit older. C stays the nearest."""
+    def test_no_run_at_c_older_than_githubs_listing_is_a_gap_never_ds_date(self):
+        """B's ledger is known but GitHub lists no push run at all (its history deleted): C may have had a build."""
         with History() as history:
-            history.chain("C")
-            again = history.work / "ledger-B-run600.json"
-            code, _, err = history.build("B", [history.candidate("A")], record=history.record("B", run=600), out=again)
-            self.assertEqual(code, 0, err)
-            rerun = dict(history.candidate("B", path=again), run=600)
-            code, document, err = history.build("D", [rerun, history.candidate("C")])
-        self.assertEqual((code, document["ancestor"]["run"]), (0, 300), err)
-
-    def test_a_gaps_file_is_read_by_its_shape_alone(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "gaps.json"
-            for gaps in ([{"kind": "attempt", "run": "1", "attempt": 1}], [{"kind": "commits", "commits": ["abc"]}],
-                         [{"kind": "shell", "text": "x"}], [{"kind": "attempt", "run": 0, "attempt": 1}]):
-                path.write_text(json.dumps({"schema": 1, "head": "a" * 40, "gaps": gaps}))
-                with self.assertRaises(ledger.Refused, msg=gaps):
-                    ledger.read_gaps(path)
-            path.write_text(json.dumps({"schema": 1, "gaps": [{"kind": "commits", "commits": ["c" * 40] * 3}]}))
-            with self.assertRaises(ledger.Refused):
-                ledger.read_gaps(path, limit=2)
-
+            history.chain("B")
+            gaps = history.work / "gaps.json"
+            code, document, err = history.build("D", [history.candidate("B")], gaps=gaps)
+            self.assertEqual((code, document), (3, None), err)
+            self.assertEqual(ledger.read_gaps(gaps), ([], [history.commits["C"]]))
+            code, document, err = history.build("D", [history.candidate("B")], recovered=True)
+        self.assertEqual((code, document["history"]), (1, ledger.GAP), err)
+        self.assertEqual(test(document, P, REUSED)["introduced-unknown"], ledger.GAP, "never D's date")
 
 class RustStory:
     """Builds of a Rust story from its sources: eng/fixtures/test-ledger/<story>/<build>/rust/ is each build's Rust
@@ -1018,201 +947,6 @@ class WorkAttribution(unittest.TestCase):
             code, document, err = self.build_b(history, "unavailable")
         self.assertEqual(code, 0, err)
         self.assertEqual(test(document, P, DUP)["introduced"]["work"], "unavailable")
-
-
-REPO = "o/r"
-
-
-def github_run(run_id, sha, attempts=1, event="push", branch="working", path=ledger.CI_WORKFLOW, repository=REPO):
-    """A run as GitHub's API describes it."""
-    return {"id": run_id, "head_sha": sha * 40 if len(sha) == 1 else sha, "run_attempt": attempts, "event": event,
-            "head_branch": branch, "path": path, "repository": {"full_name": repository},
-            "created_at": f"2026-12-2{run_id % 10}T00:00:00Z"}
-
-
-class FakeGitHub:
-    """GitHub's answers for the branch's runs: {run id: {"run": run, "artifacts": [...], "folders": {name: folder}}};
-    `named` holds the repository's artifacts by name and `others` the other runs (an uploader's) by id."""
-
-    def __init__(self, runs, named=None, others=None):
-        self.data, self.downloads, self.repo = runs, [], REPO
-        self.named, self.others, self.asked = named or {}, others or {}, []
-
-    def named_artifacts(self, name):
-        self.asked.append(name)
-        return [entry["artifact"] for entry in self.named.get(name, [])]
-
-    def run(self, run_id):
-        return self.others.get(run_id, {}).get("run")
-
-    def runs(self, branch):
-        return [entry["run"] for entry in self.data.values()]
-
-    def artifact_entries(self, run_id):
-        return self.data[run_id]["artifacts"]
-
-    def download(self, run_id, name):
-        self.downloads.append((run_id, name))
-        return (self.data.get(run_id) or self.others.get(run_id))["folders"].get(name)
-
-
-class Candidates(unittest.TestCase):
-    def setUp(self):
-        self.root = Path(tempfile.mkdtemp())
-
-    def tearDown(self):
-        shutil.rmtree(self.root)
-
-    def artifact(self, run, attempt, ledger_file=True, record_run=None):
-        """A ci-record-<attempt> artifact as the record job uploads it."""
-        folder = self.root / f"{run}-{attempt}"
-        (folder / "results").mkdir(parents=True)
-        (folder / "ci-record.json").write_text(json.dumps({"schema": 1, "run": {"id": record_run or run, "attempt": attempt},
-                                                           "ledger": "test-ledger.json" if ledger_file else None}))
-        if ledger_file:
-            (folder / "results" / "test-ledger.json").write_text("{}")
-        return folder
-
-    def test_push_runs_on_the_branch_newest_first_until_the_nearest_ancestors_ledger(self):
-        run = github_run
-        github = FakeGitHub({
-            58: {"run": run(58, "7", path=".github/workflows/other.yml"), "artifacts": [], "folders": {}},
-            57: {"run": run(57, "7", repository="fork/r"), "artifacts": [], "folders": {}},
-            56: {"run": dict(run(56, "7"), path=None), "artifacts": [], "folders": {}},
-            60: {"run": run(60, "6", attempts=2), "artifacts": [{"name": "ci-record-1", "expired": False}],
-                 "folders": {"ci-record-1": self.artifact(60, 1)}},
-            55: {"run": run(55, "5", event="pull_request"), "artifacts": [], "folders": {}},
-            54: {"run": run(54, "4", branch="fast"), "artifacts": [], "folders": {}},
-            50: {"run": run(50, "e"), "artifacts": [{"name": "ci-record-1", "expired": False}],
-                 "folders": {"ci-record-1": self.artifact(50, 1)}},
-            40: {"run": run(40, "d"), "artifacts": [{"name": "ci-record-1", "expired": True}], "folders": {}},
-            35: {"run": run(35, "c"), "artifacts": [{"name": "ci-record-1", "expired": False}],
-                 "folders": {"ci-record-1": self.artifact(35, 1, ledger_file=False)}},
-            33: {"run": run(33, "f"), "artifacts": [{"name": "ci-record-1", "expired": False}],
-                 "folders": {"ci-record-1": self.artifact(33, 1, record_run=34)}},
-            32: {"run": run(32, "9"), "artifacts": [{"name": "ci-record-1", "expired": False}], "folders": {}},
-            31: {"run": run(31, "8"), "artifacts": [], "folders": {}},
-            30: {"run": run(30, "b"), "artifacts": [{"name": "ci-record-1", "expired": False}],
-                 "folders": {"ci-record-1": self.artifact(30, 1)}},
-            20: {"run": run(20, "a"), "artifacts": [{"name": "ci-record-1", "expired": False}],
-                 "folders": {"ci-record-1": self.artifact(20, 1)}},
-        })
-        # e (run 50) was force-pushed away: not an ancestor. b (run 30) is.
-        ancestors = {"b" * 40, "a" * 40, "c" * 40, "d" * 40, "f" * 40, "9" * 40, "8" * 40}
-        document = ledger.list_candidates(github, "working", "h" * 40, (60, 2),
-                                          lambda ancestor, head: ancestor in ancestors)
-        self.assertEqual([(c["run"], c["attempt"], c["status"]) for c in document["runs"]], [
-            (60, 1, ledger.READABLE), (50, 1, ledger.READABLE), (40, 1, ledger.LOST), (35, 1, ledger.NO_LEDGER),
-            (33, 1, ledger.LOST), (32, 1, ledger.LOST), (31, 1, ledger.NO_RECORD), (30, 1, ledger.READABLE)])
-        self.assertNotIn(20, [run_id for run_id, _ in github.downloads], "it stops at the nearest ancestor's ledger")
-        self.assertEqual(github.asked, ["ledger-baseline-40-1", "ledger-baseline-35-1", "ledger-baseline-33-1",
-                                        "ledger-baseline-32-1", "ledger-baseline-31-1"],
-                         "an archived baseline is looked for, by name, only for the attempts it could not read")
-        by_run = {c["run"]: c for c in document["runs"]}
-        self.assertEqual(by_run[60]["commit"], "6" * 40, "the commit is GitHub's head_sha")
-        self.assertEqual(by_run[40]["reason"], "ci-record-1 has expired")
-        self.assertEqual(by_run[33]["reason"], "ci-record-1 holds no ci-record.json for run 33 attempt 1")
-        self.assertEqual(by_run[32]["reason"], "ci-record-1 could not be downloaded")
-        self.assertTrue(by_run[30]["ledger"].endswith("30-1/results/test-ledger.json"))
-
-    def baseline(self, name, info, ledger_file=True):
-        folder = self.root / f"baseline-{name}-{len(list(self.root.iterdir()))}"
-        folder.mkdir()
-        (folder / "attempt.json").write_text(json.dumps(info))
-        if ledger_file:
-            (folder / "test-ledger.json").write_text("{}")
-        return folder
-
-    def test_an_archived_baseline_is_believed_only_from_ci_archive_and_its_archived_attempt(self):
-        """A stale pull request: GitHub lists run 40 but its ledger expired. ci-archive.yml re-uploaded the archived
-        baseline as ledger-baseline-40-1; any run may upload that name, and only the archived attempt.json counts."""
-        name = "ledger-baseline-40-1"
-        lost = github_run(40, "d")
-        archived = dict(lost, run_attempt=1, repository=REPO)  # attempt.json carries repository.full_name as a string
-        uploader = lambda run_id, **change: {"run": dict(github_run(run_id, "w", event="workflow_run",
-                                                                    path=ledger.ARCHIVE_WORKFLOW), **change),
-                                             "folders": {}}
-        others = {91: uploader(91, event="pull_request"), 92: uploader(92, path=".github/workflows/ci.yml"),
-                  93: uploader(93), 94: uploader(94), 95: uploader(95)}
-        others[91]["folders"][name] = self.baseline(name, archived)
-        others[92]["folders"][name] = self.baseline(name, archived)
-        others[93]["folders"][name] = self.baseline(name, dict(archived, head_branch="fast"))
-        others[94]["folders"][name] = self.baseline(name, dict(archived, path=None))
-        others[95]["folders"][name] = self.baseline(name, archived)
-        named = {name: [{"artifact": {"id": run_id, "name": name, "expired": False, "workflow_run": {"id": run_id}}}
-                        for run_id in (95, 94, 93, 92, 91)]}
-        named[name].append({"artifact": {"id": 99, "name": name, "expired": True, "workflow_run": {"id": 95}}})
-        for best in (95, None):
-            if best is None:
-                named[name] = named[name][1:]  # without the good one, nothing is believed
-            github = FakeGitHub({40: {"run": lost, "artifacts": [{"name": "ci-record-1", "expired": True}], "folders": {}}},
-                                named, others)
-            document = ledger.list_candidates(github, "working", "h" * 40, (60, 1), lambda ancestor, head: True)
-            runs = [(c["run"], c["status"]) for c in document["runs"]]
-            if best:
-                self.assertEqual(runs, [(40, ledger.LOST), (40, ledger.READABLE)])
-                self.assertEqual(Path(document["runs"][1]["ledger"]).parent, others[95]["folders"][name])
-                self.assertEqual(github.downloads, [(95, name)], "the newest artifact that is not expired comes first")
-            else:
-                self.assertEqual(runs, [(40, ledger.LOST)])
-                self.assertEqual(sorted(run_id for run_id, _ in github.downloads), [93, 94],
-                                 "an artifact of a pull request run or of another workflow is never downloaded")
-
-    def test_provenance_needs_every_field_and_refuses_another_branch_workflow_event_or_repository(self):
-        good = {"event": "push", "head_branch": "working", "path": ledger.CI_WORKFLOW, "repository": REPO}
-        self.assertIsNone(ledger.provenance(good, REPO, "working"))
-        self.assertIsNone(ledger.provenance(dict(good, repository={"full_name": REPO}), REPO, "working"))
-        for change, why in (({"event": "pull_request"}, "its event is 'pull_request', not 'push'"),
-                            ({"head_branch": "side"}, "its head_branch is 'side', not 'working'"),
-                            ({"path": ".github/workflows/x.yml"}, "its path is '.github/workflows/x.yml', not "
-                                                                  "'.github/workflows/ci.yml'"),
-                            ({"repository": "fork/r"}, "its repository is 'fork/r', not 'o/r'"),
-                            ({"repository": None}, "it does not say its repository"),
-                            ({"head_branch": ""}, "it does not say its head_branch")):
-            self.assertEqual(ledger.provenance(dict(good, **change), REPO, "working"), why, change)
-        self.assertEqual(ledger.provenance({"event": "push"}, REPO, "working"),
-                         "it does not say its head_branch, path, repository")
-
-    def test_the_branch_is_the_pull_requests_base_or_the_merge_queues_target(self):
-        event = self.root / "event.json"
-        event.write_text(json.dumps({"merge_group": {"base_ref": "refs/heads/dev",
-                                                     "head_ref": "refs/heads/gh-readonly-queue/dev/pr-5-abc"}}))
-        for environ, wanted in (
-                ({"GITHUB_EVENT_NAME": "pull_request", "GITHUB_BASE_REF": "working", "GITHUB_REF_NAME": "5/merge"}, "working"),
-                ({"GITHUB_EVENT_NAME": "merge_group", "GITHUB_EVENT_PATH": str(event),
-                  "GITHUB_REF_NAME": "gh-readonly-queue/dev/pr-5-abc"}, "dev"),
-                ({"GITHUB_EVENT_NAME": "push", "GITHUB_REF_NAME": "fast"}, "fast")):
-            self.assertEqual(ledger.base_branch(environ), wanted, environ)
-        with self.assertRaises(ledger.Refused):
-            ledger.base_branch({"GITHUB_EVENT_NAME": "pull_request"})
-
-    def test_a_pull_request_lists_its_base_branchs_push_runs(self):
-        asked = []
-
-        class Recording(FakeGitHub):
-            def runs(self, branch):
-                asked.append(branch)
-                return []
-        out = self.root / "candidates.json"
-        with unittest.mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_BASE_REF": "working",
-                                                   "GITHUB_REF_NAME": "5/merge"}):
-            code = ledger.main(["candidates", "--repository", "o/r", "--head", "a" * 40, "--run", "1", "--attempt", "1",
-                                "--out", str(out)], github=Recording({}))
-        self.assertEqual((code, asked), (0, ["working"]))
-        self.assertEqual(json.loads(out.read_text())["branch"], "working")
-
-    def test_github_that_does_not_answer_gives_no_candidates_file(self):
-        class Silent(FakeGitHub):
-            def runs(self, branch):
-                return None
-        out = self.root / "candidates.json"
-        error = io.StringIO()
-        with contextlib.redirect_stderr(error):
-            code = ledger.main(["candidates", "--repository", "o/r", "--branch", "working", "--head", "a" * 40, "--run", "1",
-                                "--attempt", "1", "--out", str(out)], github=Silent({}))
-        self.assertEqual(code, 2)
-        self.assertFalse(out.exists())
-        self.assertIn("GitHub did not list the push runs of working", error.getvalue())
 
 
 if __name__ == "__main__":

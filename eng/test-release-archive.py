@@ -38,50 +38,11 @@ ATTEMPT_FILES = ["attempt.json", "ci-record.json", "coverage-linux-x64.json", "d
                  "rust-coverage-linux-x64.json", "rust-tests-linux-x64.json", "test-ledger.json", "tests-linux-x64.json"]
 MEDIA = (".zip", ".exe", ".mp4", ".txt")
 
-# The fake az. storage blob list prints the blobs under --prefix as az does (name, contentLength, Content-MD5, tier), at
-# most --num-results of them; storage blob upload stores the blob and its bytes and refuses one that exists unless
-# --overwrite true; storage blob download writes a blob's bytes to --file.
-# FAKE_AZ_DENY fails every call, as a missing role would; FAKE_AZ_FAIL fails that many calls first, as a passing outage
-# would; FAKE_AZ_CORRUPT names a blob stored one byte longer than its file, as a damaged upload would.
-FAKE_AZ = """\
-import base64, json, os, sys
-arguments = sys.argv[1:]
-with open(os.environ["FAKE_AZ_LOG"], "a", encoding="utf-8") as log:
-    log.write(json.dumps(arguments) + "\\n")
-option = lambda name: arguments[arguments.index(name) + 1] if name in arguments else None
-path = os.environ["FAKE_AZ_STATE"]
-state = json.load(open(path, encoding="utf-8")) if os.path.exists(path) else {"blobs": {}, "failed": 0}
-def save():
-    json.dump(state, open(path, "w", encoding="utf-8"))
-if os.environ.get("FAKE_AZ_DENY"):
-    sys.exit("ERROR: This request is not authorized to perform this operation using this permission.")
-if state["failed"] < int(os.environ.get("FAKE_AZ_FAIL") or 0):
-    state["failed"] += 1
-    save()
-    sys.exit("ERROR: The operation timed out.")
-blobs = state["blobs"]
-if arguments[:3] == ["storage", "blob", "list"]:
-    found = [{"name": name, "properties": {"contentLength": blob["size"], "blobTier": blob["tier"],
-                                           "contentSettings": {"contentMd5": blob["md5"]}}}
-             for name, blob in sorted(blobs.items()) if name.startswith(option("--prefix"))]
-    limit = option("--num-results")
-    print(json.dumps(found if limit == "*" else found[:int(limit)]))
-elif arguments[:3] == ["storage", "blob", "upload"]:
-    name = option("--name")
-    if name in blobs and option("--overwrite") != "true":
-        sys.exit("ERROR: The specified blob already exists. ErrorCode:BlobAlreadyExists")
-    size = os.path.getsize(option("--file")) + (1 if name == os.environ.get("FAKE_AZ_CORRUPT") else 0)
-    blobs[name] = {"size": size, "md5": option("--content-md5"), "tier": option("--tier") or "Hot"}
-    state.setdefault("contents", {})[name] = base64.b64encode(open(option("--file"), "rb").read()).decode()
-    save()
-elif arguments[:3] == ["storage", "blob", "download"]:
-    name = option("--name")
-    if name not in state.get("contents", {}):
-        sys.exit("ERROR: The specified blob does not exist. ErrorCode:BlobNotFound")
-    open(option("--file"), "wb").write(base64.b64decode(state["contents"][name]))
-else:
-    sys.exit("fake az: unsupported command: " + " ".join(arguments))
-"""
+# The fake az, shared with eng/test-ledger-history.py (list, upload and download, with its failure switches).
+_spec = importlib.util.spec_from_file_location("test_ledger_history", ROOT / "eng" / "test-ledger-history.py")
+ledger_history_tests = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ledger_history_tests)
+FAKE_AZ = ledger_history_tests.FAKE_AZ
 
 
 def sha256(path):
@@ -351,10 +312,10 @@ class AttemptTests(ArchiveTests):
     def close(self, conclusion):
         write_json(self.info, {"id": RUN, "run_attempt": ATTEMPT, "status": "completed", "conclusion": conclusion})
 
-    def attempt(self, run=RUN, attempt=ATTEMPT, **environment):
+    def attempt(self, run=RUN, attempt=ATTEMPT, *more, **environment):
         return self.archive("run", "--run", str(run), "--attempt", str(attempt), "--artifact", str(self.artifact),
                             "--attempt-info", str(self.info), "--artifact-list", str(self.listing),
-                            "--retry-delay", "0", **environment)
+                            "--retry-delay", "0", *more, **environment)
 
     def test_a_closed_attempt_is_archived_under_the_run_and_attempt_github_reported(self):
         code, output = self.attempt()
@@ -364,15 +325,44 @@ class AttemptTests(ArchiveTests):
         self.assertIn("NOTE tests/win-x64 is reused without the attempt that produced it.", output)
         self.assertIn(f"{len(ATTEMPT_FILES)} files in testaccount/testcontainer/{ATTEMPT_FOLDER} read back", output)
 
+    def push(self, branch="working"):
+        write_json(self.info, {"id": RUN, "run_attempt": ATTEMPT, "status": "completed", "conclusion": "success",
+                               "event": "push", "head_sha": "c" * 40, "head_branch": branch})
+
+    def test_the_commit_index_is_written_only_with_its_option_and_last(self):
+        self.push()
+        code, output = self.attempt()
+        self.assertEqual(code, 0, output)
+        self.assertFalse([name for name in self.blobs() if "/commits/" in name], "nothing in CI passes --commit-index")
+        self.state.unlink()
+        self.log.unlink()
+        code, output = self.attempt(RUN, ATTEMPT, "--commit-index")
+        self.assertEqual(code, 0, output)
+        names = [arguments[arguments.index("--name") + 1] for arguments in self.calls("upload")]
+        self.assertIn("/commits/", names[-1], "the index entry is the last blob written")
+        self.assertTrue(all("/commits/" not in name for name in names[:-1]))
+
+    def test_an_index_write_cut_off_after_the_attempt_is_completed_by_a_re_run(self):
+        self.push()
+        code, output = self.attempt(RUN, ATTEMPT, "--commit-index", FAKE_AZ_REFUSE="/commits/")
+        self.assertEqual(code, 2, output)
+        self.assertEqual(sorted(name[len(ATTEMPT_FOLDER):] for name in self.blobs() if name.startswith(ATTEMPT_FOLDER)),
+                         ATTEMPT_FILES, "the attempt's folder was written and read back first")
+        self.assertFalse([name for name in self.blobs() if "/commits/" in name])
+        self.assertIn("MISSING the commit index entry", output)
+        code, output = self.attempt(RUN, ATTEMPT, "--commit-index")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(output.count("KEPT "), len(ATTEMPT_FILES), "the identical blobs are kept")
+        self.assertIn(f"{REPOSITORY}/commits/{'c' * 40}/working/{RUN}-{ATTEMPT}/attempt.json", self.blobs())
+
     def test_a_push_attempt_whose_record_lists_a_ledger_is_indexed_under_its_commit(self):
         sha = "c" * 40
-        code, output = self.attempt()
+        code, output = self.attempt(RUN, ATTEMPT, "--commit-index")
         self.assertEqual(code, 0, output)
         self.assertFalse([name for name in self.blobs() if "/commits/" in name], "a pull request attempt is not indexed")
         self.state.unlink()
-        write_json(self.info, {"id": RUN, "run_attempt": ATTEMPT, "status": "completed", "conclusion": "success",
-                               "event": "push", "head_sha": sha, "head_branch": "working"})
-        code, output = self.attempt()
+        self.push()
+        code, output = self.attempt(RUN, ATTEMPT, "--commit-index")
         self.assertEqual(code, 0, output)
         entry = f"{REPOSITORY}/commits/{sha}/working/{RUN}-{ATTEMPT}/attempt.json"
         self.assertIn(entry, self.blobs())
@@ -382,9 +372,8 @@ class AttemptTests(ArchiveTests):
         self.assertEqual(len(uploads), 1)
         self.assertEqual(uploads[0][uploads[0].index("--if-none-match") + 1], "*", "create only")
         self.state.unlink()
-        write_json(self.info, {"id": RUN, "run_attempt": ATTEMPT, "status": "completed", "conclusion": "success",
-                               "event": "push", "head_sha": sha, "head_branch": "release/x"})
-        code, output = self.attempt()
+        self.push("release/x")
+        code, output = self.attempt(RUN, ATTEMPT, "--commit-index")
         self.assertEqual(code, 0, output)
         self.assertIn("is not indexed: its branch 'release/x' is not a plain name", output)
         self.assertFalse([name for name in self.blobs() if "/commits/" in name])
@@ -570,7 +559,7 @@ class LedgerTests(ArchiveTests):
             state["contents"][blob] = base64.b64encode(data).decode()
         write_json(self.state, state)
 
-    def ledgers(self, *named, head="D", gaps=None, branch="working", **environment):
+    def ledgers(self, *named, head="D", gaps=None, branch="working", commit_index=False, **environment):
         out = self.root / f"archive-{head}.json"
         if out.exists():
             out.unlink()
@@ -578,10 +567,15 @@ class LedgerTests(ArchiveTests):
         arguments = [argument for attempt in named for argument in ("--attempt", attempt)]
         if gaps is not None:
             arguments += ["--gaps", str(gaps)]
+        if commit_index:
+            arguments.append("--commit-index")
         code, output = self.archive("ledgers", "--head", self.history.commits[head], "--branch", branch, *arguments,
                                     "--to", str(self.downloads), "--out", str(out), "--git", str(self.history.git_dir),
                                     "--retry-delay", "0", **environment)
-        return code, output, json.loads(out.read_text()) if out.exists() else None
+        if not out.exists():
+            return code, output, None
+        # Its ledger paths are relative to the file; the answer is handed on as a document, so they are made whole.
+        return code, output, dict(json.loads(out.read_text()), runs=self.ledger.history.read_candidates([out])[0])
 
     def listed(self):
         """The prefix of every list call, in order."""
@@ -599,7 +593,7 @@ class LedgerTests(ArchiveTests):
         for arguments in self.calls():
             self.assertEqual(arguments[arguments.index("--auth-mode") + 1], "login")
 
-    def test_one_named_lost_attempt_is_recovered_from_its_own_folder_alone(self):
+    def test_the_ledgers_command_recovers_a_named_attempt_as_prepare_does(self):
         for name in ("A", "B", "C"):
             self.archive_attempt(name)
         github = [self.lost("C"), self.history.candidate("B")]
@@ -622,24 +616,6 @@ class LedgerTests(ArchiveTests):
         self.assertEqual(story.test(document, story.P, story.SEL)["introduced"], self.history.facts("D"))
         self.assertEqual(story.test(document, story.P, story.REUSED)["introduced"], self.history.facts("C"))
 
-    def test_two_named_attempts_are_fetched_in_order_until_one_is_recovered(self):
-        for name in ("B", "C"):
-            self.archive_attempt(name)
-        code, output, answer = self.ledgers("300:1", "200:1")
-        self.assertEqual((code, [c["run"] for c in answer["runs"]]), (0, [300]), output)
-        self.assertEqual(self.listed(), ["runs/300/1/"], "the nearest recovered ancestor ends the search")
-        self.state.unlink()
-        self.archive_attempt("B")
-        code, output, answer = self.ledgers("300:1", "200:1")
-        self.assertEqual(code, 0, output)
-        self.assertEqual(self.listed(), ["runs/300/1/", "runs/200/1/"])
-        self.assertEqual([c["run"] for c in answer["runs"]], [200])
-        self.assertEqual(answer["unrecoverable"], [{"attempt": 1, "reason": f"{REPOSITORY}/runs/300/1/ holds no "
-                                                    "attempt.json and no test-ledger.json", "run": 300}])
-        self.assertIn("UNRECOVERABLE run 300 attempt 1", output)
-        code, document, err = self.history.build("D", [self.lost("C"), self.lost("B")], archive=answer, recovered=True)
-        self.assertEqual((code, document["history"], document["ancestor"]["run"]), (1, self.ledger.GAP, 200), err)
-
     def test_a_named_attempt_missing_from_the_archive_leaves_a_history_gap(self):
         code, output, answer = self.ledgers("300:1")
         self.assertEqual((code, answer["runs"], len(answer["unrecoverable"])), (0, [], 1), output)
@@ -648,27 +624,6 @@ class LedgerTests(ArchiveTests):
                                                  recovered=True)
         self.assertEqual((code, document["history"]), (1, self.ledger.GAP), err)
         self.assertEqual(self.story.test(document, self.story.P, self.story.SEL)["introduced-unknown"], self.ledger.GAP)
-
-    def test_an_archived_attempt_is_refused_unless_it_is_a_push_run_of_ci_on_the_base_branch(self):
-        self.archive_attempt("X")
-        self.archive_attempt("C", path=None)
-        self.archive_attempt("B", event="pull_request")
-        self.archive_attempt("A", repository="fork/denice")
-        code, output, answer = self.ledgers("999:1", "300:1", "200:1", "100:1")
-        self.assertEqual((code, answer["runs"]), (0, []), output)
-        self.assertEqual([(r["run"], r["reason"].split(" is refused: ")[1]) for r in answer["refused"]], [
-            (999, "its head_branch is 'side', not 'working'"), (300, "it does not say its path"),
-            (200, "its event is 'pull_request', not 'push'"),
-            (100, f"its repository is 'fork/denice', not '{REPOSITORY}'")])
-        self.assertNotIn("runs/300/1/test-ledger.json", self.downloaded(), "a refused attempt's ledger is never read")
-
-    def test_damage_is_never_read_as_history(self):
-        self.archive_attempt("C", damage="test-ledger.json")
-        self.archive_attempt("B", damage="attempt.json")
-        code, output, answer = self.ledgers("300:1", "200:1")
-        self.assertEqual((code, answer["runs"]), (0, []), output)
-        self.assertEqual([r["run"] for r in answer["unrecoverable"]], [300, 200])
-        self.assertIn("does not match its Content-MD5", answer["unrecoverable"][0]["reason"])
 
     def test_history_github_no_longer_lists_is_found_through_the_commit_index_one_commit_at_a_time(self):
         """GitHub lists none of A, B, C: D's gap names them as commits, nearest first."""
@@ -683,7 +638,7 @@ class LedgerTests(ArchiveTests):
         gaps = self.root / "gaps.json"
         code, _, err = self.history.build("D", [], archive=None, gaps=gaps)
         self.assertEqual(code, 3, err)
-        code, output, answer = self.ledgers(gaps=gaps)
+        code, output, answer = self.ledgers(gaps=gaps, commit_index=True)
         self.assertEqual(code, 0, output)
         commits = self.history.commits
         self.assertEqual(self.listed(), [f"commits/{commits['C']}/working/", f"commits/{commits['B']}/working/",
@@ -691,12 +646,9 @@ class LedgerTests(ArchiveTests):
         self.assertEqual(answer["unindexed"], [commits["C"]])
         self.assertEqual([c["run"] for c in answer["runs"]], [600], "the newest attempt on the nearest indexed commit")
         code, document, err = self.history.build("D", [], archive=answer, recovered=True)
-        self.assertEqual((document["history"], document["ancestor"]["run"], document["gaps"]), ("ancestor", 600, []),
-                         "with an ancestor found, an unindexed commit after it is no gap")
-        # What that costs: C's own ledger is never read, so D's rename of a test C added finds no former test.
-        self.assertEqual(code, 1, err)
-        self.assertIn("names RenamedFrom 'Denice.Tests.RestoreTabsTests.DuplicateAddressesReopenSeparately', which "
-                      "matches 0 former tests", err)
+        self.assertEqual((code, document["history"], document["ancestor"]["run"]), (1, self.ledger.GAP, 600), err)
+        self.assertEqual(len(document["gaps"]), 1, "C, unindexed and older than anything GitHub lists, is unknown")
+        self.assertIn(commits["C"], document["gaps"][0])
 
     def test_the_same_commit_archived_from_two_branches_counts_only_on_the_base_branch(self):
         self.archive_attempt("C", run=700, branch="fast")
@@ -704,7 +656,7 @@ class LedgerTests(ArchiveTests):
         gaps = self.root / "gaps.json"
         gaps.write_text(json.dumps({"schema": 1, "gaps": [{"kind": "commits", "commits": [self.history.commits["C"]],
                                                            "text": "x"}]}))
-        code, output, answer = self.ledgers(gaps=gaps)
+        code, output, answer = self.ledgers(gaps=gaps, commit_index=True)
         self.assertEqual((code, [c["run"] for c in answer["runs"]]), (0, [300]), output)
         self.assertNotIn("runs/700/1/", self.listed())
         code, output, answer = self.ledgers("700:1")
@@ -713,30 +665,50 @@ class LedgerTests(ArchiveTests):
     def test_nothing_in_the_index_within_the_walk_leaves_a_history_gap(self):
         gaps = self.root / "gaps.json"
         code, _, err = self.history.build("D", [], archive=None, gaps=gaps)
-        code, output, answer = self.ledgers(gaps=gaps)
+        code, output, answer = self.ledgers(gaps=gaps, commit_index=True)
         self.assertEqual((code, answer["runs"], len(answer["unindexed"])), (0, [], 3), output)
         self.assertTrue(all(prefix.startswith("commits/") and prefix.count("/") == 3 for prefix in self.listed()))
         code, document, err = self.history.build("D", [], archive=answer, recovered=True)
         self.assertEqual((code, document["history"]), (1, self.ledger.GAP), err)
 
-    def test_the_baseline_folder_holds_the_archived_attempt_and_its_ledger(self):
-        self.archive_attempt("B")
+    def test_without_the_commit_index_option_no_commit_is_looked_up(self):
         self.archive_attempt("C")
-        out = self.root / "baseline"
-        code, output = self.archive("baseline", "--branch", "working", "--attempt", "300:1", "--attempt", "200:1",
-                                    "--out", str(out), "--retry-delay", "0")
-        self.assertEqual(code, 0, output)
-        self.assertEqual(sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()),
-                         ["ledger-baseline-300-1/attempt.json", "ledger-baseline-300-1/test-ledger.json"])
-        self.assertEqual((out / "ledger-baseline-300-1/test-ledger.json").read_bytes(),
-                         (self.history.work / "ledger-C-1.json").read_bytes())
-        self.assertEqual(self.listed(), ["runs/300/1/"])
-        empty = self.root / "none"
-        code, output = self.archive("baseline", "--branch", "working", "--attempt", "400:1", "--out", str(empty),
-                                    "--retry-delay", "0")
-        self.assertEqual(code, 0, output)
-        self.assertIn("No baseline", output)
-        self.assertFalse(empty.exists())
+        gaps = self.root / "gaps.json"
+        code, _, err = self.history.build("D", [self.history.candidate("B")], archive=None, gaps=gaps)
+        self.assertEqual(code, 3, err)
+        code, output, answer = self.ledgers(gaps=gaps)
+        self.assertEqual((code, answer, self.calls()), (1, None, []), output)
+        self.assertIn("Name the attempts to recover", output)
+
+    def test_an_index_entry_missing_while_github_still_lists_the_run_is_recovered_through_runs(self):
+        """C's attempt is archived but its index entry was never written; GitHub still lists C's run, whose artifact
+        expired: the gap names the attempt, fetched from runs/300/1/ directly."""
+        self.archive_attempt("C", index=False)
+        gaps = self.root / "gaps.json"
+        github = [self.lost("C"), self.history.candidate("B")]
+        code, _, err = self.history.build("D", github, archive=None, gaps=gaps, oldest="A")
+        self.assertEqual(code, 3, err)
+        code, output, answer = self.ledgers(gaps=gaps)
+        self.assertEqual((code, [c["run"] for c in answer["runs"]], self.listed()), (0, [300], ["runs/300/1/"]), output)
+        code, document, err = self.history.build("D", github, archive=answer, recovered=True, oldest="A")
+        self.assertEqual((code, document["history"], document["ancestor"]["run"]), (0, "ancestor", 300), err)
+        story = self.story
+        self.assertEqual(story.test(document, story.P, story.REUSED)["introduced"], self.history.facts("C"),
+                         "C's test keeps C's date")
+
+    def test_an_index_entry_missing_after_github_forgot_the_run_is_a_gap(self):
+        """The same archive, but GitHub no longer lists any run that old: C is unknown, and the index holds nothing."""
+        self.archive_attempt("C", index=False)
+        gaps = self.root / "gaps.json"
+        code, _, err = self.history.build("D", [self.history.candidate("B")], archive=None, gaps=gaps)
+        self.assertEqual(code, 3, err)
+        code, output, answer = self.ledgers(gaps=gaps, commit_index=True)
+        self.assertEqual((code, answer["runs"], answer["unindexed"]), (0, [], [self.history.commits["C"]]), output)
+        self.assertEqual(self.listed(), [f"commits/{self.history.commits['C']}/working/"])
+        code, document, err = self.history.build("D", [self.history.candidate("B")], archive=answer, recovered=True)
+        self.assertEqual((code, document["history"]), (1, self.ledger.GAP), err)
+        self.assertEqual(self.story.test(document, self.story.P, self.story.REUSED)["introduced-unknown"],
+                         self.ledger.GAP, "never D's date")
 
     def test_nothing_named_lists_nothing(self):
         code, output, answer = self.ledgers()

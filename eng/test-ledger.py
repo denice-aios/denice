@@ -16,19 +16,8 @@
 
 Commands:
 
-  candidates --repository <owner/name> [--branch <branch>] --head <sha> --run <id> --attempt <n> --out <file>
-             [--work <folder>] [--git <checkout>]
-      Lists the ledgers this build may compare with: every completed push run of ci.yml on the branch (by default
-      base_branch: a pull request's GITHUB_BASE_REF, a merge queue group's target branch, else the run's own branch),
-      newest first,
-      read only through GitHub's API (gh api, gh run download), each attempt by its ci-record-<attempt> artifact
-      (ci-record.json at its root, the result files in results/, as eng/release-archive.py archives it). Only runs whose
-      event is push, head_branch the branch, path .github/workflows/ci.yml and repository this one are read
-      (provenance). It stops after the first readable ledger whose commit is an ancestor of --head. The commit of each
-      run is GitHub's head_sha for it, never the artifact's word. Then, for the attempts whose ledger it could not read,
-      newest first, it reads the ledger-baseline-<run>-<attempt> artifact that ci-archive.yml uploads from the archive
-      for a pull request whose base history GitHub no longer holds (baseline_candidate), until the first one found.
-      Writes the candidates file that `build` reads.
+  The candidates and the history are listed by Prepare, eng/ledger-history.py history (and fetch), which this file
+  imports for the nearest ancestor and the gaps: that logic exists only there.
 
   build --ci-record <file> --candidates <file> [--candidates <file>]... --out <test-ledger.json> [--catalog <rid> <file>]...
         [--rust-list <rid> <file>]... [--rust-monikers <file>] [--results <file>]... [--recovered] [--gaps <file>]
@@ -56,10 +45,10 @@ missing piece on its own machine-readable GAP line (gap_line), and with --gaps a
   GAP attempt run=<id> attempt=<n> commit=<sha> :: ...   an attempt GitHub lists whose ledger cannot be read
   GAP commits count=<n> nearest=<sha> :: ...             ancestors that hold this script and that GitHub lists no run for
   GAP history :: ...                                     what only a deeper fetch of the history can settle
-CI recovers it once, narrowly: it fetches the history the clone lacks, and eng/release-archive.py ledgers fetches only
-what the gaps name (each named attempt's runs/<run>/<attempt>/ folder, and each named commit's index folder, nearest
-first, until one is found), then build runs again with --recovered and the archive's candidates. An archived copy of a
-lost attempt's ledger that verifies closes that piece of the gap. With --recovered, a gap that remains assigns no date:
+CI recovers it once, narrowly, in Prepare: it fetches the history the clone lacks, and eng/ledger-history.py fetch
+fetches only the attempts the gaps name (each one's runs/<run>/<attempt>/ folder), then build runs with --recovered and
+the archive's candidates. A gap of commits is not fetched (the commit index is PENDING approval and off): it stays.
+An archived copy of a lost attempt's ledger that verifies closes that piece of the gap. With --recovered, a gap that remains assigns no date:
 each method new since the nearest ancestor (every method, with none) gets introduced null with introduced-unknown
 "history-gap", and the file is written so the results can be read, with exit 1.
 
@@ -70,8 +59,8 @@ ancestor of this build that no candidate names: the history of the work already 
 method gets introduced null with introduced-unknown "existing-working-history" and no first-run, never this build's
 date. A listed ancestor run whose commit holds the script but whose ledger cannot be read (lost, or no record or no
 ledger in its record) is a gap of its attempt; an earlier attempt of this same commit is not. A first-parent ancestor
-that holds the script and that no candidate names is a gap of commits (GitHub no longer lists its run, or never ran
-one: only the archive's commit index can tell). A commit the clone does not hold is a gap, never "no script".
+since the nearest that holds the script and that no candidate names is a gap of commits only when it is older than the
+oldest push run GitHub still lists; at or after it, GitHub's listing is complete, so no build ran there. A commit the clone does not hold is a gap, never "no script".
 
 Exit 0 when the ledger is written; 1 when it is written with a problem (a gap that remains, a RenamedFrom that matches
 no former test or more than one, a rejected Rust RenamedFrom line, a project whose catalog is missing, a Rust test
@@ -81,13 +70,8 @@ the history has a gap to recover first (no file).
 import argparse
 import importlib
 import importlib.util
-import json
-import os
 from pathlib import Path
-import re
-import subprocess
 import sys
-import tempfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -103,48 +87,30 @@ def _load(name, file):
     return module
 
 
-# The results' outcomes and their order (eng/test-results.py), the nextest list reader (eng/rust-test-results.py), the
-# containment check (eng/check-recording.py) and the run record's GitHub reads and part names (eng/ci-record.py).
+# The results' outcomes and their order (eng/test-results.py), the nextest list reader (eng/rust-test-results.py) and
+# the run record's part names (eng/ci-record.py).
 test_results = _load("test_results", "test-results.py")
 rust_test_results = _load("rust_test_results", "rust-test-results.py")
-check_recording = _load("check_recording", "check-recording.py")
 ci_record = _load("ci_record", "ci-record.py")
 Refused = test_results.Refused
 
-SCHEMA = 1
-LEDGER = ci_record.LEDGER
-# This script, by its path in the repository: a commit without it never wrote a ledger.
-TOOL = "eng/test-ledger.py"
+# The history this file shares with Prepare (eng/ledger-history.py): the candidates, the nearest ancestor, the gaps.
+history = _load("ledger_history", "ledger-history.py")
+SCHEMA, LEDGER, TOOL, COMMIT = history.SCHEMA, history.LEDGER, history.TOOL, history.COMMIT
 UNAVAILABLE = ci_record.UNAVAILABLE
-COMMIT = re.compile(r"[0-9a-f]{40}")
 # The outcomes that say the runner ran the method; skipped, not-run and unavailable say it did not.
 RAN = ("passed", "failed", "passed-on-retry")
 # Why a method has no introduction (introduced is null).
-EXISTING = "existing-working-history"
-GAP = "history-gap"
+EXISTING, GAP = history.EXISTING, history.GAP
 UNRESOLVED = "rename-unresolved"
-# A candidate's status (the candidates file).
-READABLE, NO_LEDGER, NO_RECORD, LOST = "ledger", "no-ledger", "no-record", "lost"
-# Where a candidates file comes from: GitHub's artifacts (`candidates`) or the Azure archive (eng/release-archive.py
-# ledgers).
-GITHUB, ARCHIVE = "github", "archive"
-# The kinds of gap, by how CI recovers each: "attempt", an attempt GitHub lists whose ledger cannot be read, fetched
-# directly from the archive's runs/<run>/<attempt>/; "commits", ancestor commits that hold this script and that GitHub
-# lists no run for, looked up in the archive's commit index nearest first; "history", what only a deeper fetch of the
-# history can settle, or two lines of history, which the archive cannot recover. PROVISIONAL names.
-GAP_ATTEMPT, GAP_COMMITS, GAP_HISTORY = "attempt", "commits", "history"
-# How many first-parent ancestors of HEAD the commit walk looks at, at most (PROVISIONAL): past it, nothing is looked up,
-# and what it could not reach stays a gap, never a first ledger.
-WALK_CAP = 500
-# A trusted push run of ci.yml in this repository (provenance): the fields GitHub gives a run, and the archived
-# attempt.json carries, that say which workflow file, branch, event and repository it ran from.
-CI_WORKFLOW = ".github/workflows/ci.yml"
-PROVENANCE = ("event", "head_branch", "path", "repository")
-# ci-archive.yml re-uploads an archived baseline ledger, for a pull request whose base history GitHub no longer holds,
-# as ledger-baseline-<run>-<attempt> (the archived attempt's run and attempt) of its own workflow_run run.
-# PROVISIONAL names.
-ARCHIVE_WORKFLOW = ".github/workflows/ci-archive.yml"
-BASELINE = "ledger-baseline-{run}-{attempt}"
+READABLE, NO_LEDGER, NO_RECORD, LOST = history.READABLE, history.NO_LEDGER, history.NO_RECORD, history.LOST
+GITHUB, ARCHIVE = history.GITHUB, history.ARCHIVE
+GAP_ATTEMPT, GAP_COMMITS, GAP_HISTORY, WALK_CAP = (history.GAP_ATTEMPT, history.GAP_COMMITS, history.GAP_HISTORY,
+                                                   history.WALK_CAP)
+gap, gap_line, read_gaps, read_json = history.gap, history.gap_line, history.read_gaps, history.read_json
+git_answer, tool_check, ancestry, first_parent_walk = (history.git_answer, history.tool_check, history.ancestry,
+                                                       history.first_parent_walk)
+shape_problems, choose, read_candidates = history.shape_problems, history.choose, history.read_candidates
 
 # The ledger's format, schema 1. PROVISIONAL where the spec does not fix it: the spec fixes introduced's and first-run's
 # fields and the words removed and RenamedFrom; the outer shape, "schema", "tests", "project" and "method" follow
@@ -183,61 +149,6 @@ class Gap(Exception):
     def __init__(self, pieces, head=None):
         super().__init__("; ".join(piece["text"] for piece in pieces))
         self.pieces, self.head = pieces, head
-
-
-def gap(kind, text, **where):
-    """One piece of a gap: its kind (GAP_ATTEMPT with run, attempt and commit; GAP_COMMITS with commits, nearest first;
-    GAP_HISTORY) and its sentence."""
-    return {"kind": kind, "text": text, **where}
-
-
-def gap_line(piece):
-    """A gap's GAP line, machine-readable up to " :: ": its kind and what to recover, then the sentence.
-      GAP attempt run=<id> attempt=<n> commit=<sha> :: <sentence>
-      GAP commits count=<n> nearest=<sha> :: <sentence>      (the commits are in the --gaps file)
-      GAP history :: <sentence>"""
-    if piece["kind"] == GAP_ATTEMPT:
-        where = f" run={piece['run']} attempt={piece['attempt']} commit={piece['commit']}"
-    elif piece["kind"] == GAP_COMMITS:
-        where = f" count={len(piece['commits'])} nearest={piece['commits'][0]}"
-    else:
-        where = ""
-    return f"GAP {piece['kind']}{where} :: {piece['text']}"
-
-
-def read_gaps(path, limit=WALK_CAP):
-    """(attempts [(run, attempt)], commits [sha]) to recover, in order, from a --gaps file. The file may come from a
-    pull request's own run, so nothing in it is trusted beyond its shape: positive whole run and attempt numbers, full
-    commit hashes, and no more than `limit` of each; what the archive then holds is checked as always."""
-    document = read_json(path, "a gaps file")
-    attempts, commits = [], []
-    try:
-        if document["schema"] != SCHEMA:
-            raise ValueError(f"schema {document['schema']!r}")
-        for piece in document["gaps"]:
-            if piece["kind"] == GAP_ATTEMPT:
-                run, attempt = piece["run"], piece["attempt"]
-                if not all(type(n) is int and n > 0 for n in (run, attempt)):
-                    raise ValueError(f"run {run!r} attempt {attempt!r}")
-                attempts.append((run, attempt))
-            elif piece["kind"] == GAP_COMMITS:
-                if not all(isinstance(c, str) and COMMIT.fullmatch(c) for c in piece["commits"]):
-                    raise ValueError("a commit that is not a full hash")
-                commits += [c for c in piece["commits"] if c not in commits]
-            elif piece["kind"] != GAP_HISTORY:
-                raise ValueError(f"kind {piece['kind']!r}")
-    except (KeyError, TypeError, ValueError) as error:
-        raise Refused(f"{path} is not a gaps file: {error!r}") from error
-    if len(attempts) > limit or len(commits) > limit:
-        raise Refused(f"{path} names more than {limit} attempts or commits")
-    return list(dict.fromkeys(attempts)), commits
-
-
-def read_json(path, what):
-    try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
-        raise Refused(f"{path} cannot be read as {what}: {error}") from error
 
 
 # --- the source facts --------------------------------------------------------------------------------------------------
@@ -373,242 +284,6 @@ def first_run(runs, facts_):
 
 
 # --- the ancestor -------------------------------------------------------------------------------------------------------
-
-def git_answer(git, *arguments):
-    """git's (exit code, output) in the checkout, never raising."""
-    answer = subprocess.run(["git", "-C", str(git), *arguments], capture_output=True, text=True, check=False)
-    return answer.returncode, answer.stdout.strip()
-
-
-def shallow(git):
-    return git_answer(git, "rev-parse", "--is-shallow-repository")[1] == "true"
-
-
-def tool_check(git):
-    """has_tool(commit): whether the commit holds this script, eng/test-ledger.py (git cat-file -e <sha>:<path>), so its
-    run could have written a ledger; None when the clone does not hold the commit at all, which is a gap, never "no
-    tool"."""
-    def has_tool(commit):
-        if git_answer(git, "cat-file", "-e", f"{commit}^{{commit}}")[0] != 0:
-            return None
-        return git_answer(git, "cat-file", "-e", f"{commit}:{TOOL}")[0] == 0
-    return has_tool
-
-
-def ancestry(git):
-    """is_ancestor(ancestor, descendant): True, False, or None when a shallow clone cannot tell. In a full clone a
-    commit git does not hold is no ancestor of anything it holds."""
-    is_shallow = shallow(git)
-
-    def is_ancestor(ancestor, descendant):
-        try:
-            return check_recording.contains(git, ancestor, descendant)
-        except check_recording.CheckError:
-            if is_shallow:
-                return None
-            return False
-    return is_ancestor
-
-
-def shape_problems(document, where=LEDGER):
-    """What is wrong with a ledger's shape: a schema 1 object naming its commit and run, with a test list of methods."""
-    if not isinstance(document, dict) or document.get("schema") != SCHEMA:
-        return [f"{where} is not a schema {SCHEMA} test ledger."]
-    problems = []
-    if not isinstance(document.get("commit"), str) or not COMMIT.fullmatch(document["commit"]):
-        problems.append(f"{where} names no commit.")
-    run = document.get("run")
-    if not isinstance(run, dict) or not isinstance(run.get("id"), int) or not isinstance(run.get("attempt"), int):
-        problems.append(f"{where} names no run and attempt.")
-    tests = document.get("tests")
-    if not isinstance(tests, list) or any(not isinstance(test, dict) or not isinstance(test.get("method"), str)
-                                          or not isinstance(test.get("project"), str) for test in tests):
-        problems.append(f"{where} has no list of tests, each with its project and method.")
-    return problems
-
-
-def verified_ledger(candidate):
-    """The candidate's ledger once it reads and names the candidate's run, attempt and commit; else why not."""
-    try:
-        ledger = json.loads(Path(candidate["ledger"]).read_text(encoding="utf-8"))
-    except (OSError, ValueError, TypeError) as error:
-        return None, f"its ledger cannot be read: {error}"
-    problems = shape_problems(ledger)
-    if problems:
-        return None, " ".join(problems)
-    named = (ledger["commit"], ledger["run"]["id"], ledger["run"]["attempt"])
-    if named != (candidate["commit"], candidate["run"], candidate["attempt"]):
-        return None, f"its ledger names commit {named[0]} run {named[1]} attempt {named[2]}"
-    return ledger, None
-
-
-def note(candidate, reason):
-    return {"attempt": candidate["attempt"], "commit": candidate["commit"], "reason": reason, "run": candidate["run"]}
-
-
-def choose(candidates, head, current, is_ancestor, has_tool, first_parents):
-    """(nearest {candidate, ledger} or None, refused, lost, gap pieces): every candidate checked against HEAD. A
-    candidate whose commit does not hold this script (has_tool False) never wrote a ledger: whatever became of its
-    artifacts, it is no gap. A lost ledger is a gap only between the nearest ancestor and HEAD: the nearest ancestor's
-    ledger carries everything before it. With no nearest, every ancestor candidate whose commit holds the script and has
-    no verified ledger is a gap (its run wrote a ledger, or should have), and so are the first-parent ancestors of HEAD
-    that hold the script and that no candidate names (unlisted_commits)."""
-    verified, refused, lost, unknown, unread = [], [], [], [], []
-    for candidate in candidates:
-        if (candidate["run"], candidate["attempt"]) == current:
-            continue
-        answer = is_ancestor(candidate["commit"], head)
-        if answer is None:
-            unknown.append(candidate)
-            continue
-        if not answer:
-            refused.append(note(candidate, f"{candidate['commit']} is not an ancestor of {head}"))
-            continue
-        if candidate["status"] == READABLE:
-            ledger, why = verified_ledger(candidate)
-            if ledger is None:
-                lost.append(dict(candidate, reason=why))
-            else:
-                verified.append({"candidate": candidate, "ledger": ledger})
-        elif candidate["status"] == LOST:
-            lost.append(candidate)
-        else:
-            unread.append(candidate)
-    gaps = [gap(GAP_HISTORY, f"the shallow clone cannot tell whether {c['commit']} (run {c['run']} attempt "
-                             f"{c['attempt']}) is an ancestor: fetch the history") for c in unknown]
-    nearest = None
-    if verified:
-        tops = [v for v in verified if all(is_ancestor(o["candidate"]["commit"], v["candidate"]["commit"]) for o in verified)]
-        if tops:
-            nearest = max(tops, key=lambda v: (v["candidate"]["run"], v["candidate"]["attempt"]))
-        else:
-            gaps.append(gap(GAP_HISTORY, "the verified ancestor ledgers are on different lines of history ("
-                            + ", ".join(sorted({v["candidate"]["commit"] for v in verified})) + "), so none is nearest"))
-    recovered = {(v["candidate"]["run"], v["candidate"]["attempt"]) for v in verified}
-
-    def wrote_one(candidate):
-        """Whether the candidate's commit holds the script; False adds nothing, None (not in the clone) is a gap."""
-        tool = has_tool(candidate["commit"])
-        if tool is None:
-            gaps.append(gap(GAP_HISTORY, f"the clone does not hold {candidate['commit']} (run {candidate['run']} attempt "
-                                         f"{candidate['attempt']}), so it cannot tell whether that run wrote a ledger: "
-                                         "fetch the history"))
-        return bool(tool)
-
-    def attempt_gap(candidate, text):
-        gaps.append(gap(GAP_ATTEMPT, text, run=candidate["run"], attempt=candidate["attempt"],
-                        commit=candidate["commit"]))
-
-    # Nearest first: recovery fetches them in this order and may stop at the first one it recovers.
-    for candidate in sorted(lost, key=lambda c: (c["run"], c["attempt"]), reverse=True):
-        if (candidate["run"], candidate["attempt"]) in recovered:
-            continue  # an archived copy of the same attempt's ledger was added and verified
-        if nearest is not None:
-            near = nearest["candidate"]
-            same = candidate["commit"] == near["commit"]
-            later = is_ancestor(near["commit"], candidate["commit"])
-            if later is None:
-                gaps.append(gap(GAP_HISTORY, f"the shallow clone cannot place {candidate['commit']} against "
-                                             f"{near['commit']}: fetch the history"))
-                continue
-            if not later or (same and (candidate["run"], candidate["attempt"]) < (near["run"], near["attempt"])):
-                continue  # older than the nearest ancestor, whose ledger carries everything before it: no gap
-        if not wrote_one(candidate):
-            continue
-        attempt_gap(candidate, f"the ledger of run {candidate['run']} attempt {candidate['attempt']} "
-                               f"({candidate['commit']}) is lost: {candidate.get('reason') or 'unreadable'}; recover it "
-                               "from the archive")
-    if nearest is None and not verified:
-        for candidate in sorted(unread, key=lambda c: (c["run"], c["attempt"]), reverse=True):
-            # An earlier attempt of this very commit that left no ledger hides no history: it built the same tests.
-            if candidate["commit"] == head or (candidate["run"], candidate["attempt"]) in recovered:
-                continue
-            if wrote_one(candidate):
-                attempt_gap(candidate, f"run {candidate['run']} attempt {candidate['attempt']} ({candidate['commit']}) "
-                                       f"holds {TOOL} but left no ledger ({candidate['status']}: "
-                                       f"{candidate.get('reason') or 'no reason given'}), so this build cannot be the "
-                                       "first to keep one")
-        gaps += unlisted_commits(head, {c["commit"] for c in candidates}, has_tool, first_parents)
-    refused.sort(key=lambda item: (item["run"], item["attempt"]))
-    return nearest, refused, lost, gaps
-
-
-def unlisted_commits(head, listed, has_tool, first_parents):
-    """The gap pieces of the history no candidate names, when there is no ancestor: HEAD's first-parent ancestors,
-    nearest first, from its parent until a commit a candidate names (GitHub still knows that run, and its own gap is
-    the attempt's), a commit that does not hold this script (no ledger before it), the root, or WALK_CAP commits. Those
-    that hold the script were built, or pushed with others, after the script landed: GitHub lists no run for them, so
-    the ledger of one of them may sit in the archive alone. They are one GAP_COMMITS piece, looked up in the archive's
-    commit index nearest first, never read as a first ledger. A walk that reaches the end of a shallow clone, or
-    WALK_CAP, on a commit that holds the script is a gap too."""
-    commits, end = first_parents(head)
-    walk = []
-    for commit in commits:
-        if commit in listed:
-            return gaps_of(walk, None)
-        tool = has_tool(commit)
-        if tool is None:
-            return gaps_of(walk, f"the clone does not hold {commit}, a first-parent ancestor of {head}, so it cannot tell "
-                                 "whether a ledger was written there: fetch the history")
-        if not tool:
-            return gaps_of(walk, None)
-        walk.append(commit)
-    last = commits[-1] if commits else head
-    if end == "shallow" and has_tool(last):
-        return gaps_of(walk, f"the shallow clone ends at {last}, which holds {TOOL}, so it cannot tell what was built "
-                             "before it: fetch the history")
-    if end == "cap":
-        return gaps_of(walk, f"the {WALK_CAP} nearest first-parent ancestors of {head} all hold {TOOL} and no candidate "
-                             "names them, so the history beyond them is not looked up")
-    return gaps_of(walk, None)
-
-
-def gaps_of(walk, history):
-    pieces = []
-    if walk:
-        pieces.append(gap(GAP_COMMITS, f"{len(walk)} first-parent ancestors of this build hold {TOOL} and GitHub lists "
-                                       f"no run for them (nearest {walk[0]}); look them up in the archive's commit index",
-                          commits=walk))
-    if history:
-        pieces.append(gap(GAP_HISTORY, history))
-    return pieces
-
-
-def first_parent_walk(git, cap=None):
-    """first_parents(head): (HEAD's first-parent ancestors, nearest first, without HEAD, at most `cap`, and why the
-    list ends: "root", "shallow" (the clone's boundary) or "cap")."""
-    cap = WALK_CAP if cap is None else cap
-    code, boundary = git_answer(git, "rev-parse", "--git-path", "shallow")
-    path = Path(boundary) if Path(boundary).is_absolute() else Path(git) / boundary
-    shallow_ends = set(path.read_text().split()) if code == 0 and path.is_file() else set()
-
-    def first_parents(head):
-        code, out = git_answer(git, "rev-list", "--first-parent", f"--max-count={cap + 2}", head)
-        found = out.split()[1:] if code == 0 else []
-        if len(found) > cap:
-            return found[:cap], "cap"
-        last = found[-1] if found else head
-        return found, "shallow" if last in shallow_ends else "root"
-    return first_parents
-
-
-def provenance(run, repository, branch, workflow=CI_WORKFLOW, event="push"):
-    """None when a run, as GitHub describes it (a run of its API, or an archived attempt.json), is a run of `workflow`
-    for `event` on `branch` in `repository`; otherwise why it is refused. A field missing is refused, never trusted. The
-    repository is GitHub's repository.full_name: a string in attempt.json, the repository object in the API's run."""
-    if not isinstance(run, dict):
-        return "it is not GitHub's description of a run"
-    missing = [name for name in PROVENANCE if run.get(name) in (None, "")]
-    if missing:
-        return f"it does not say its {', '.join(missing)}"
-    owner = run["repository"]
-    owner = owner.get("full_name") if isinstance(owner, dict) else owner
-    for name, have, want in (("event", run["event"], event), ("head_branch", run["head_branch"], branch),
-                             ("path", run["path"], workflow), ("repository", owner, repository)):
-        if have != want:
-            return f"its {name} is {have!r}, not {want!r}"
-    return None
-
 
 # --- the ledger ---------------------------------------------------------------------------------------------------------
 
@@ -820,21 +495,9 @@ def ledger(facts_, present, outcomes, nearest, gaps, refused, catalogs_given, gi
     return document, problems
 
 
-def read_candidates(paths):
-    """Every candidate of the candidates files, GitHub's and the archive's alike."""
-    runs = []
-    for path in paths:
-        document = read_json(path, "the candidate ledgers")
-        try:
-            runs += list(document["runs"])
-        except (KeyError, TypeError) as error:
-            raise Refused(f"{path} is not a candidates file: {error!r}") from error
-    return runs
-
-
 def build(args):
     facts_ = facts(read_json(args.ci_record, "a run record"), args.ci_record)
-    runs = read_candidates(args.candidates)
+    runs, oldest = read_candidates(args.candidates)
     problems = []
     rust_renames, rename_problems = read_renames(args.rust_monikers)
     problems += rename_problems
@@ -842,7 +505,7 @@ def build(args):
                       read_monikers(args.rust_monikers), problems, rust_renames)
     outcomes = results(args.results)
     nearest, refused, _lost, gaps = choose(runs, facts_["commit"], (facts_["run"], facts_["attempt"]), ancestry(args.git),
-                                           tool_check(args.git), first_parent_walk(args.git))
+                                           tool_check(args.git), first_parent_walk(args.git), oldest)
     document, found = ledger(facts_, present, outcomes, nearest, gaps, refused,
                              {"csharp": bool(args.catalog), "rust": bool(args.rust_list)}, args.git, args.recovered)
     return document, problems + found
@@ -850,160 +513,15 @@ def build(args):
 
 # --- the candidates -----------------------------------------------------------------------------------------------------
 
-class GitHub(ci_record.GitHub):
-    """The run record's GitHub reads, with those the candidates need: the branch's push runs, a run's artifacts with
-    whether each expired, the repository's artifacts of one name, and one run."""
-
-    def runs(self, branch):
-        pages = ci_record.gh_api(f"repos/{self.repo}/actions/workflows/{Path(ci_record.WORKFLOW).name}/runs"
-                                 f"?branch={branch}&event=push&status=completed&per_page=100")
-        return None if pages is None else [run for page in pages for run in page["workflow_runs"]]
-
-    def artifact_entries(self, run_id):
-        pages = ci_record.gh_api(f"repos/{self.repo}/actions/runs/{run_id}/artifacts?per_page=100")
-        return None if pages is None else [a for page in pages for a in page["artifacts"]]
-
-    def named_artifacts(self, name):
-        pages = ci_record.gh_api(f"repos/{self.repo}/actions/artifacts?name={name}&per_page=100")
-        return None if pages is None else [a for page in pages for a in page["artifacts"]]
-
-    def run(self, run_id):
-        return self.one(f"actions/runs/{run_id}")
-
-
-def candidate(run, status, ledger_path=None, reason=None, attempt=None):
-    """One candidate: an attempt of a run as GitHub describes it (its id, head_sha and created_at; the attempt is the
-    run's run_attempt unless given), with what became of its ledger."""
-    return {"attempt": int(attempt or run["run_attempt"]), "commit": run["head_sha"], "created": run.get("created_at"),
-            "ledger": None if ledger_path is None else str(ledger_path), "reason": reason, "run": run["id"],
-            "status": status}
-
-
-def attempt_candidate(github, run, attempt, entries):
-    """One attempt's candidate from its ci-record-<attempt> artifact."""
-    base = candidate(run, None, attempt=attempt)
-    name = f"ci-record-{attempt}"
-    found = [entry for entry in entries if entry.get("name") == name]
-    if not found:
-        return dict(base, status=NO_RECORD, reason=f"GitHub lists no {name} artifact")
-    if any(entry.get("expired") for entry in found):
-        return dict(base, status=LOST, reason=f"{name} has expired")
-    folder = github.download(run["id"], name)
-    if folder is None:
-        return dict(base, status=LOST, reason=f"{name} could not be downloaded")
-    record = ci_record.read_json(folder, "ci-record.json")
-    own = record.get("run") if isinstance(record, dict) else None
-    if not isinstance(own, dict) or (own.get("id"), own.get("attempt")) != (run["id"], attempt):
-        return dict(base, status=LOST, reason=f"{name} holds no ci-record.json for run {run['id']} attempt {attempt}")
-    if record.get("ledger") is None:
-        return dict(base, status=NO_LEDGER, reason="its record lists no ledger")
-    path = Path(folder) / "results" / LEDGER
-    if record.get("ledger") != LEDGER or not path.is_file():
-        return dict(base, status=LOST, reason=f"its record lists {record.get('ledger')!r}, which {name} does not hold")
-    return candidate(run, READABLE, path, attempt=attempt)
-
-
-def base_branch(environ=os.environ):
-    """The branch whose push runs hold this build's candidate ledgers, from the run's own GitHub variables: a pull
-    request's base branch (GITHUB_BASE_REF), a merge queue group's target branch (the event's merge_group.base_ref,
-    refs/heads/ removed: GitHub sets no GITHUB_BASE_REF for merge_group, and its GITHUB_REF_NAME is the queue's
-    temporary gh-readonly-queue/... branch), and for a push or any other run the branch it ran on (GITHUB_REF_NAME). A
-    short-lived branch has no push runs of its own (ci.yml runs on pushes to working, fast, dev and main only), so its
-    pull request's history is its base branch's."""
-    event = environ.get("GITHUB_EVENT_NAME")
-    if event in ("pull_request", "pull_request_target"):
-        branch = environ.get("GITHUB_BASE_REF")
-    elif event == "merge_group":
-        try:
-            payload = json.loads(Path(environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
-            branch = payload["merge_group"]["base_ref"].removeprefix("refs/heads/")
-        except (KeyError, OSError, ValueError, TypeError, AttributeError) as error:
-            raise Refused(f"the merge_group event does not name its target branch: {error!r}") from error
-    else:
-        branch = environ.get("GITHUB_REF_NAME")
-    if not branch:
-        raise Refused(f"the {event or 'unknown'} run names no branch whose push runs hold its candidate ledgers")
-    return branch
-
-
-def baseline_candidate(github, branch, lost):
-    """The candidate a ledger-baseline-<run>-<attempt> artifact gives for a lost attempt, or None. ci-archive.yml
-    uploads it, from the archive, as an artifact of its own run; any run may upload an artifact of that name, so only
-    an artifact of a workflow_run run of ci-archive.yml in this repository is read (a workflow_run run runs the default
-    branch's workflow file, never a pull request's), and of it only the archived attempt.json is believed: it must be
-    GitHub's answer for that run and attempt, a push run of ci.yml on the branch in this repository (provenance), and
-    the ledger beside it must name the same run, attempt and commit (verified_ledger, in choose). The newest such
-    artifact that has not expired is read."""
-    name = BASELINE.format(run=lost["run"], attempt=lost["attempt"])
-    for artifact in sorted(github.named_artifacts(name) or (), key=lambda a: a.get("id", 0), reverse=True):
-        uploader = (artifact.get("workflow_run") or {}).get("id")
-        if artifact.get("name") != name or artifact.get("expired") or uploader is None:
-            continue
-        run = github.run(uploader)
-        if provenance(run, github.repo, (run or {}).get("head_branch"), ARCHIVE_WORKFLOW, "workflow_run") is not None:
-            continue
-        folder = github.download(uploader, name)
-        info = ci_record.read_json(folder, "attempt.json") if folder is not None else None
-        path = Path(folder or ".") / LEDGER
-        if (not isinstance(info, dict) or (info.get("id"), info.get("run_attempt")) != (lost["run"], lost["attempt"])
-                or info.get("head_sha") != lost["commit"] or provenance(info, github.repo, branch) is not None
-                or not path.is_file()):
-            continue
-        return candidate(info, READABLE, path, attempt=lost["attempt"])
-    return None
-
-
-def list_candidates(github, branch, head, current, is_ancestor):
-    """The candidates file: the branch's completed push runs of ci.yml in this repository (provenance), newest first,
-    every attempt of each, until the first readable ledger whose commit is an ancestor of HEAD. Then, for the attempts
-    whose ledger it could not read, newest first, the archived baseline ci-archive.yml re-uploaded for them
-    (baseline_candidate), until the first one found."""
-    runs = github.runs(branch)
-    if runs is None:
-        raise Refused(f"GitHub did not list the push runs of {branch}")
-    found = []
-    for run in sorted(runs, key=lambda r: r["id"], reverse=True):
-        if provenance(run, github.repo, branch) is not None:
-            continue
-        entries = github.artifact_entries(run["id"])
-        if entries is None:
-            found += [candidate(run, LOST, reason="GitHub did not list the run's artifacts", attempt=n)
-                      for n in range(int(run.get("run_attempt") or 1), 0, -1)]
-            continue
-        stop = False
-        for attempt in range(int(run.get("run_attempt") or 1), 0, -1):
-            if (run["id"], attempt) == current:
-                continue
-            candidate = attempt_candidate(github, run, attempt, entries)
-            found.append(candidate)
-            stop = stop or (candidate["status"] == READABLE and is_ancestor(candidate["commit"], head) is True)
-        if stop:
-            break
-    for lost in [c for c in found if c["status"] != READABLE]:
-        baseline = baseline_candidate(github, branch, lost)
-        if baseline is not None:
-            found.append(baseline)
-            break
-    return {"branch": branch, "head": head, "runs": found, "schema": SCHEMA, "source": GITHUB}
-
-
 # --- the command line ---------------------------------------------------------------------------------------------------
 
-def main(argv=None, github=None):
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    listing = commands.add_parser("candidates", help="list the ledgers of earlier push runs on the branch")
-    listing.add_argument("--repository", required=True, help="the GitHub repository, owner/name")
-    listing.add_argument("--branch", help="the branch whose push runs to list (default: base_branch, from the run's "
-                                          "GITHUB_EVENT_NAME, GITHUB_BASE_REF, GITHUB_EVENT_PATH and GITHUB_REF_NAME)")
-    listing.add_argument("--head", required=True, help="this build's commit")
-    listing.add_argument("--run", required=True, type=int)
-    listing.add_argument("--attempt", required=True, type=int)
-    listing.add_argument("--work", help="where the ci-record artifacts are downloaded (default: a new folder)")
     writing = commands.add_parser("build", help="write test-ledger.json for this build")
     writing.add_argument("--ci-record", required=True, help="this build's ci-record.json (its run and source parts)")
     writing.add_argument("--candidates", required=True, action="append",
-                         help="a candidates file: GitHub's (candidates) or the archive's (eng/release-archive.py ledgers)")
+                         help="a candidates file: GitHub's or the archive's (eng/ledger-history.py history or fetch)")
     writing.add_argument("--catalog", nargs=2, action="append", default=[], metavar=("RID", "FILE"),
                          help="a C# test assembly's catalog on a target")
     writing.add_argument("--rust-list", nargs=2, action="append", default=[], metavar=("RID", "FILE"),
@@ -1013,36 +531,27 @@ def main(argv=None, github=None):
     writing.add_argument("--recovered", action="store_true", help="the gap was recovered once; assign no date over one")
     writing.add_argument("--gaps", help="on a gap (exit 3), the gaps file to write for recovery: each piece's kind, the "
                                         "attempts and commits to recover, and its sentence")
-    for command in (listing, writing):
-        command.add_argument("--out", required=True)
-        command.add_argument("--git", default=str(ROOT), help="the checkout whose history decides ancestry")
+    writing.add_argument("--out", required=True)
+    writing.add_argument("--git", default=str(ROOT), help="the checkout whose history decides ancestry")
     args = parser.parse_args(argv)
     try:
-        if args.command == "candidates":
-            work = args.work or tempfile.mkdtemp(prefix="ledger-candidates-")
-            document = list_candidates(github or GitHub(args.repository, work), args.branch or base_branch(), args.head,
-                                       (args.run, args.attempt), ancestry(args.git))
-            problems = []
-        else:
-            document, problems = build(args)
+        document, problems = build(args)
     except Gap as stopped:
         for piece in stopped.pieces:
             print(gap_line(piece), file=sys.stderr)
         if args.gaps:
-            Path(args.gaps).parent.mkdir(parents=True, exist_ok=True)
-            coverage_record.write(args.gaps, {"gaps": stopped.pieces, "head": stopped.head, "schema": SCHEMA})
+            history.write_json(args.gaps, {"gaps": stopped.pieces, "head": stopped.head, "schema": SCHEMA})
         print("::error::test-ledger: the history has a gap; recover it once, then run again with --recovered",
               file=sys.stderr)
         return 3
-    except Refused as error:
+    except (Refused, history.Refused) as error:
         print(f"::error::test-ledger: {error}", file=sys.stderr)
         return 2
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     coverage_record.write(args.out, document)
     for line in problems:
         print(f"::error::test-ledger: {line}", file=sys.stderr)
-    print(f"test-ledger: wrote {args.out}" + (f": {len(document['tests'])} methods, history {document['history']}"
-                                              if args.command == "build" else f": {len(document['runs'])} candidates"),
+    print(f"test-ledger: wrote {args.out}: {len(document['tests'])} methods, history {document['history']}",
           file=sys.stderr)
     return 1 if problems else 0
 
