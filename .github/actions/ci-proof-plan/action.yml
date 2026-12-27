@@ -65,6 +65,12 @@ outputs:
   restore:
     description: JSON include list of {name, run_id} artifacts to republish in this run.
     value: ${{ steps.plan.outputs.restore }}
+  hardware:
+    description: >-
+      JSON object, GPU unit id -> the pinned artifact of its reused proof's hardware results {name, run_id, artifact_id,
+      digest, expires_at, origin_run, origin_attempt, origin_sha} (a proof whose results cannot be pinned is no proof: the
+      unit runs here); read in place by the ledger and record jobs (.github/actions/ci-proof-read), not restored for them.
+    value: ${{ steps.plan.outputs.hardware }}
   units:
     description: JSON object, unit id -> {job, gate, scheduled, hit} (hit = the reused proof's run_id, result, outputs).
     value: ${{ steps.plan.outputs.units }}

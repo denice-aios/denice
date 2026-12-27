@@ -52,6 +52,24 @@ class Fixture(unittest.TestCase):
                 "denice-entry::bin/denice-entry": {"hosting::tests::nul_in_an_argument_is_refused": ["hosting-r1"]},
                 "denice-entry::real_entry": {"the_entry_starts": ["entry-r1"]}}})
 
+    def test_each_moniker_s_place_is_kept_for_messages_and_never_written(self):
+        """read_report keeps the file and line of each test's first line naming a moniker (work-check names them);
+        the written document is the same as before."""
+        report = monikers.read_report(FIXTURE)
+        root = FIXTURE.resolve()
+        self.assertEqual(sorted((binary, test, str(Path(file).relative_to(root)), line, name)
+                                for binary, test, file, line, name in report.places), [
+            ("denice-core", "version::tests::nested::deep", "crates/denice-core/src/version_tests.rs", 19, "version-r3"),
+            ("denice-core", "version::tests::release_outranks_its_own_pre_release",
+             "crates/denice-core/src/version_tests.rs", 12, "version-r1"),
+            ("denice-core", "version::tests::release_outranks_its_own_pre_release",
+             "crates/denice-core/src/version_tests.rs", 13, "version-r2"),
+            ("denice-entry::bin/denice-entry", "hosting::tests::nul_in_an_argument_is_refused",
+             "crates/denice-entry/src/hosting.rs", 5, "hosting-r1"),
+            ("denice-entry::real_entry", "the_entry_starts", "crates/denice-entry/tests/real_entry.rs", 1, "entry-r1")])
+        self.assertEqual(report.document(), monikers.read(FIXTURE))
+        self.assertNotIn("places", json.dumps(report.document()))
+
     def test_the_file_is_written_where_asked(self):
         with tempfile.TemporaryDirectory() as work:
             out = Path(work) / "out" / "rust-monikers.json"

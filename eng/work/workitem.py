@@ -20,6 +20,8 @@ TYPES = ("Feature", "Task", "Bug")
 WORK_APPROVAL_FIELD = "Work approval"
 WORK_APPROVED = "Approved"
 MONIKER = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*-r[0-9]+")
+# What every message about a name that is not a moniker tells the reader to use.
+MONIKER_FORMAT = "Use lower-case letters, digits and hyphens ending in -r<number>, e.g. tabs-r3."
 BLOCK = re.compile(r"^```denice-work[ \t]*\r?\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL)
 SHA256 = r"sha256:([0-9a-f]{64})"
 REQUEST = re.compile(r"\A/denice approval-request public[ \t]*\r?\n+```json[ \t]*\r?\n(.*?)\r?\n```[ \t]*\Z", re.DOTALL)
@@ -276,13 +278,39 @@ def check_benefits(issue, block, vocabulary, add):
             add(f"#{issue.number}: benefit {index} needs an \"explanation\" of how the Feature delivers it.")
 
 
-def check_names(issues_blocks):
+def check_names(issues_blocks, histories=None):
     """The problems with permanent requirement names across every issue, open, closed and retired (requirement
     requirement-format). `issues_blocks` maps issue number to its block; the lowest issue number keeps a name."""
+    return name_owners(issues_blocks, histories)[1]
+
+
+def name_owners(issues_blocks, histories=None):
+    """(owner, problems): every valid requirement name across the issues, {name: (issue number, "active" or "retired")},
+    the lowest issue number keeping a name; and check_names' problems. An issue holds the names its current block lists
+    and every name any of its approved texts listed (`histories`, {number: approved_history}): "Each requirement receives
+    a unique, permanent moniker when created", so a name dropped from an issue stays that issue's, and another issue
+    listing it later, approved or not, is refused (no approval of another issue moves a name). A name ever retired in
+    its issue's approved texts is held as retired. Approval is evidence that an issue held a name, not when it was
+    created: which issue keeps a name is still the lowest number."""
     owner = {}
     problems = []
-    for number in sorted(issues_blocks):
-        block = issues_blocks[number]
+    histories = histories or {}
+
+    def claim(number, name, kind):
+        """Gives `name` to issue `number`, or the problem when an issue with a lower number holds it."""
+        if name in owner:
+            first, first_kind = owner[name]
+            if first == number:
+                return
+            if first_kind == "retired":
+                problems.append(f"#{number}: {name} was retired in #{first} and can never be reused. Choose a new moniker.")
+            else:
+                problems.append(f"#{number}: {name} is already used by #{first}. Choose an unused moniker.")
+            return
+        owner[name] = (number, kind)
+
+    for number in sorted({*issues_blocks, *histories}):
+        block = issues_blocks.get(number) or {}
         entries = [("active", e) for e in (block.get("requirements") or [])
                    if isinstance(e, dict) or not isinstance(block.get("requirements"), list)]
         entries += [("retired", e) for e in (block.get("retired") or [])]
@@ -297,19 +325,131 @@ def check_names(issues_blocks):
                     problems.append(f"#{number}: a retired requirement has no id. Keep its original \"id:\".")
                 continue
             if not isinstance(name, str) or not MONIKER.fullmatch(name):
-                problems.append(f"#{number}: \"{name}\" is not a valid moniker. Use lower-case letters, digits and "
-                                "hyphens ending in -r<number>, e.g. tabs-r3.")
+                problems.append(f"#{number}: \"{name}\" is not a valid moniker. {MONIKER_FORMAT}")
                 continue
             if kind == "active" and not _text(entry.get("text")):
                 problems.append(f"#{number}: requirement {name} has no \"text:\".")
-            if name in owner:
-                first, first_kind = owner[name]
-                if first_kind == "retired":
-                    problems.append(f"#{number}: {name} was retired in #{first} and can never be reused. Choose a new moniker.")
-                else:
-                    problems.append(f"#{number}: {name} is already used by #{first}. Choose an unused moniker.")
+            claim(number, name, kind)
+        approved = histories.get(number) or []
+        retired = {name for text in approved for name in held_names(text)[1]}
+        for name in sorted({name for text in approved for name in sum(held_names(text), [])}):
+            if MONIKER.fullmatch(name):
+                claim(number, name, "retired" if name in retired else "active")
+    return owner, problems
+
+
+def owner_record(owner):
+    """The owner map as work-check's record keeps it (eng/work/validate.py write_record): {name: {"issue", "kind"}}."""
+    return {name: {"issue": number, "kind": kind} for name, (number, kind) in sorted(owner.items())}
+
+
+def owner_from_record(record):
+    """The owner map from work-check's record (owner_record's form)."""
+    return {name: (entry["issue"], entry["kind"]) for name, entry in record.items()}
+
+
+def test_moniker_problems(owner, cited):
+    """The problems with the requirement names tests check: `cited` is [(where, moniker)], where naming the test for the
+    message. A moniker must be a requirement name some issue holds (`owner`, name_owners' map: each issue's current block
+    and approved texts, open or closed), and not a retired one: "Retired monikers are never reused"."""
+    problems = []
+    for where, name in cited:
+        if name not in owner:
+            problems.append(f"{where} checks {name}, which no issue lists as a requirement. Check an existing "
+                            "requirement's moniker, or add the requirement to its issue first.")
+        elif owner[name][1] == "retired":
+            problems.append(f"{where} checks {name}, which was retired in #{owner[name][0]} and can never be reused. "
+                            "Check the requirement that replaced it.")
+    return problems
+
+
+def approved_texts(issue, people, notes=None):
+    """Each approval of the issue's public text that counts, oldest first, as (sha256, text): posted by a listed human
+    developer, never edited, naming the exact bytes a request comment on the same issue carries. A deleted comment is
+    simply absent, so it approves nothing. Each approval ignored is explained in `notes`."""
+    n = f"#{issue.number}"
+    notes = [] if notes is None else notes
+    requested = {}
+    for comment in issue.comments:
+        match = REQUEST.match(comment.body.strip())
+        if match:
+            requested.setdefault(fingerprint(match.group(1)), match.group(1))
+    approvals = []
+    for comment in sorted(issue.comments, key=lambda c: c.created):
+        match = APPROVE.match(comment.body.strip())
+        if not match:
+            continue
+        digest = match.group(1)
+        if comment.author not in people:
+            notes.append(f"{n}: ignored an approval by {comment.author}, who is not listed in eng/work/people.yaml.")
+            continue
+        if comment.edited:
+            notes.append(f"{n}: ignored the approval of sha256:{digest[:12]}…, which was edited after it was posted.")
+            continue
+        if digest not in requested:
+            notes.append(f"{n}: ignored the approval of sha256:{digest[:12]}…: no approval request on the issue "
+                         "carries text with that fingerprint.")
+            continue
+        approvals.append((digest, requested[digest]))
+    return approvals
+
+
+def read_approvals(approvals):
+    """approved_texts' [(sha256, text)] with each text read as JSON; one that is not a JSON object holds no names."""
+    read = []
+    for digest, text in approvals:
+        try:
+            data = json.loads(text)
+        except ValueError:
+            continue
+        if isinstance(data, dict):
+            read.append((digest, data))
+    return read
+
+
+def approved_history(issue, people):
+    """The issue's approved public texts that count (approved_texts), oldest first, read as JSON (read_approvals)."""
+    return [data for _, data in read_approvals(approved_texts(issue, people))]
+
+
+def held_names(text):
+    """([active names], [retired names]) a block or an approved public text lists, in order; an id that is not text
+    names nothing (check_names reports it)."""
+    def names(entries):
+        return [name for name in requirement_ids(entries if isinstance(entries, list) else []) if isinstance(name, str)]
+    return names(text.get("requirements")), names(text.get("retired"))
+
+
+def history_problems(n, approvals, block):
+    """The problems with an issue's requirement names across its approvals (`approvals`, [(sha256, approved text)]
+    oldest first) and its current block ("Each requirement receives a unique, permanent moniker when created"): a name
+    any approved text lists must be in the current block and in the newest approved text, active or retired; and a
+    name retired in one approved text may never be active in a later one or now ("Retired monikers are never reused",
+    within the issue that retired them too). A name an approval in between left out and a later one lists again never
+    left its issue (name_owners keeps it there), so restoring it is not reuse. Each name's problem is given once."""
+    now_active, now_retired = held_names(block)
+    newest_digest, newest = approvals[-1] if approvals else (None, {})
+    newest_active, newest_retired = held_names(newest)
+    problems, dropped, returned = [], set(), set()
+    for index, (digest, earlier) in enumerate(approvals):
+        active, retired = held_names(earlier)
+        for name in active + retired:
+            if name in dropped:
                 continue
-            owner[name] = (number, kind)
+            if name not in now_active + now_retired:
+                dropped.add(name)
+                problems.append(f"{n}: {name} was in the approved text and is now missing. Move it to \"retired:\" "
+                                "instead of deleting it.")
+            elif name not in newest_active + newest_retired:
+                dropped.add(name)
+                problems.append(f"{n}: {name} was in the approved text sha256:{digest[:12]}… and is missing from the "
+                                f"newest approved text sha256:{newest_digest[:12]}…. Get the text that lists it again "
+                                "approved, or retire it.")
+        later_active = [name for _, text in approvals[index + 1:] for name in held_names(text)[0]] + now_active
+        for name in retired:
+            if name not in returned and name in later_active:
+                returned.add(name)
+                problems.append(f"{n}: {name} was retired in {n} and can never be reused. Choose a new moniker.")
     return problems
 
 
@@ -332,40 +472,11 @@ def check_approval(issue, block, people):
     n = f"#{issue.number}"
     text = public_text(issue, block)
     state = Approval(current_hash=fingerprint(text))
-    requested = {}
-    for comment in issue.comments:
-        match = REQUEST.match(comment.body.strip())
-        if match:
-            requested.setdefault(fingerprint(match.group(1)), match.group(1))
-    for comment in sorted(issue.comments, key=lambda c: c.created):
-        match = APPROVE.match(comment.body.strip())
-        if not match:
-            continue
-        digest = match.group(1)
-        if comment.author not in people:
-            state.notes.append(f"{n}: ignored an approval by {comment.author}, who is not listed in eng/work/people.yaml.")
-            continue
-        if comment.edited:
-            state.notes.append(f"{n}: ignored the approval of sha256:{digest[:12]}…, which was edited after it was posted.")
-            continue
-        if digest not in requested:
-            state.notes.append(f"{n}: ignored the approval of sha256:{digest[:12]}…: no approval request on the issue "
-                               "carries text with that fingerprint.")
-            continue
-        state.approved, state.approved_hash = requested[digest], digest
+    approvals = approved_texts(issue, people, state.notes)
+    if approvals:
+        state.approved_hash, state.approved = approvals[-1]
     state.current = state.approved_hash == state.current_hash
-    if state.approved is not None:
-        approved = json.loads(state.approved)
-        kept = set(requirement_ids(block.get("requirements") or [])) | set(requirement_ids(block.get("retired") or []))
-        for name in requirement_ids(approved.get("requirements") or []) + requirement_ids(approved.get("retired") or []):
-            if name and name not in kept:
-                state.problems.append(f"{n}: {name} was in the approved text and is now missing. Move it to "
-                                      "\"retired:\" instead of deleting it.")
-        active = set(requirement_ids(block.get("requirements") or []))
-        for name in requirement_ids(approved.get("retired") or []):
-            if name and name in active:
-                # requirement moniker: "Retired monikers are never reused", within the issue that retired them too.
-                state.problems.append(f"{n}: {name} was retired in {n} and can never be reused. Choose a new moniker.")
+    state.problems += history_problems(n, read_approvals(approvals), block)
     challenged = {}
     for comment in sorted(issue.comments, key=lambda c: c.created):
         body = comment.body.strip()
@@ -466,11 +577,15 @@ def uat_problems(issue, block, current, decisions, where, alternative=None):
             return [f"{n}: {named.artifact}/{named.path} in run {named.run} has sha256:{(digest or '')[:12]}…, not the "
                     f"named sha256:{named.sha256[:12]}…. Name the file CI made."]
         return []
+    script = plan.get("script")
+    if not isinstance(script, str) or not script.strip():
+        # A plan that names no script can never authorize a recording: which script is the Feature's UAT is unknown.
+        return [f"{n}: its demonstration names no script, so no recording can be its UAT. Add the agreed Diagnostics "
+                "script as demonstration.script and approve it."]
     systems = block.get("systems") or []
     if not systems:
         return [f"{n}: the Feature names no systems, so UAT cannot tell which recordings it needs. Add \"systems:\" to "
                 "its denice-work block and approve it."]
-    script = plan.get("script") or "the agreed Diagnostics script"
     problems = []
     for system in systems:
         recording = current.get(RECORDING_OS.get(system))

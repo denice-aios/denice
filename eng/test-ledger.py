@@ -21,20 +21,35 @@ Commands:
 
   build --ci-record <file> --candidates <file> [--candidates <file>]... --out <test-ledger.json> [--catalog <rid> <file>]...
         [--rust-list <rid> <file>]... [--rust-monikers <file>] [--results <file>]... [--artifacts <folder> [--discover]]
-        [--recovered] [--gaps <file>] [--git <checkout>]
+        [--recovered] [--gaps <file>] [--git <checkout>] [--plan-units <JSON> --plan-hardware <JSON>]
+        [--work-check | --work-record <work.json>]
       Writes test-ledger.json for this build from its catalogs (each C# test assembly's `test-catalog` JSON per target,
       tests/Denice.TestHelpers/TestCatalog.cs; each target's `cargo nextest list --message-format json`; the Checks doc
       lines eng/rust-test-monikers.py reads), its results (tests-<rid>.json, eng/test-results.py; rust-tests-<rid>.json,
-      eng/rust-test-results.py), the candidates (GitHub's, and after a gap the archive's, from eng/release-archive.py
-      ledgers), and the source facts of its ci-record.json (eng/ci-record.py, whole or --parts run,source): commit
+      eng/rust-test-results.py), the candidates (GitHub's, after a gap the archive's, from eng/release-archive.py
+      ledgers, and the ledger job's one reread of an attempt Prepare found in progress: eng/ledger-history.py reread),
+      and the source facts of its ci-record.json (eng/ci-record.py, whole or --parts run,source): commit
       (source.checkout), date (run.created: when the CI run was created, never the commit's date), run (run.id),
       attempt (run.attempt), pr (source.pr) and work (source.work).
       With --discover, the catalogs, results, Rust test lists and monikers report are read from --artifacts, the folder
       the ledger job downloads every evidence artifact into, one folder each (discover): each C# catalog at
-      test-catalogs/<rid>/*.json; each tests-*.json, rust-tests-*.json and hardware-tests-*.json; each Rust gate leg's
+      test-catalogs/<rid>/*.json; each tests-*.json and rust-tests-*.json (never a GPU hardware run's: those come from
+      the plan, --plan-units and --plan-hardware, hardware_results); each Rust gate leg's
       test lists, evidence-rust-<rid>/<pass>.nextest-list.json (win-arm64 has two: msvc and rust-lld), under the target its
       folder names; and the monikers report every leg made from the same Rust sources, evidence-rust-<rid>/
       rust-monikers.json, which must be one file in all of them.
+
+      With --plan-units and --plan-hardware (the plan job's outputs) it also reads the GPU hardware runs' results the
+      plan names (hardware_results): a GPU unit run here, its own upload; a reused one, its proof's pinned artifact as
+      .github/actions/ci-proof-read read it in place.
+
+      With --work-check it reads this run's work-check record (work.json in the newest work-check-<n> artifact up to
+      this attempt, the run and attempt its ci-record.json names, GITHUB_REPOSITORY's) through eng/ci-record.py's own
+      artifact reads; --work-record gives that file directly. Every target's C# catalog [Checks] moniker must be a
+      requirement name an issue holds and not a retired one (workitem.test_moniker_problems over the record's
+      requirement_names, workitem.owner_from_record): an unknown or retired one is a problem naming its project, method
+      and targets. Catalogs that list a moniker with no record, or a record without requirement_names, are a problem
+      too: the monikers are never taken as checked.
 
 The ancestor. A candidate is verified when its ledger can be read, names the run, attempt and commit the candidate
 names, and git says its commit is an ancestor of this build's commit (git merge-base --is-ancestor, through
@@ -47,7 +62,9 @@ downloaded, or names a ledger that is missing or wrong) on a commit between the 
 there is no nearest though such a lost ledger exists, when two verified ancestors leave no nearest, when a shallow
 clone cannot say whether a candidate is an ancestor, or when an ancestor's push run between the nearest ancestor and
 this build had not finished when Prepare listed the history (queued or running) or was cancelled before it left a
-ledger: that commit had no build this ledger can date from, never "no build ran", and never this build's date. A
+ledger, unless GitHub's complete jobs listing for that attempt shows no job with a step or a runner (it never started:
+the same as no run there; a read failure or a partial listing keeps the gap): that commit had no build this ledger can
+date from, never "no build ran", and never this build's date. A
 verified ledger that records an unresolved gap ("history" "history-gap") is never the nearest ancestor: it is no
 evidence that the history before it was complete. Between the nearest ancestor and this build it is a gap naming its run
 and attempt, and only a successful rerun of that build replaces it; a rerun of that build itself is not stopped by it.
@@ -58,7 +75,8 @@ missing piece on its own machine-readable GAP line (gap_line), and with --gaps a
   GAP history :: ...                                     what only a deeper fetch of the history can settle
   GAP unfinished run=<id> number=<n> attempt=<n> status=<status> conclusion=<conclusion> commit=<sha> :: ...
                                                          an ancestor's attempt still queued or running, or cancelled
-                                                         before it left a ledger: nothing recovers it now
+                                                         before it left a ledger and not shown never to have
+                                                         started: nothing recovers it now
   GAP incomplete run=<id> attempt=<n> commit=<sha> :: ...  an ancestor's ledger that records an unresolved gap: a
                                                          successful rerun of that build is required
 CI recovers it once, narrowly, in Prepare: it fetches the history the clone lacks, and eng/ledger-history.py fetch
@@ -82,15 +100,19 @@ oldest push run GitHub still lists; at or after it, GitHub's listing is complete
 
 Exit 0 when the ledger is written; 1 when it is written with a problem (a gap that remains, a RenamedFrom that matches
 no former test or more than one, a rejected Rust RenamedFrom line, a project whose catalog is missing, a Rust test
-whose monikers are unavailable); 2 when an input cannot be read (no file); 3 when
+whose monikers are unavailable, a C# moniker no issue holds or a retired one, C# monikers left unchecked); 2 when an
+input cannot be read (no file); 3 when
 the history has a gap to recover first (no file).
 """
 import argparse
 import importlib
 import importlib.util
+import json
+import os
 from pathlib import Path
 import re
 import sys
+import tempfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -111,6 +133,8 @@ def _load(name, file):
 test_results = _load("test_results", "test-results.py")
 rust_test_results = _load("rust_test_results", "rust-test-results.py")
 ci_record = _load("ci_record", "ci-record.py")
+# The requirement names' owner map and the moniker check work-check uses (eng/work/workitem.py, as the record imports it).
+workitem = ci_record.validate.workitem
 Refused = test_results.Refused
 
 # The history this file shares with Prepare (eng/ledger-history.py): the candidates, the nearest ancestor, the gaps.
@@ -301,7 +325,8 @@ def results(paths, artifacts=None):
 # The ledger job's layout (ci.yml, the ledger job): every evidence artifact downloaded into a folder of its own. A Rust gate
 # leg's artifact is evidence-rust-<rid> (eng/rust-checks.sh writes its files at the artifact's root).
 RUST_ARTIFACT = re.compile(r"evidence-rust-(?P<rid>(?:osx|win|linux)-(?:x64|arm64))")
-RESULT_NAMES = (re.compile(r"tests-.+\.json"), re.compile(r"rust-tests-.+\.json"), re.compile(r"hardware-tests-.+\.json"))
+# The GPU hardware runs' results are never found by name: build reads the ones the plan names (hardware_results).
+RESULT_NAMES = (re.compile(r"tests-.+\.json"), re.compile(r"rust-tests-.+\.json"))
 MONIKERS_REPORT = "rust-monikers.json"
 
 
@@ -578,7 +603,41 @@ def ledger(facts_, present, outcomes, nearest, gaps, refused, catalogs_given, gi
     return document, problems
 
 
-def build(args):
+def read_work_check(facts_, github):
+    """This run's work-check record (work.json in the newest work-check-<n> artifact up to this attempt), read as
+    eng/ci-record.py reads it (artifact_json, newest_attempt), or UNAVAILABLE."""
+    names = github.artifacts(facts_["run"])
+    return ci_record.artifact_json(github, facts_["run"], names,
+                                   ci_record.newest_attempt(names or (), "work-check", facts_["attempt"]), "work.json")
+
+
+def moniker_problems(catalogs, work):
+    """The problems with the requirement names every target's C# catalog says its tests check: each must be a name the
+    issues hold, not a retired one, by work-check's record (`work`, its requirement_names; None when no record was
+    given), through workitem.test_moniker_problems; each problem names the test's project, method and targets."""
+    cited = {}
+    for rid, path in catalogs:
+        assembly, tests = read_catalog(path)
+        for test in tests:
+            for name in test["monikers"]:
+                cited.setdefault((assembly, test["method"], name), set()).add(rid)
+    if not cited:
+        return []
+    if work is None:
+        return ["the C# catalogs name requirement monikers, but no work-check record was given (--work-check or "
+                "--work-record), so they were not checked"]
+    try:
+        owner = workitem.owner_from_record(work["requirement_names"])
+    except (KeyError, TypeError, AttributeError) as error:
+        return [f"the work-check record has no readable requirement_names ({error!r}), so the C# catalogs' monikers were "
+                "not checked"]
+    return workitem.test_moniker_problems(owner, [
+        (f"C# test {method} (project {project}, targets {', '.join(sorted(targets))})", name)
+        for (project, method, name), targets in sorted(cited.items())])
+
+
+def build(args, github=None):
+    """The ledger and its problems; `github` reads this run's artifacts for --work-check (eng/ci-record.py GitHub)."""
     if args.discover:
         if args.artifacts is None or args.catalog or args.results or args.rust_list or args.rust_monikers:
             raise Refused("--discover reads everything from --artifacts: give --artifacts and no --catalog, --results, "
@@ -593,7 +652,24 @@ def build(args):
     problems += rename_problems
     present = methods([tuple(c) for c in args.catalog], [tuple(r) for r in args.rust_list],
                       read_monikers(args.rust_monikers), problems, rust_renames)
-    outcomes = results(args.results, args.artifacts)
+    hardware, hardware_problems = hardware_results(read_plan_part(args.plan_units, "--plan-units"),
+                                                   read_plan_part(args.plan_hardware, "--plan-hardware"),
+                                                   facts_["run"], facts_["attempt"], args.artifacts)
+    problems += hardware_problems
+    work = None
+    if args.work_record:
+        work = read_json(args.work_record, "a work-check record")
+    elif args.work_check:
+        repository = os.environ.get("GITHUB_REPOSITORY")
+        if github is None and not repository:
+            raise Refused("--work-check reads this run's artifacts, and GITHUB_REPOSITORY names no repository")
+        work = read_work_check(facts_, github or ci_record.GitHub(repository, tempfile.mkdtemp()))
+    if work == UNAVAILABLE:
+        problems.append(f"run {facts_['run']} attempt {facts_['attempt']}'s work-check record could not be read, so the "
+                        "C# catalogs' monikers were not checked")
+    else:
+        problems += moniker_problems([tuple(c) for c in args.catalog], work)
+    outcomes = results(args.results + hardware, args.artifacts)
     nearest, refused, _lost, gaps = choose(runs, facts_["commit"], (facts_["run"], facts_["attempt"]), ancestry(args.git),
                                            tool_check(args.git), first_parent_walk(args.git), oldest)
     document, found = ledger(facts_, present, outcomes, nearest, gaps, refused,
@@ -602,6 +678,54 @@ def build(args):
 
 
 # --- the candidates -----------------------------------------------------------------------------------------------------
+
+# --- the GPU hardware runs' results -------------------------------------------------------------------------------------
+
+def read_plan_part(text, option):
+    """A plan job output given on the command line (JSON), None when not given; Refused when it is not a JSON object."""
+    if text is None:
+        return None
+    try:
+        found = json.loads(text)
+    except ValueError as error:
+        raise Refused(f"{option} is not JSON: {error}") from error
+    if not isinstance(found, dict):
+        raise Refused(f"{option} is not a JSON object")
+    return found
+
+
+def hardware_results(units, pins, run, attempt, artifacts):
+    """(results files, problems): the GPU hardware runs' results this build (run `run`, attempt `attempt`) reads, chosen
+    from the plan's units and pins (eng/ci-record.py hardware_sources, the record's same choice), never by a name
+    pattern, each from its artifact's own folder under `artifacts`: a GPU unit run here, its newest own upload up to this
+    attempt (this build's); a reused one, the artifact the plan pinned from its proof, read in place
+    (.github/actions/ci-proof-read). Each is checked as the record checks it (eng/ci-record.py verified_hardware): a
+    reused one's origin.json, which the read writes last, once every check passed, must name the proof's origin
+    (results then date its tests' first run to that run), and the file must name its target and, in its own run block,
+    the run and attempt that made it (the proof's, or this run and its own upload's attempt). Results the plan did
+    not pin (a plan from before the pins), that were not uploaded, or that were not read and verified in the job are a
+    problem naming the unit (a pin the plan cannot make is no proof: the unit runs here, plan.py): the ledger is written with
+    them missing, never with a date taken from elsewhere."""
+    if units is None:
+        return [], []
+    folder = Path(artifacts) if artifacts else None
+    names = sorted(path.name for path in folder.iterdir() if path.is_dir()) if folder and folder.is_dir() else []
+    paths, problems = [], []
+    for source in ci_record.hardware_sources(units, pins, attempt, names):
+        where = f"the hardware results of {source.unit} ({source.target})"
+        root = folder / source.artifact if folder and source.artifact else None
+        if source.unavailable:
+            problems.append(f"{where} are unavailable: {source.unavailable}")
+        elif root is None or not (root / f"{ci_record.HARDWARE}{source.target}.json").is_file():
+            problems.append(f"{where}: {source.artifact} was not downloaded or read")
+        elif (verified := ci_record.verified_hardware(root, source, run)) is None:
+            problems.append(f"{where}: {source.artifact} was not read and verified as the plan names it (a reused unit's "
+                            "origin.json, which .github/actions/ci-proof-read writes only then, must name its proof; the "
+                            "file must name its target and the run and attempt that made it)")
+        else:
+            paths.append(verified[0])
+    return paths, problems
+
 
 # --- the command line ---------------------------------------------------------------------------------------------------
 
@@ -627,6 +751,13 @@ def main(argv=None):
                                         "attempts and commits to recover, and its sentence")
     writing.add_argument("--out", required=True)
     writing.add_argument("--git", default=str(ROOT), help="the checkout whose history decides ancestry")
+    writing.add_argument("--plan-units", help="the plan's units output (JSON): with --plan-hardware, the GPU hardware runs' "
+                                              "results are read as the plan names them (hardware_results)")
+    writing.add_argument("--plan-hardware", help="the plan's hardware output (JSON): each reused GPU unit's pinned results")
+    work = writing.add_mutually_exclusive_group()
+    work.add_argument("--work-check", action="store_true",
+                      help="read this run's work-check record (work.json) from its artifacts, to check the C# monikers")
+    work.add_argument("--work-record", help="a work-check record (work.json), to check the C# monikers")
     args = parser.parse_args(argv)
     try:
         document, problems = build(args)

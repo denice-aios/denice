@@ -1,0 +1,114 @@
+name: Read a pinned artifact of an earlier run
+description: >
+  Downloads exactly the artifact the plan pinned (.github/actions/ci-proof-plan/plan.py Pins) from the earlier run that
+  made it, into a folder of this job, with origin.json naming the run, attempt and commit that produced it. That id only,
+  while GitHub still records it as that name from that run with that SHA-256 digest and has not let it expire, and only
+  bytes that hash to that digest. With run-block, the results file at that path in it must name, in its own run block,
+  the run and attempt of the origin. The restore job republishes what it reads (.github/actions/ci-proof-restore); the
+  ledger and record jobs read a reused GPU unit's hardware results in place with it.
+inputs:
+  name:
+    description: The artifact name.
+    required: true
+  run-id:
+    description: The run whose proof recorded it.
+    required: true
+  artifact-id:
+    description: The artifact's id, as the plan pinned it (made by the proof's own run and attempt).
+    required: true
+  digest:
+    description: The artifact's digest as GitHub recorded it at upload (sha256:<hex>), as the plan pinned it.
+    required: true
+  github-token:
+    description: Token with actions:read.
+    required: true
+  path:
+    description: The folder to download it into; origin.json is written at its root.
+    required: true
+  origin-run:
+    description: >-
+      The run that produced the artifact (the proof's), for an artifact whose readers expect origin.json; empty for the
+      others, which stay exactly as produced. With origin-attempt and origin-sha it becomes origin.json.
+    required: false
+    default: ''
+  origin-attempt:
+    description: The attempt of origin-run that produced the artifact.
+    required: false
+    default: ''
+  origin-sha:
+    description: The commit origin-run built.
+    required: false
+    default: ''
+  run-block:
+    description: >-
+      A results file's path in the artifact (hardware-tests-<rid>.json) whose run block ({id, attempt}) must name
+      origin-run and origin-attempt; empty to check none.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    # The plan pinned the artifact from the artifacts API; between the plan and here GitHub must still record it, live,
+    # under the same id and name, from the same run, with the same digest, expiring after now.
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        ID: ${{ inputs.artifact-id }}
+        NAME: ${{ inputs.name }}
+        RUN: ${{ inputs.run-id }}
+        DIGEST: ${{ inputs.digest }}
+      run: |
+        set -euo pipefail
+        record="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ID" \
+          --jq '[(.id | tostring), .name, (.workflow_run.id | tostring), (.digest // ""), (.expired | tostring), (.expires_at // "")] | @tsv')"
+        IFS=$'\t' read -r id name run digest expired expires <<< "$record"
+        if [ "$id" != "$ID" ] || [ "$name" != "$NAME" ] || [ "$run" != "$RUN" ] || [ "$digest" != "$DIGEST" ] \
+            || [ "$expired" != false ]; then
+          echo "::error::artifact $ID is $name from run $run with digest ${digest:-none} (expired: $expired), not the pinned $NAME from run $RUN with $DIGEST"
+          exit 1
+        fi
+        if [ -z "$expires" ] || [ "$(date -u -d "$expires" +%s)" -le "$(date -u +%s)" ]; then
+          echo "::error::artifact $ID ($NAME of run $RUN) expires at ${expires:-a time GitHub does not give}, not after now"
+          exit 1
+        fi
+    # By id, so no other artifact of the same name (another attempt's) can be taken; download-artifact refuses bytes
+    # that do not hash to GitHub's recorded digest.
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        artifact-ids: ${{ inputs.artifact-id }}
+        run-id: ${{ inputs.run-id }}
+        github-token: ${{ inputs.github-token }}
+        digest-mismatch: error
+        path: ${{ inputs.path }}
+    # The results file names the run and attempt that wrote it: they must be the origin's (the attempt the plan pinned
+    # the artifact from), never another attempt's.
+    - if: ${{ inputs.run-block != '' }}
+      shell: bash
+      env:
+        FILE: ${{ inputs.path }}/${{ inputs.run-block }}
+        ORIGIN_RUN: ${{ inputs.origin-run }}
+        ORIGIN_ATTEMPT: ${{ inputs.origin-attempt }}
+      run: |
+        set -euo pipefail
+        if ! jq -e --argjson run "$ORIGIN_RUN" --argjson attempt "$ORIGIN_ATTEMPT" \
+            '.run.id == $run and .run.attempt == $attempt' "$FILE" > /dev/null; then
+          echo "::error::$FILE does not name run $ORIGIN_RUN attempt $ORIGIN_ATTEMPT as its own"
+          exit 1
+        fi
+    # origin.json at the artifact's root names the run, attempt and commit that produced its files, so its readers (the
+    # coverage record, the release record, the test ledger, evidence.zip) can tell an artifact of an earlier run from one
+    # this run made. An artifact read again keeps the origin.json it already carries: that names the run that first
+    # produced it.
+    - shell: bash
+      env:
+        ORIGIN_RUN: ${{ inputs.origin-run }}
+        ORIGIN_ATTEMPT: ${{ inputs.origin-attempt }}
+        ORIGIN_SHA: ${{ inputs.origin-sha }}
+        TARGET: ${{ inputs.path }}
+      run: |
+        set -euo pipefail
+        if [ -n "$ORIGIN_RUN" ] && [ ! -f "$TARGET/origin.json" ]; then
+          jq -nce --argjson run "$ORIGIN_RUN" --argjson attempt "$ORIGIN_ATTEMPT" --arg sha "$ORIGIN_SHA" \
+            'if ($run|type) == "number" then {run: $run, attempt: $attempt, sha: $sha} else error("the origin names no run: \($run)") end' \
+            > "$TARGET/origin.json"
+        fi

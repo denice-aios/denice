@@ -31,9 +31,10 @@
 # check refuses any file not in its checksum list, and an install layout ships what it holds.
 #
 # An artifact marked `attempt: true` is uploaded as <name>-<attempt>, by each attempt that makes it: a GPU unit's hardware
-# run's test results, hardware-tests-<rid>-<attempt> (desktop-capability.yml). The plan restores the proof's attempt's
-# (.github/actions/ci-proof-plan/plan.py), and a release carries each one it used with its run and attempt
-# (eng/work/release.py hardware_entries).
+# run's test results, hardware-tests-<rid>-<attempt> (desktop-capability.yml). For a reused unit the plan pins the
+# proof's attempt's on every run (.github/actions/ci-proof-plan/plan.py `hardware`), which the ledger and record jobs read
+# in place (.github/actions/ci-proof-read), and restores it only for a release, which carries each one it used with its
+# run and attempt (eng/work/release.py hardware_entries).
 - id: macos/osx-arm64
   job: macos
   matrix: {rid: osx-arm64, runner: '"macos-latest"', arch: Arm64, filter: 'Category!=SoftwareGraphics'}

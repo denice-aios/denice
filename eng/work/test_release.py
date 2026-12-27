@@ -852,6 +852,98 @@ class UatRecordings(unittest.TestCase):
         code, out, _, _, _ = self.run_release(another_feature)
         self.assertEqual(code, 0, f"(1) {out}")
 
+    def release_and_work_check(self, change=None, nodes=None):
+        """The release and work-check on one fixture (fast's Alpha delivering #410, `change(github, history)` applied):
+        (release exit code, its output, #410's published take per system or None, work-check's UAT problems for #410 on
+        its finishing pull request #482, the takes work-check chose per system)."""
+        with History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
+            github = alpha(history, *(nodes or tabs()))
+            if change:
+                change(github, history)
+            code, out, document = record(history, github, "fast", "0.2.104-internal", evidence)
+            feature = github.issue(410)
+            block = workitem.read_block(feature)
+            with history.published():
+                problems = validate.check_uat(github, feature, block, github.uat_head, 482)
+                chosen = validate.current_recordings(github, feature, github.uat_head, 482,
+                                                     (block.get("demonstration") or {}).get("script"))
+        published = {entry["os"]: entry["sha256"] for entry in document["recordings"] if 410 in entry["features"]} \
+            if code == 0 else None
+        return code, out, published, problems, chosen
+
+    def assert_they_agree(self, code, out, published, problems, chosen):
+        """Both refuse, the release with each of work-check's problems, or both pass with the same take per system."""
+        self.assertEqual(code == 0, problems == [], f"release {code}, work-check {problems}: {out}")
+        if problems:
+            for problem in problems:
+                self.assertIn(f"The release cannot verify Feature #410's approved UAT recordings: {problem}", out)
+        else:
+            self.assertEqual(published, {system: take["recording_sha256"] for system, take in chosen.items()})
+
+    @staticmethod
+    def beside(first, digest, script="diagnostics/restore-tabs.yaml", approve=True):
+        """A change adding a macOS take of #410 in the approved take's own upload (run UAT_RUN, attempt 1: a second
+        numbered folder of it), listed before that take when `first`; its script missing when script is KeyError."""
+        def change(github, history):
+            recorded = github.recorded[github.uat_head]
+            made = github.record(github.uat_head, 410, digest=digest, os_name="macos", run=UAT_RUN, script=script)
+            if approve:
+                github.decide(410, made)
+            added = recorded.pop()
+            if script is KeyError:
+                del added["script"]
+            recorded.insert(next(i for i, take in enumerate(recorded) if take["os"] == "macos") if first else len(recorded),
+                            added)
+        return change
+
+    def test_missing_or_ambiguous_identity_refuses_the_release_as_work_check_does(self):
+        """Items 1 to 3 on macOS, each in both folder orders, and an older approved take with a newer take naming #410
+        but no script: the release refuses, with work-check's own problem, and never publishes the older approval."""
+        ambiguous = (f"#410: the current macOS recording attempt of this change (macOS, run {UAT_RUN}) cannot be "
+                     f"identified (2 recording attempts of run {UAT_RUN} uploaded at ")
+        cases = []
+        for first in (True, False):
+            for name, script in (("missing", KeyError), ("null", None), ("empty", ""), ("spaces", "  ")):
+                cases.append((f"no script ({name}), first {first}", self.beside(first, "e" * 64, script), None, ambiguous))
+            cases.append((f"two declared takes, first {first}", self.beside(first, "f" * 64), None, ambiguous))
+        for name, plan in (("missing", ""), ("empty", '  script: ""\n')):
+            feature = approved(node(410, "Feature", TABS.replace("  script: diagnostics/restore-tabs.yaml\n", plan),
+                                    title="Restore all browser tabs", children=[(411, "Task")], work_approval="Approved"))
+            cases.append((f"plan script {name}", None, (feature, tabs()[1]), "#410: its demonstration names no script"))
+
+        def newer_without_script(github, history):
+            github.decide(410, github.record(github.uat_head, 410, digest="e" * 64, os_name="macos", run=UAT_RUN + 1,
+                                             script=""))
+        cases.append(("newer take without a script", newer_without_script, None,
+                      f"#410: the current macOS recording attempt of this change (macOS, run {UAT_RUN + 1}) cannot be "
+                      "identified (its sidecar names Feature #410 but no script"))
+        for name, change, nodes, wanted in cases:
+            with self.subTest(name):
+                code, out, published, problems, chosen = self.release_and_work_check(change, nodes)
+                self.assertEqual(code, 1, out)
+                self.assertTrue(any(problem.startswith(wanted) for problem in problems), problems)
+                self.assert_they_agree(code, out, published, problems, chosen)
+
+    def test_one_declared_take_among_unrelated_scripts_is_published_as_work_check_chose_it(self):
+        """In the approved take's upload, another Feature's script and another script naming #410 sit before or after it:
+        both pass, and the release publishes exactly the takes work-check chose."""
+        def unrelated(first):
+            def change(github, history):
+                recorded = github.recorded[github.uat_head]
+                for feature, digest, script in ((999, "1" * 64, "diagnostics/keep-scroll.yaml"),
+                                                (410, "2" * 64, "diagnostics/tabs-extra.yaml")):
+                    github.record(github.uat_head, feature, digest=digest, os_name="macos", run=UAT_RUN, script=script)
+                    if first:
+                        recorded.insert(next(i for i, take in enumerate(recorded) if take["os"] == "macos"),
+                                        recorded.pop())
+            return change
+        for first in (True, False):
+            with self.subTest(first=first):
+                code, out, published, problems, chosen = self.release_and_work_check(unrelated(first))
+                self.assertEqual(code, 0, out)
+                self.assertEqual(sorted(published), ["linux", "macos", "windows"])
+                self.assert_they_agree(code, out, published, problems, chosen)
+
     def exception_release(self, evidence_line, files):
         """fast's Alpha delivering #410 with an approved exception (test_validate.EXCEPTION): its finishing pull request
         #482 names its agreed evidence with `evidence_line` (none when None), and CI's live artifacts hold `files`

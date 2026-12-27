@@ -301,7 +301,7 @@ def select_run(artifact, attempt_info, artifact_list, run, attempt, work):
     if not (Path(artifact) / RUN_RECORD).is_file():
         raise ArchiveError([f"GitHub lists {name}, but it was not downloaded into {artifact} (see the download step's "
                             "tries)."])
-    artifact, selection, problems = Path(artifact), Selection(), []
+    artifact, selection, problems, hardware = Path(artifact), Selection(), [], {}
     results = artifact / "results"
     for path in sorted(artifact.rglob("*")):
         relative = path.relative_to(artifact).as_posix()
@@ -314,11 +314,13 @@ def select_run(artifact, attempt_info, artifact_list, run, attempt, work):
             selection.files[path.name] = path
         elif path.is_relative_to(results) and RESULT.fullmatch(path.relative_to(results).as_posix()):
             selection.files[path.relative_to(results).as_posix()] = path
+        elif path.parent == results and HARDWARE_RESULT.fullmatch(path.name):
+            hardware[path.name] = path  # a GPU hardware run's results: taken only as the record lists it (below)
         else:
             problems.append(f"{relative} is not an allowed file.")
     if RUN_RECORD not in selection.files:
         problems.append(f"{RUN_RECORD} is not in {artifact}; nothing is uploaded.")
-    sizes = {name: path.stat().st_size for name, path in selection.files.items()}
+    sizes = {name: path.stat().st_size for name, path in {**selection.files, **hardware}.items()}
     problems += [f"{name} is {size} bytes, over the {MAX_FILE}-byte cap." for name, size in sizes.items() if size > MAX_FILE]
     if sum(sizes.values()) > MAX_ATTEMPT:
         problems.append(f"The attempt's files are {sum(sizes.values())} bytes, over the {MAX_ATTEMPT}-byte cap.")
@@ -339,6 +341,13 @@ def select_run(artifact, attempt_info, artifact_list, run, attempt, work):
     for name, path in selection.files.items():
         if name != RUN_RECORD:
             problems += shape_problems(path, name)
+    # Each GPU hardware run's results the record lists (eng/ci-record.py hardware_part), checked as a release's are
+    # (select_hardware: its name, origin, run block and hash), and none it does not list.
+    listed_hardware, part = Selection(), record.get("hardware_tests")
+    select_hardware({"hardware_tests": {target: runs for target, runs in part.items() if runs != UNAVAILABLE}
+                     if isinstance(part, dict) else {}}, results, listed_hardware, problems)
+    selection.files.update(listed_hardware.files)
+    problems += [f"{name} is not named by {RUN_RECORD}." for name in hardware if name not in listed_hardware.files]
     selection.files[ATTEMPT_INFO] = Path(attempt_info)
     units = record.get("units")
     for uid, unit in sorted(units.items()) if isinstance(units, dict) else ():

@@ -2,6 +2,7 @@
 """Tests for eng/work/validate.py with GitHub replaced by GraphQL-shaped issue nodes (the shape ISSUE_QUERY returns).
 Run: python3 -IB eng/work/test_validate.py (needs the pinned yq, eng/devsetup.sh install probe)."""
 import contextlib
+import functools
 import hashlib
 import importlib
 import io
@@ -107,6 +108,11 @@ class FakeGitHub:
     def all_issues(self):
         return [validate.issue_from_graphql(n) for n in self.nodes.values()]
 
+    def released_requirements(self):
+        """The requirement ids verified published release records delivered, {issue: [ids]} in self.released (none by
+        default), and the records that did not verify, as problems in self.release_problems."""
+        return getattr(self, "released", {}), getattr(self, "release_problems", [])
+
     def pull_request(self, number):
         return self.pulls[number]
 
@@ -188,6 +194,26 @@ class IssueCommand(unittest.TestCase):
         code, out = run(github, "issue", "440")
         self.assertEqual(code, 1)
         self.assertIn("PROBLEM #440: tabs-r3 is already used by #410. Choose an unused moniker.", out)
+
+    def test_a_name_another_issue_s_approval_held_is_refused(self):
+        """#410's approved text held tabs-r3, which its current block dropped: #440 listing it is refused, read from
+        every issue's comments as work-check reads them."""
+        tabs = approved(node(410, "Feature", TABS))
+        tabs["body"] = body(TABS[:TABS.index("  - id: tabs-r3")] + TABS[TABS.index("demonstration:"):])
+        github = FakeGitHub(tabs, node(440, "Feature", OBVIOUS.replace("search-r1", "tabs-r3")))
+        code, out = run(github, "issue", "440")
+        self.assertEqual(code, 1)
+        self.assertIn("PROBLEM #440: tabs-r3 is already used by #410. Choose an unused moniker.", out)
+
+    def test_a_name_a_release_delivered_stays_reserved_after_its_issue_is_gone(self):
+        """#405 is gone from GitHub, but a published release record delivered it with gone-r1: #440 listing gone-r1 is
+        refused."""
+        github = FakeGitHub(node(440, "Feature", OBVIOUS.replace("search-r1", "gone-r1")))
+        self.assertEqual(run(github, "issue", "440")[0], 0, "without the release records the name is free")
+        github.released = {405: ["gone-r1"]}
+        code, out = run(github, "issue", "440")
+        self.assertEqual(code, 1)
+        self.assertIn("PROBLEM #440: gone-r1 is already used by #405. Choose an unused moniker.", out)
 
     def test_require_approval(self):
         github = FakeGitHub(node(410, "Feature", TABS))
@@ -614,6 +640,264 @@ def working_with(history, *pulls):
     return heads
 
 
+# A one-crate Rust workspace whose library tests check a listed requirement (tabs-r1), an unknown one (tabs-r9), one #410
+# retired (tabs-r2) and a malformed name, as eng/rust-test-monikers.py reads them.
+RUST_TESTS = """#[cfg(test)]
+mod tests {
+    /// Checks: tabs-r1
+    #[test]
+    fn restores() {}
+
+    /// Checks: tabs-r9
+    /// Checks: tabs-r2
+    #[test]
+    fn keeps_order() {}
+
+    /// Checks: Tabs_R3
+    #[test]
+    fn duplicates() {}
+}
+"""
+RETIRED_R2 = TABS + "retired:\n  - id: tabs-r2\n    text: Restore the window size.\n"
+
+
+# check_test_monikers as work-check calls it, before setUpModule points every other test at a Rust workspace with no
+# member: no test of this file depends on the repository's own Rust tests.
+CHECK_TEST_MONIKERS = validate.check_test_monikers
+
+
+def setUpModule():
+    no_rust_tests = Path(tempfile.mkdtemp())
+    unittest.addModuleCleanup(shutil.rmtree, no_rust_tests)
+    (no_rust_tests / "Cargo.toml").write_text("[workspace]\nmembers = []\n")
+    patcher = patch.object(validate, "check_test_monikers", functools.partial(CHECK_TEST_MONIKERS, rust=no_rust_tests))
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
+
+def rust_workspace(root, lib=RUST_TESTS):
+    """rust/ under the checkout `root`: the workspace denice-core, its library's source `lib`."""
+    crate = Path(root) / "rust" / "crates" / "denice-core"
+    (crate / "src").mkdir(parents=True)
+    (Path(root) / "rust" / "Cargo.toml").write_text('[workspace]\nmembers = ["crates/denice-core"]\n')
+    (crate / "Cargo.toml").write_text('[package]\nname = "denice-core"\nversion = "0.0.0"\n')
+    (crate / "src" / "lib.rs").write_text(lib)
+
+
+class TestMonikers(unittest.TestCase):
+    """Work-check refuses a Rust test whose `/// Checks:` line names a requirement no issue lists, a retired one or no
+    valid moniker, naming the test, its binary, file and line; on a pull request (an exempt one too) and on a push."""
+
+    WHERE = "Rust test tests::{test} (test binary denice-core, rust/crates/denice-core/src/lib.rs line {line})"
+    EXPECTED = [
+        WHERE.format(test="duplicates", line=12) + ' checks "Tabs_R3", which is not a valid moniker. Use lower-case '
+        "letters, digits and hyphens ending in -r<number>, e.g. tabs-r3.",
+        WHERE.format(test="keeps_order", line=7) + " checks tabs-r9, which no issue lists as a requirement. Check an "
+        "existing requirement's moniker, or add the requirement to its issue first.",
+        WHERE.format(test="keeps_order", line=8) + " checks tabs-r2, which was retired in #410 and can never be reused. "
+        "Check the requirement that replaced it."]
+
+    @staticmethod
+    def feature():
+        return approved(node(410, "Feature", RETIRED_R2, children=[(411, "Task")], work_approval="Approved"))
+
+    def owner(self):
+        """The names the issues hold, as work-check reads them (requirement_owners over every issue)."""
+        return validate.requirement_owners(FakeGitHub(self.feature()), test_workitem.PEOPLE)[0]
+
+    def test_each_unknown_retired_or_malformed_moniker_is_refused_with_where_the_test_is(self):
+        with tempfile.TemporaryDirectory() as root:
+            rust_workspace(root)
+            self.assertEqual(CHECK_TEST_MONIKERS(self.owner(), Path(root) / "rust"), self.EXPECTED)
+
+    def test_listed_requirements_pass_and_a_checkout_without_rust_has_none_to_check(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual(CHECK_TEST_MONIKERS(self.owner(), Path(root) / "rust"), [])
+            rust_workspace(root, RUST_TESTS[:RUST_TESTS.index("\n\n    /// Checks: tabs-r9")] + "\n}\n")
+            self.assertEqual(CHECK_TEST_MONIKERS(self.owner(), Path(root) / "rust"), [])
+
+    def test_the_checkout_s_rust_folder_is_the_default(self):
+        with tempfile.TemporaryDirectory() as root:
+            rust_workspace(root)
+            with patch.object(validate.workitem, "ROOT", Path(root)):
+                self.assertEqual(CHECK_TEST_MONIKERS(self.owner()), self.EXPECTED)
+
+    def test_an_unreadable_module_is_a_problem_not_a_skipped_test(self):
+        with tempfile.TemporaryDirectory() as root:
+            rust_workspace(root, "mod missing;\n")
+            problems = CHECK_TEST_MONIKERS(self.owner(), Path(root) / "rust")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertTrue(problems[0].startswith("The Rust tests' Checks lines cannot all be read: "), problems)
+
+    def test_an_exempt_pull_request_is_still_refused(self):
+        task = approved(node(411, "Task", TASK, parent=(410, "Feature"), work_approval="Approved"))
+        def setup(github, history, head):
+            rust_workspace(history.root)
+            # Work-check's own call, reading this checkout's rust/ (History.published makes it the checkout).
+            self.enterContext(patch.object(validate, "check_test_monikers", CHECK_TEST_MONIKERS))
+        code, out = pr(FakeGitHub(self.feature(), task), "no work block", number=266, setup=setup)
+        self.assertEqual(code, 1, out)
+        self.assertIn("is exempt", out)
+        for problem in self.EXPECTED:
+            self.assertIn(f"- {problem}", out)
+
+    def test_a_push_is_refused(self):
+        task = approved(node(411, "Task", TASK, parent=(410, "Feature"), work_approval="Approved"))
+        with History() as history:
+            before = history.tip("working")
+            working_with(history, merged(482, GOOD_BODY))
+            rust_workspace(history.root)
+            github = history.github(self.feature(), task)
+            with history.published(), rules()[0], rules()[1], \
+                    patch.object(validate, "check_test_monikers", CHECK_TEST_MONIKERS):
+                code, out = run(github, "range", "--base-sha", before, "--head-sha", history.tip("working"),
+                                "--base", "origin/working", "--branch", "working")
+        self.assertEqual(code, 1, out)
+        self.assertIn("brought: PR #482 completes #410", out)
+        for problem in self.EXPECTED:
+            self.assertIn(f"- {problem}", out)
+
+    def test_the_record_lists_every_name_the_issues_hold(self):
+        """work.json keeps requirement_names: every issue's active and retired names with the issue that keeps it, the
+        map the ledger checks C# monikers against; ci-record copies none of it."""
+        task = approved(node(411, "Task", TASK, parent=(410, "Feature"), work_approval="Approved"))
+        with tempfile.TemporaryDirectory() as folder:
+            record = Path(folder) / "work.json"
+            with History() as history:
+                head = history.head(history.tip("working"), "the change")
+                github = FakeGitHub(self.feature(), task)
+                github.pulls[266] = {"number": 266, "body": "no work block", "createdAt": OPENED, "baseRefName": "working",
+                                     "headRefName": "x", "baseRefOid": history.tip("working"), "headRefOid": head}
+                with history.published(), rules()[0], rules()[1]:
+                    code, out = run(github, "pr", "--number", "266", "--base", "origin/working", "--record", str(record))
+            written = json.loads(record.read_text())
+        self.assertEqual(code, 0, out)
+        self.assertEqual(written["requirement_names"], {"tabs-r1": {"issue": 410, "kind": "active"},
+                                                        "tabs-r2": {"issue": 410, "kind": "retired"},
+                                                        "tabs-r3": {"issue": 410, "kind": "active"}})
+
+    DOWNLOAD = "https://github.com/denice-aios/denice/releases/download"
+
+    RELEASES = [  # GitHub's release list: two versions with their release records and bundles, and the release list
+        {"tag_name": "0.2.104-internal", "assets": [
+            {"id": 71, "name": "release-record.json",
+             "browser_download_url": f"{DOWNLOAD}/0.2.104-internal/release-record.json"},
+            {"id": 81, "name": "release-record.json.cosign.bundle",
+             "browser_download_url": f"{DOWNLOAD}/0.2.104-internal/release-record.json.cosign.bundle"},
+            {"id": 73, "name": "denice-v0.2.104-linux-x64.zip",
+             "browser_download_url": f"{DOWNLOAD}/0.2.104-internal/denice-v0.2.104-linux-x64.zip"}]},
+        {"tag_name": "release-list", "assets": [
+            {"id": 74, "name": "releases.json", "browser_download_url": f"{DOWNLOAD}/release-list/releases.json"}]},
+        {"tag_name": "0.2.100-internal", "assets": [
+            {"id": 72, "name": "release-record.json",
+             "browser_download_url": f"{DOWNLOAD}/0.2.100-internal/release-record.json"},
+            {"id": 82, "name": "release-record.json.cosign.bundle",
+             "browser_download_url": f"{DOWNLOAD}/0.2.100-internal/release-record.json.cosign.bundle"}]}]
+    TAGS = {"0.2.104-internal": 71, "0.2.100-internal": 72}
+    RECORDS = {
+        71: {"build": {"commit": "a" * 40, "run": 1, "attempt": 1},
+             "delivered": [{"issue": 410, "type": "Feature", "requirements": [
+                 {"id": "tabs-r1", "text": "Reopen every tab."}, {"id": "tabs-r3", "text": "Keep duplicates."}]}],
+             "history": [{"issue": 411, "type": "Task", "parent": 410}]},
+        72: {"build": {"commit": "b" * 40, "run": 2, "attempt": 1},
+             "delivered": [{"issue": 405, "type": "Bug", "requirements": [{"id": "gone-r1", "text": "Gone."}]},
+                           {"issue": 410, "type": "Feature", "requirements": [{"id": "tabs-r1", "text": "Reopen."}]}]}}
+
+    def released(self, records, releases=None, refuse=()):
+        """GitHub.released_requirements with the release list, the asset downloads and cosign answered as they answer:
+        each bundle (asset 8x) is the record 7x's, and cosign refuses the records in `refuse`. (The result of two
+        calls, the gh calls made, the cosign calls made as (record, identity arguments).)"""
+        calls, signed = [], []
+
+        def fake(args, capture_output, text=False):
+            if args[0] == "curl":
+                calls.append(args)
+                tag, name = args[-1].removeprefix(self.DOWNLOAD + "/").split("/")
+                record = records[self.TAGS[tag]]
+                body = record if name == "release-record.json" else {"bundle-of": tag}
+                return subprocess.CompletedProcess(args, 0, json.dumps(body).encode(), b"")
+            if args[0] == "cosign":
+                record = json.loads(Path(args[-1]).read_text())
+                signed.append((record["build"]["commit"], args[4:-1]))
+                code = 1 if record["build"]["commit"] in refuse else 0
+                return subprocess.CompletedProcess(args, code, "" if code == 0 else "", "Verified OK" if code == 0
+                                                   else "Error: none of the expected identities matched")
+            calls.append(args)
+            path = args[-1].split("/", 3)[3]
+            assert path == "releases?per_page=100&page=1", f"no other API call: {args}"
+            return subprocess.CompletedProcess(args, 0, json.dumps(releases or self.RELEASES), "")
+        with patch.object(validate.subprocess, "run", side_effect=fake):
+            github = validate.GitHub()
+            return (github.released_requirements(), github.released_requirements()), calls, signed
+
+    def test_the_release_records_are_read_and_verified_once_per_run(self):
+        (first, again), calls, signed = self.released(self.RECORDS)
+        self.assertEqual(first, ({410: ["tabs-r1", "tabs-r3"], 405: ["gone-r1"]}, []))
+        self.assertIs(again, first)
+        self.assertEqual([call[:2] for call in calls if call[0] == "gh"], [["gh", "api"]],
+                         "one API call, the release list's one page: no API call per record")
+        self.assertEqual([call[-1] for call in calls if call[0] == "curl"],
+                         [f"{self.DOWNLOAD}/{tag}/{name}" for tag in ("0.2.104-internal", "0.2.100-internal")
+                          for name in ("release-record.json", "release-record.json.cosign.bundle")],
+                         "each record and its bundle from its published download address, no token")
+        pattern = r"^https://github\.com/denice-aios/denice/\.github/workflows/ci\.yml@refs/heads/(fast|dev|main)$"
+        self.assertEqual(signed, [(commit, ["--certificate-identity-regexp", pattern, "--certificate-oidc-issuer",
+                                            "https://token.actions.githubusercontent.com",
+                                            "--certificate-github-workflow-sha", commit])
+                                  for commit in ("a" * 40, "b" * 40)],
+                         "the identity src/Denice.Updates/ReleaseSignature.cs names, at the record's own build commit")
+
+    def test_a_record_that_does_not_verify_or_has_no_bundle_is_a_problem_and_reserves_nothing(self):
+        (found, _), _, _ = self.released(self.RECORDS, refuse=("b" * 40,))
+        self.assertEqual(found[0], {410: ["tabs-r1", "tabs-r3"]}, "0.2.100-internal's gone-r1 is not trusted")
+        self.assertEqual(len(found[1]), 1, found[1])
+        self.assertTrue(found[1][0].startswith("release-record.json of release 0.2.100-internal does not verify (cosign "
+                                               "verify-blob exit 1: Error: none of the expected identities matched)"),
+                        found[1])
+        unbundled = [dict(self.RELEASES[0], assets=self.RELEASES[0]["assets"][:1])] + self.RELEASES[1:]
+        (found, _), _, _ = self.released(self.RECORDS, releases=unbundled)
+        self.assertEqual(found[0], {410: ["tabs-r1"], 405: ["gone-r1"]})
+        self.assertEqual(found[1], ["release-record.json of release 0.2.104-internal has no "
+                                    "release-record.json.cosign.bundle beside it, so the requirement names it delivered "
+                                    "are not trusted."])
+        (found, _), _, _ = self.released({**self.RECORDS, 72: {"delivered": []}})
+        self.assertIn("names no build commit to check its signature against", found[1][0])
+
+    def test_a_record_whose_download_address_is_outside_this_repository_is_not_read(self):
+        elsewhere = [dict(self.RELEASES[0], assets=[dict(self.RELEASES[0]["assets"][0],
+                                                         browser_download_url="https://example.com/release-record.json"),
+                                                    *self.RELEASES[0]["assets"][1:]])]
+        with self.assertRaisesRegex(validate.Unreadable, "has no download address in this repository's releases"):
+            self.released(self.RECORDS, releases=elsewhere)
+
+    def test_an_unreadable_release_record_fails_rather_than_free_its_names(self):
+        with self.assertRaisesRegex(validate.Unreadable, "the release record of 0.2.100-internal has no readable "
+                                                         "delivered list"):
+            self.released({**self.RECORDS, 72: dict(self.RECORDS[72], delivered="not a list")})
+
+    def test_a_record_that_does_not_verify_fails_every_change(self):
+        github = FakeGitHub(self.feature())
+        github.release_problems = ["release-record.json of release 0.2.100-internal does not verify (…)."]
+        with History() as history:
+            head = history.head(history.tip("working"), "the change")
+            github.pulls[266] = {"number": 266, "body": "no work block", "createdAt": OPENED, "baseRefName": "working",
+                                 "headRefName": "x", "baseRefOid": history.tip("working"), "headRefOid": head}
+            with history.published(), rules()[0], rules()[1]:
+                code, out = run(github, "pr", "--number", "266", "--base", "origin/working")
+        self.assertEqual(code, 1, out)
+        self.assertIn("- release-record.json of release 0.2.100-internal does not verify (…).", out)
+
+    def test_github_reads_every_issue_once_per_run(self):
+        answer = {"repository": {"issues": {"pageInfo": {"hasNextPage": False, "endCursor": None},
+                                            "nodes": [{"number": 410, "title": "t", "body": "", "issueType": None,
+                                                       "comments": {"pageInfo": {"hasNextPage": False}, "nodes": []}}]}}}
+        with patch.object(validate.GitHub, "graphql", return_value=answer) as graphql:
+            github = validate.GitHub()
+            self.assertEqual([i.number for i in github.all_issues()], [410])
+            self.assertEqual([i.number for i in github.all_issues()], [410])
+        self.assertEqual(graphql.call_count, 1)
+
+
 class Promotions(unittest.TestCase):
     """Step 9 and the merge queue: work is found through the commits a change brings, never through titles or branch
     names. Promotions and back-merges are recognized by their commits."""
@@ -1019,6 +1303,22 @@ EXCEPTION = TABS[:TABS.index("demonstration:")] + """demonstration:
 """ + TABS[TABS.index("release-needed:"):]
 
 
+LINUX_TABS = TABS.replace("systems: [macOS, Windows, Linux]", "systems: [Linux]")
+DECLARED = "  script: diagnostics/restore-tabs.yaml\n"
+# A sidecar's script as it may be missing or blank: no key, null, empty, spaces.
+NO_SCRIPTS = {"missing": KeyError, "null": None, "empty": "", "spaces": "  "}
+
+
+def without_script(sidecar_json, how):
+    """The sidecar with its script missing or blank, as NO_SCRIPTS names it."""
+    sidecar = json.loads(sidecar_json)
+    if NO_SCRIPTS[how] is KeyError:
+        del sidecar["script"]
+    else:
+        sidecar["script"] = NO_SCRIPTS[how]
+    return json.dumps(sidecar)
+
+
 class Uat(unittest.TestCase):
     """Section 10: the merge that finishes a Feature on working needs, on every system the Feature supports, a passing
     current recording of the change approved for that exact file by a maintainer or administrator, read from GitHub;
@@ -1135,11 +1435,11 @@ class Uat(unittest.TestCase):
         return json.dumps({"os": os_name, "script": script, "features": list(features), "head_sha": head,
                            "result": "PASS", "recording_sha256": digest, "run_attempt": 1})
 
-    def check_with_artifacts(self, attempts):
-        """Runs work-check for a Linux-only #410 whose diagnostics-linux artifacts GitHub.recordings itself reads, in
-        GitHub's listing and zip shapes: `attempts(head)` gives (run, hour, zip members, workflow path, commit or None
-        for the head) per artifact, oldest first. Recordings d…d and 9…9 are approved."""
-        linux = TABS.replace("systems: [macOS, Windows, Linux]", "systems: [Linux]")
+    def check_with_artifacts(self, attempts, block=None):
+        """Runs work-check for a Linux-only #410 (`block` when given) whose diagnostics-linux artifacts GitHub.recordings
+        itself reads, in GitHub's listing and zip shapes: `attempts(head)` gives (run, hour, zip members, workflow path,
+        commit or None for the head) per artifact, oldest first. Recordings d…d and 9…9 are approved."""
+        linux = block or LINUX_TABS
         feature = approved(node(410, "Feature", linux, children=[(411, "Task")], work_approval="Approved"))
         task = approved(node(411, "Task", TASK, parent=(410, "Feature"), work_approval="Approved"))
         real = subprocess.run
@@ -1238,6 +1538,94 @@ class Uat(unittest.TestCase):
                        "001/diagnostics-linux.json": self.sidecar_json(head, "1" * 64, features=[420],
                                                                        script="diagnostics/keep-scroll.yaml"),
                        "002/diagnostics-linux.json": self.sidecar_json(head, "d" * 64)}, self.CI, None)])[0], 0, "(1)")
+
+    AMBIGUOUS = ("#410: the current Linux recording attempt of this change (Linux, run 501) cannot be identified (2 "
+                 "recording attempts of run 501 uploaded at 2026-12-26T11:00:00Z may each be Feature #410's, so which "
+                 "is its UAT is ambiguous), so UAT cannot pass on Linux.")
+
+    def probe(self, *sidecars):
+        """One probe artifact of run 501 holding each sidecar in its numbered folder (001/, 002/, ...), in that order."""
+        members = {"scripts.txt": "".join(f"diagnostics/script-{n}.yaml\n" for n in range(len(sidecars)))}
+        members.update({f"{n:03d}/diagnostics-linux.json": sidecar for n, sidecar in enumerate(sidecars, 1)})
+        return [(501, 11, members, self.CI, None)]
+
+    def test_a_sidecar_naming_the_feature_without_a_script_is_unidentified_never_another_script_s(self):
+        """A sidecar that names #410 but no script (missing or blank) is never read as another script's: newer than an
+        approved take, it is the current attempt and blocks, and the older approval never stands behind it, though its
+        own recording 9…9 is approved; beside the declared script's approved take in one probe it makes the two
+        ambiguous, in either folder order."""
+        for how in NO_SCRIPTS:
+            with self.subTest(how):
+                code, out = self.check_with_artifacts(lambda head: [
+                    (501, 11, {"diagnostics-linux.json": self.sidecar_json(head, "d" * 64)}, self.CI, None),
+                    (502, 12, {"diagnostics-linux.json": without_script(self.sidecar_json(head, "9" * 64), how)},
+                     self.CI, None)])
+                self.assertEqual(code, 1, out)
+                self.assertIn("#410: the current Linux recording attempt of this change (Linux, run 502) cannot be "
+                              "identified (its sidecar names Feature #410 but no script, so which script made it is "
+                              "unknown), so UAT cannot pass on Linux.", out)
+                for first in (True, False):
+                    def attempts(head, how=how, first=first):
+                        unknown = without_script(self.sidecar_json(head, "9" * 64), how)
+                        declared = self.sidecar_json(head, "d" * 64)
+                        return self.probe(*((unknown, declared) if first else (declared, unknown)))
+                    code, out = self.check_with_artifacts(attempts)
+                    self.assertEqual(code, 1, f"{how}, unknown first: {first}")
+                    self.assertIn(self.AMBIGUOUS, out)
+
+    def test_a_plan_without_a_script_authorizes_no_recording(self):
+        """#410's demonstration with its script missing or blank: no recording, approved or not and whatever its own
+        script, is its UAT, in either folder order."""
+        for name, plan in (("missing", ""), ("empty", '  script: ""\n'), ("spaces", '  script: "  "\n')):
+            for first in (True, False):
+                with self.subTest(name, first=first):
+                    def attempts(head, first=first):
+                        unknown = without_script(self.sidecar_json(head, "d" * 64), "missing")
+                        declared = self.sidecar_json(head, "9" * 64)
+                        return self.probe(*((unknown, declared) if first else (declared, unknown)))
+                    code, out = self.check_with_artifacts(attempts, LINUX_TABS.replace(DECLARED, plan))
+                    self.assertEqual(code, 1, out)
+                    self.assertIn("#410: its demonstration names no script, so no recording can be its UAT. Add the "
+                                  "agreed Diagnostics script as demonstration.script and approve it.", out)
+
+    def test_two_recordings_of_the_declared_script_in_one_attempt_are_ambiguous(self):
+        """Two numbered folders of one probe both hold #410's declared script, each recording approved: neither the
+        folder order nor the shared upload time picks one, in either order."""
+        for first in ("d", "9"):
+            with self.subTest(first=first):
+                second = "9" if first == "d" else "d"
+                code, out = self.check_with_artifacts(lambda head: self.probe(
+                    self.sidecar_json(head, first * 64), self.sidecar_json(head, second * 64)))
+                self.assertEqual(code, 1, out)
+                self.assertIn(self.AMBIGUOUS, out)
+
+    def test_one_declared_recording_among_unrelated_scripts_passes_in_any_folder(self):
+        """The declared script's approved take beside recordings of other scripts (one naming another Feature, one
+        naming #410 with another script) is #410's UAT wherever its folder is."""
+        def unrelated(head):
+            return [self.sidecar_json(head, "1" * 64, features=[420], script="diagnostics/keep-scroll.yaml"),
+                    self.sidecar_json(head, "e" * 64, script="diagnostics/tabs-extra.yaml")]
+        for place in range(3):
+            with self.subTest(folder=place + 1):
+                def attempts(head, place=place):
+                    sidecars = unrelated(head)
+                    sidecars.insert(place, self.sidecar_json(head, "d" * 64))
+                    return self.probe(*sidecars)
+                code, out = self.check_with_artifacts(attempts)
+                self.assertEqual(code, 0, out)
+
+    def test_an_unreadable_sidecar_beside_the_declared_take_is_ambiguous_in_either_folder(self):
+        """An unreadable sidecar is an attempt of unknown script and Features, current for every Feature on its system:
+        beside the declared script's approved take in one probe, the two are ambiguous, whichever folder comes first
+        (before, the declared take won when its folder came first)."""
+        for first in (True, False):
+            with self.subTest(unreadable_first=first):
+                def attempts(head, first=first):
+                    declared = self.sidecar_json(head, "d" * 64)
+                    return self.probe(*(("{not json", declared) if first else (declared, "{not json")))
+                code, out = self.check_with_artifacts(attempts)
+                self.assertEqual(code, 1, out)
+                self.assertIn(self.AMBIGUOUS, out)
 
     def test_a_sidecar_naming_another_system_blocks_instead_of_being_skipped(self):
         code, out = self.check_with_artifacts(lambda head: [

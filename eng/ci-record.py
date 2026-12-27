@@ -5,7 +5,8 @@ this build?", 7.1). The record job of .github/workflows/ci.yml runs it last, aft
 It joins what the run already keeps: GitHub's run and its jobs and steps for this attempt, each job's workflow job,
 matrix leg, needs (as job ids), system and target (from ci.yml, the workflows it calls, .github/ci-units.yml and the plan;
 GitHub's API returns none of them: see "the jobs" below), ci-source.json (the version job), plan.json (the plan job: the units this
-run considered, ran, reused or left out) and gate.json (the gate's verdicts), and, for a probe, probe-outcome.json.
+run considered, ran, reused or left out, each with the system and target the plan recorded for it, null when
+unknown) and gate.json (the gate's verdicts), and, for a probe, probe-outcome.json.
 The source's work items and pull requests come from work-check's record (eng/work/validate.py --record): the pull
 request's Work: block, or every pull request a push or merge-queue group brings with the work each promotion or
 back-merge carries; a probe's come from its request.
@@ -13,11 +14,17 @@ back-merge carries; a probe's come from its request.
 A part it cannot read is recorded as "unavailable"; a missing file is never recorded as a failure. A unit is a failure
 only when its job reports one. It publishes job and step names, results and times only, never log text.
 
-    python3 -IB eng/ci-record.py --output <ci-record.json> [--results <folder>]
+    python3 -IB eng/ci-record.py --output <ci-record.json> [--results <folder>] [--hardware <folder>]
     python3 -IB eng/ci-record.py --output <ci-record-source.json> --parts run,source
 
 --results names a folder holding this run's tests-<rid>.json, rust-tests-<rid>.json, coverage-<rid>.json,
 diagnostics-<os>.json and test-ledger.json files; each one present is listed in the record by file name.
+
+hardware_tests lists each GPU unit's hardware run's results in the shape the release record uses ({rid: [{file, sha256,
+origin, runs, counts}]}, eng/work/release.py hardware_entry), each file copied into --results for the archive: a unit
+run here, this run's own upload; a reused one, its proof's artifact the plan pinned (plan.json `hardware`), which the
+record job read into --hardware <folder>/<artifact> (.github/actions/ci-proof-read). One it cannot read and verify is
+"unavailable".
 
 --parts run,source writes a partial record, {"schema", "run", "source"}, from the same functions, while the run is still
 going: eng/test-ledger.py --ci-record takes it for its source facts before the record job runs. It reads no gate, jobs
@@ -42,7 +49,7 @@ probe = importlib.import_module("probe")
 proofs = importlib.import_module("proofs")
 sys.path.insert(0, str(ROOT / "eng/work"))
 validate = importlib.import_module("validate")
-SYSTEMS, WORKFLOW, GPU_TARGETS = probe.SYSTEMS, probe.WORKFLOW, probe.GPU_TARGETS
+SYSTEMS, WORKFLOW = probe.SYSTEMS, probe.WORKFLOW
 gh_api, load_yaml, origin = proofs.gh_api, proofs.load_yaml, proofs.origin
 
 SCHEMA = 1
@@ -118,6 +125,15 @@ def read_json(folder, name):
         return UNAVAILABLE
 
 
+def artifact_json(github, run_id, names, name, file):
+    """A JSON file of the run's artifact `name` (read_json from GitHub.download), or UNAVAILABLE when there is no such
+    name or the run's artifacts (`names`, GitHub.artifacts; None when they could not be listed) do not list it. The
+    record and the test ledger (eng/test-ledger.py, the work-check record) read this run's files through it."""
+    if names is None or name is None or name not in names:
+        return UNAVAILABLE
+    return read_json(github.download(run_id, name), file)
+
+
 def newest_attempt(names, prefix, attempt):
     """The artifact `<prefix>-<n>` with the highest n up to this attempt: a job a later attempt did not rerun keeps the
     file its own attempt wrote."""
@@ -156,22 +172,29 @@ def work_part(event, plan, work_check):
     return [{key: line[key] for key in ("pr", "issue", "role", "requirements")} for line in work_check["work"]]
 
 
+def selected_targets(systems):
+    """A probe's selected systems as targets (RIDs, sorted), as plan.json now records them: a plan from before names a
+    GPU system (gpu-linux, gpu-windows), which is its target (probe.target_of). None stays None."""
+    return None if systems is None else sorted({probe.target_of(system) for system in systems})
+
+
 def source_part(env, source, plan, work_check, github):
     work = work_part(env["GITHUB_EVENT_NAME"], plan, work_check)
     pull_requests = None
     if env["GITHUB_EVENT_NAME"] != "workflow_dispatch":
         pull_requests = work_check["pull_requests"] if available(work_check) else UNAVAILABLE
     stage = plan["stage"] if available(plan) else UNAVAILABLE
-    probe = None
+    selection = None
     if env["GITHUB_EVENT_NAME"] == "workflow_dispatch":
-        probe = {"run_type": plan["mode"], "systems": plan["systems"]} if available(plan) else UNAVAILABLE
+        selection = ({"run_type": plan["mode"], "systems": selected_targets(plan["systems"])} if available(plan)
+                     else UNAVAILABLE)
     if not available(source):
         return {"pr": UNAVAILABLE, "pull_requests": pull_requests, "head": UNAVAILABLE, "base": UNAVAILABLE,
-                "checkout": UNAVAILABLE, "tree": UNAVAILABLE, "stage": stage, "probe": probe, "work": work}
+                "checkout": UNAVAILABLE, "tree": UNAVAILABLE, "stage": stage, "probe": selection, "work": work}
     tree = github.tree(source["checkout_sha"])
     return {"pr": int(source["pr"]) or None, "pull_requests": pull_requests,
             "head": source["head_sha"], "base": source["base_sha"], "checkout": source["checkout_sha"],
-            "tree": UNAVAILABLE if tree is None else tree, "stage": stage, "probe": probe, "work": work}
+            "tree": UNAVAILABLE if tree is None else tree, "stage": stage, "probe": selection, "work": work}
 
 
 def targets_part(plan):
@@ -180,7 +203,7 @@ def targets_part(plan):
     if not available(plan):
         return UNAVAILABLE
     if plan.get("systems") is not None:
-        return [rid for rid in SYSTEMS if rid in plan["systems"]]
+        return [rid for rid in SYSTEMS if rid in selected_targets(plan["systems"])]
     return [rid for rid, (_, tests, _) in SYSTEMS.items() if tests in plan["units"]]
 
 
@@ -207,9 +230,6 @@ TOKEN = re.compile(r"\s*(?:(?P<string>'(?:[^']|'')*')|(?P<number>-?\d+(?:\.\d+)?
 # A plan output the matrix of a job takes its legs from (ci.yml: `include: ${{ fromJSON(needs.plan.outputs.<...>) }}`).
 PLAN_MATRICES = re.compile(r"fromJSON\(needs\.plan\.outputs\.matrices\)(?:\.(?P<dot>[A-Za-z0-9_]+)|\['(?P<key>[A-Za-z0-9_-]+)'\])")
 PLAN_RESTORE = re.compile(r"fromJSON\(needs\.plan\.outputs\.restore\)")
-RID = re.compile(r"(?P<os>osx|win|linux)-(?:x64|arm64)")
-SYSTEM_OF_RID = {"osx": "macos", "win": "windows", "linux": "linux"}
-SYSTEM_NAMES = {"macos", "windows", "linux"}
 
 
 def evaluate(text, context):
@@ -469,48 +489,11 @@ def expected_jobs(workflow, plan):
     return found
 
 
-def place(expected, units):
-    """(system, target) of a job: the target from its leg's `rid` or `target` value; for a job of a CI unit with no
-    matrix, the target of the unit whose upstream it is that names a target (windows: coverage/win-x64); for a GPU check
-    and its called jobs, its GPU target (probe.GPU_TARGETS, the plan's). The system follows from the target, else
-    from the leg's `os` value. Both null for a job that names neither."""
-    values = expected["matrix"] or {}
-    target = values.get("rid") or values.get("target")
-    if target is None and expected["matrix"] is None:
-        own = [unit["id"] for unit in units if unit["job"] == expected["top"] and "matrix" not in unit]
-        named = [unit["matrix"]["target"] for unit in units if len(own) == 1 and own[0] in unit.get("upstream", [])
-                 and "target" in (unit.get("matrix") or {})]
-        target = named[0] if len(named) == 1 else GPU_TARGETS.get(expected["top"])
-    rid = RID.fullmatch(target) if isinstance(target, str) else None
-    if rid:
-        return SYSTEM_OF_RID[rid["os"]], target
-    system = str(values.get("os", "")).lower()
-    return (system if system in SYSTEM_NAMES else None), None
-
-
-def built_targets(expected, plan):
-    """The targets the plan records a job built when the job runs a probe's build unit: that unit's scope.rids, the one
-    scope that names rids (.github/actions/ci-proof-plan/probe.py resolve, `add(uid, "build", {"rids": rids})`); None for
-    a matrix leg, or when the plan holds no unit of the job with rids (an ordinary run's units record no scope)."""
-    if expected["matrix"] is not None or not available(plan):
-        return None
-    built = [unit["scope"]["rids"] for unit in (plan.get("units") or {}).values()
-             if unit.get("job") == expected["top"] and unit.get("matrix") is None
-             and isinstance((unit.get("scope") or {}).get("rids"), list)]
-    return sorted({rid for rids in built for rid in rids}) if built else None
-
-
 def placed(expected, units, plan):
-    """(system, target) of a job (place), but for a job that runs a probe's build unit, whose target is what the plan
-    records it built (built_targets): the one rid it built; place's target when that is one of several it built; else
-    null, never a guess. Probe 1674's linux job built linux-x64 only, where place says linux-arm64 from the CI units."""
-    system, target = place(expected, units)
-    built = built_targets(expected, plan)
-    if built is None:
-        return system, target
-    target = built[0] if len(built) == 1 else target if target in built else None
-    rid = RID.fullmatch(target) if target else None
-    return (SYSTEM_OF_RID[rid["os"]] if rid else system), target
+    """(system, target) of a job: probe.placed, the one lookup plan.py also records each plan unit's system and target
+    with, from the job's matrix leg and workflow job against the CI units, and the plan's units for a probe's build."""
+    planned = (plan.get("units") or {}).values() if available(plan) else ()
+    return probe.placed(expected["top"], expected["matrix"], units, planned)
 
 
 def map_jobs(jobs, workflow, plan):
@@ -609,7 +592,18 @@ def ran(unit, mapped, needs):
     return result or UNAVAILABLE
 
 
+def recorded_place(entry):
+    """{system, target} of a plan's unit or left-out entry, as the plan recorded them (plan.py, probe.placed: the lookup
+    jobs_part places jobs with); both null when the plan records none (a plan from before it did), never worked out
+    from the unit's id."""
+    entry = entry if isinstance(entry, dict) else {}
+    return {"system": entry.get("system"), "target": entry.get("target")}
+
+
 def units_part(plan, gate, outcome, mapped, needs):
+    """Each unit the plan considered, {result, system, target, from, gate}, and each entry it left out, {result:
+    omitted, reason, system, target}: a reused unit's result is "reused" with its proof's origin. The system (macos,
+    windows or linux) and target (RID) are the plan's (recorded_place): null when unknown."""
     if not available(plan):
         return UNAVAILABLE
     units = {}
@@ -622,13 +616,15 @@ def units_part(plan, gate, outcome, mapped, needs):
             entry = {"result": "reused"}
         else:
             entry = {"result": ran(unit, mapped, needs)}
+        entry.update(recorded_place(unit))
         if hit:
             entry["from"] = origin(hit)
         if available(gate) and uid in gate.get("units", {}):
             entry["gate"] = gate["units"][uid]
         units[uid] = entry
-    for uid, reason in plan.get("omitted", {}).items():
-        units[uid] = {"result": "omitted", "reason": reason}
+    for uid, left in plan.get("omitted", {}).items():
+        reason = left.get("reason") if isinstance(left, dict) else left  # an older plan wrote the reason alone
+        units[uid] = {"result": "omitted", "reason": reason, **recorded_place(left)}
     return units
 
 
@@ -673,6 +669,105 @@ def ledger_part(found, needs, names):
     else:
         ledger = UNAVAILABLE
     return {"ledger": ledger, "ledger_job": {"result": result, "uploaded": uploaded}}
+
+
+# --- the GPU hardware runs' results -------------------------------------------------------------------------------------
+
+# A GPU hardware run's results artifact (desktop-capability.yml), hardware-tests-<rid>-<attempt>, named for the attempt
+# that made it, with hardware-tests-<rid>.json at its root.
+HARDWARE = "hardware-tests-"
+
+
+@dataclass
+class HardwareSource:
+    """One GPU unit's hardware run's results as this attempt reads them: its target, the artifact (None when there is
+    none to read), the attempt of this run that made it for a unit run here, the proof's origin {run, attempt, sha} for
+    a reused one, and why they are unavailable (None when they can be read)."""
+    unit: str
+    target: str
+    artifact: str | None
+    attempt: int | None
+    origin: dict | None
+    unavailable: str | None
+
+
+def hardware_sources(units, pins, attempt, names):
+    """Each GPU unit's hardware run's results this attempt reads, the one choice the ledger and the record share
+    (HardwareSource, in GPU_TARGETS' order). A GPU unit the plan ran here: its own upload, the newest
+    hardware-tests-<rid>-<n> among `names` (this run's artifacts) up to this attempt, so a rerun that did not run it
+    again keeps the earlier attempt's. One it reused: the artifact the plan pinned from the proof's own run and attempt
+    on every run (plan.py `hardware`, Pins), read in place by its id (.github/actions/ci-proof-read), never
+    restored; a proof whose results cannot be pinned is no proof, so the plan runs that unit here (plan.py). Unavailable,
+    with why, when the unit uploaded none, or the plan pinned none (a plan from before it pinned them, or a probe, whose
+    GPU unit restores its own evidence): a gap in the results. `units` and `pins` are the plan's units and hardware; a
+    unit the plan left out has none."""
+    found = []
+    for uid, rid in probe.GPU_TARGETS.items():
+        unit, base = units.get(uid), HARDWARE + rid
+        if not isinstance(unit, dict):
+            continue
+        if unit.get("scheduled"):
+            name = newest_attempt(names, base, attempt)
+            found.append(HardwareSource(uid, rid, name, int(name[len(base) + 1:]) if name else None, None,
+                                        None if name else f"this run uploaded no {base}-<attempt> up to attempt {attempt}"))
+        elif unit.get("hit"):
+            pin = pins.get(uid) if isinstance(pins, dict) else None
+            if not isinstance(pin, dict) or not pin.get("artifact_id"):
+                found.append(HardwareSource(uid, rid, None, None, None, "the plan pinned no hardware results of its proof"))
+            else:
+                found.append(HardwareSource(uid, rid, pin["name"], None, {"run": pin["origin_run"],
+                                            "attempt": pin["origin_attempt"], "sha": pin["origin_sha"]}, None))
+    return found
+
+
+def verified_hardware(root, source, run):
+    """(path, document) of the hardware results file in the artifact folder `root` (hardware-tests-<rid>.json), or None
+    when it is not the file `source` names (HardwareSource), the one check the ledger and the record share. A reused
+    unit's: the folder its pinned artifact was read into, whose origin.json (.github/actions/ci-proof-read writes it last,
+    once every check passed) must name the proof's origin; without it, or naming another, the read did not complete. The
+    file must name its target and, in its own run block, the run and attempt that made it (the proof's, or this run
+    `run` and the attempt of its own upload), and hold its tests, each with an outcome and its runs."""
+    if root is None:
+        return None
+    if source.origin is not None and read_json(root, "origin.json") != source.origin:
+        return None
+    path = Path(root) / f"{HARDWARE}{source.target}.json"
+    made = (source.origin["run"], source.origin["attempt"]) if source.origin is not None else (int(run), source.attempt)
+    document = read_json(root, path.name)
+    own = document.get("run") if isinstance(document, dict) else None
+    tests = document.get("tests") if isinstance(document, dict) else None
+    if (not isinstance(own, dict) or document.get("target") != source.target or not isinstance(tests, list)
+            or not all(isinstance(test, dict) and isinstance(test.get("outcome"), str)
+                       and isinstance(test.get("runs") or {}, dict) for test in tests)
+            or (own.get("id"), own.get("attempt")) != made):
+        return None
+    return path, document
+
+
+def hardware_part(plan, github, run_id, attempt, names, read, results, commit):
+    """{rid: [entry] | "unavailable"}: each GPU unit's hardware run's results this attempt reads (hardware_sources), in
+    the shape the release lists them (eng/work/release.py hardware_entry: {file, sha256, origin, runs, counts}, the file
+    copied into `results` as hardware-tests-<rid>-<run>-<attempt>.json for the archive, media-free). A unit run here:
+    its own upload, downloaded from this run, origin this run, that attempt and `commit`. A reused one: the folder the
+    record job read its pinned artifact into (`read`/<artifact>, .github/actions/ci-proof-read), origin its proof.
+    Anything missing, unreadable or not matching (verified_hardware) is "unavailable"."""
+    if not available(plan):
+        return UNAVAILABLE
+    release = importlib.import_module("release")
+    part = {}
+    for source in hardware_sources(plan.get("units") or {}, plan.get("hardware"), attempt, names or ()):
+        if source.unavailable or results is None:
+            part[source.target] = UNAVAILABLE
+            continue
+        if source.origin is None:
+            root = github.download(run_id, source.artifact)
+            origin_ = {"run": int(run_id), "attempt": source.attempt, "sha": commit if available(commit) else None}
+        else:
+            root, origin_ = (Path(read) / source.artifact if read else None), source.origin
+        found = verified_hardware(root, source, run_id)
+        part[source.target] = UNAVAILABLE if found is None else [
+            release.hardware_entry(origin_, found[0], found[1], HARDWARE + source.target, results)]
+    return part
 
 
 def results_part(folder, github=None, run_id=None, names=None):
@@ -725,29 +820,28 @@ def results_part(folder, github=None, run_id=None, names=None):
     return parts
 
 
-def build_record(env, github, workflow, needs, results=None, parts=None):
+def build_record(env, github, workflow, needs, results=None, parts=None, hardware=None):
     """The run record; with `parts` (a sequence of PARTS), only those parts and the schema, read by the same functions
-    and without reading the gate, the jobs or the results."""
+    and without reading the gate, the jobs or the results. `hardware` is the folder the record job read each reused GPU
+    unit's pinned hardware results into (hardware_part)."""
     run_id, attempt = env["GITHUB_RUN_ID"], int(env["GITHUB_RUN_ATTEMPT"])
     names = github.artifacts(run_id)
 
-    def artifact_json(name, file):
-        return UNAVAILABLE if names is None or name not in names else read_json(github.download(run_id, name), file)
+    def artifact(name, file):
+        return artifact_json(github, run_id, names, name, file)
 
-    plan_name = newest_attempt(names or (), "ci-plan", attempt)
-    work_name = newest_attempt(names or (), "work-check", attempt)
-    plan = artifact_json(plan_name, "plan.json") if plan_name else UNAVAILABLE
-    source = artifact_json("ci-source", "source.json")
+    plan = artifact(newest_attempt(names or (), "ci-plan", attempt), "plan.json")
+    source = artifact("ci-source", "source.json")
     record = {
         "schema": SCHEMA,
         "run": run_part(env, github.attempt(run_id, attempt)),
-        "source": source_part(env, source, plan, artifact_json(work_name, "work.json") if work_name else UNAVAILABLE, github),
+        "source": source_part(env, source, plan, artifact(newest_attempt(names or (), "work-check", attempt), "work.json"),
+                              github),
     }
     if parts is not None:
         return {key: record[key] for key in ("schema", *parts)}
-    gate_name = newest_attempt(names or (), "gate", attempt)
-    gate = artifact_json(gate_name, "gate.json") if gate_name else UNAVAILABLE
-    outcome = artifact_json("probe-outcome", "probe-outcome.json") if env["GITHUB_EVENT_NAME"] == "workflow_dispatch" else UNAVAILABLE
+    gate = artifact(newest_attempt(names or (), "gate", attempt), "gate.json")
+    outcome = artifact("probe-outcome", "probe-outcome.json") if env["GITHUB_EVENT_NAME"] == "workflow_dispatch" else UNAVAILABLE
     jobs = github.jobs(run_id, attempt)
     mapped = None if jobs is None else map_jobs(jobs, workflow, plan)
     record.update({
@@ -756,6 +850,7 @@ def build_record(env, github, workflow, needs, results=None, parts=None):
         "jobs": jobs_part(mapped, workflow, run_id, record["source"]["stage"], plan),
         "units": units_part(plan, gate, outcome, mapped, needs),
         **results_part(results, github, run_id, names),
+        "hardware_tests": hardware_part(plan, github, run_id, attempt, names, hardware, results, record["source"]["checkout"]),
     })
     record.update(ledger_part(record["ledger"] == LEDGER, needs, names))
     return record
@@ -794,15 +889,17 @@ def main(argv=None):
     parser.add_argument("--output", required=True)
     parser.add_argument("--results")
     parser.add_argument("--parts", type=read_parts, help="write only these parts: run,source (no gate, jobs or results)")
+    parser.add_argument("--hardware", help="the folder each reused GPU unit's pinned hardware results were read into, "
+                                           "one folder per artifact (.github/actions/ci-proof-read)")
     args = parser.parse_args(argv)
-    if args.parts is not None and args.results is not None:
-        parser.error("--parts writes the run and source parts only; --results belongs to the whole record")
+    if args.parts is not None and (args.results is not None or args.hardware is not None):
+        parser.error("--parts writes the run and source parts only; --results and --hardware belong to the whole record")
     env = os.environ
     with tempfile.TemporaryDirectory() as work:
         whole = args.parts is None
         record = build_record(env, GitHub(env["GITHUB_REPOSITORY"], work),
                               read_workflow(ROOT, env["GITHUB_REPOSITORY"]) if whole else None,
-                              read_needs(env.get("NEEDS")) if whole else None, args.results, args.parts)
+                              read_needs(env.get("NEEDS")) if whole else None, args.results, args.parts, args.hardware)
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
     Path(args.output).write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
     unavailable = sorted(key for key, value in record.items() if value == UNAVAILABLE)

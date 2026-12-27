@@ -63,6 +63,8 @@ class Report:
 
     def __init__(self):
         self.tests, self.malformed, self.problems, self.renamed, self.renamed_problems = {}, [], [], {}, []
+        # Where each valid moniker is named, for messages only (never written): [(binary, test, file, line, moniker)].
+        self.places = []
 
     def renamed_problem(self, binary, path, line, test, text, problem):
         self.renamed_problems.append({"binary": binary, "file": str(path), "line": line, "problem": problem, "test": test,
@@ -294,6 +296,7 @@ class Source:
                                              "text": named})
                 elif named not in monikers:
                     monikers.append(named)
+                    report.places.append((binary, test, str(self.path), line, named))
             previous = doc_line(text, RENAMED_LINE)
             if previous is not None:
                 renamed.append((previous, line))
@@ -368,13 +371,19 @@ def targets(crate):
 
 def read(rust):
     """The output document for the workspace at `rust`."""
+    return read_report(rust).document()
+
+
+def read_report(rust):
+    """What the reading of the workspace at `rust` finds (Report), with where each moniker is named (its places), which
+    eng/work/validate.py check_test_monikers names in its messages."""
     workspace = tomllib.loads((Path(rust) / "Cargo.toml").read_text(encoding="utf-8"))
     report = Report()
     for member in workspace["workspace"]["members"]:
         for binary, root in targets(Path(rust) / member):
             report.tests.setdefault(binary, {})
             Source(root, [], True).read(binary, report)
-    return report.document()
+    return report
 
 
 def main(argv=None):
@@ -390,8 +399,7 @@ def main(argv=None):
         coverage_record.write(args.out, document)
     for bad in document["malformed"]:
         print(f"::error file={bad['file']},line={bad['line']}::rust-test-monikers: {bad['binary']} {bad['test']}: "
-              f"\"{bad['text']}\" is not a valid moniker. Use lower-case letters, digits and hyphens ending in "
-              "-r<number>, e.g. tabs-r3.", file=sys.stderr)
+              f"\"{bad['text']}\" is not a valid moniker. {workitem.MONIKER_FORMAT}", file=sys.stderr)
     for problem in document["problems"]:
         print(f"::error::rust-test-monikers: {problem}", file=sys.stderr)
     for bad in document["renamed-from-problems"]:

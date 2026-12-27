@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from probe import (CATALOG, RequestError, Source, in_stage, read_ci_line, read_request, resolve,  # noqa: E402
+from probe import (CATALOG, RequestError, Source, in_stage, placed, read_ci_line, read_request, resolve,  # noqa: E402
                    system_units)
 from proofs import Definitions, Lookup, load_yaml, obj, origin, run, sha, tree_hash  # noqa: E402
 
@@ -26,13 +26,16 @@ class Pins:
     """The exact artifact a restore takes, read from the artifacts API: the one live artifact of that name that the
     proof's own run uploaded during the proof's own attempt (created at or after that attempt started and before the
     next one did), from a run that built the proof's commit, with the SHA-256 digest GitHub recorded for it at upload
-    (the API's `digest`). The restore job takes that artifact by id, refuses it unless GitHub still records that
-    digest for it, and download-artifact refuses bytes that do not hash to it. A pull request run's commit is the
+    (the API's `digest`), and that GitHub keeps past now (its `expires_at`, also recorded). The restore job, and the
+    ledger and record jobs that read a reused GPU unit's hardware results in place (.github/actions/ci-proof-read),
+    take that artifact by id, refuse it unless GitHub still records that digest for it and has not let it expire, and
+    download-artifact refuses bytes that do not hash to it. A pull request run's commit is the
     merge commit GitHub made, which no run record holds, so only the run and attempt are checked for one. Anything
     GitHub cannot answer, or more or fewer than one such artifact, is no pin."""
 
-    def __init__(self, lookup):
+    def __init__(self, lookup, now=None):
         self.lookup, self.answers = lookup, {}
+        self.now = now or datetime.datetime.now(datetime.timezone.utc)
 
     def read(self, path):
         if path not in self.answers:
@@ -45,7 +48,7 @@ class Pins:
         return datetime.datetime.fromisoformat(started) if started else None
 
     def __call__(self, hit, name):
-        """({artifact_id, digest}, None), or (None, why there is no pin)."""
+        """({artifact_id, digest, expires_at}, None), or (None, why there is no pin)."""
         source = origin(hit)
         run_id, attempt, commit = source["run"], source["attempt"], source["sha"]
         if attempt is None or commit is None:
@@ -76,7 +79,11 @@ class Pins:
         digest = made[0].get("digest")
         if not isinstance(digest, str) or not digest.startswith("sha256:"):
             return None, f"GitHub records no SHA-256 digest for {name} (artifact {made[0]['id']}) of run {run_id}"
-        return {"artifact_id": made[0]["id"], "digest": digest}, None
+        expires = made[0].get("expires_at")
+        if not isinstance(expires, str) or datetime.datetime.fromisoformat(expires) <= self.now:
+            return None, (f"{name} (artifact {made[0]['id']}) of run {run_id} " + (f"expired at {expires}"
+                          if isinstance(expires, str) else "has no expiry time GitHub gives"))
+        return {"artifact_id": made[0]["id"], "digest": digest, "expires_at": expires}, None
 
 
 def outputs(values):
@@ -195,21 +202,36 @@ def run_plan(probe=None):
                 if artifact.get("ledger") or artifact["for"] in scheduled or (artifact["for"] == "release" and releasing)]
 
     pins = Pins(lookup)
+    # Each reused unit's `attempt: true` artifact (a GPU unit's hardware run's results, hardware-tests-<rid>-<attempt>) is
+    # pinned on every run but a probe, not only on a releasing one, for the ledger and record jobs to read in place by
+    # that id (.github/actions/ci-proof-read); it is restored only as restored_names says (for a release). Its pin is
+    # checked with the artifacts the unit restores, so one that cannot be made is handled as theirs is: no proof (below).
+    # A probe's GPU unit names its own evidence artifact (probe-<gpu>-evidence, probe.py), which it restores with the
+    # others, and no hardware-tests artifact.
+    read_in_place = {unit["id"]: [artifact["name"] for artifact in unit.get("artifacts", []) if artifact.get("attempt")]
+                     for unit in catalog}
     while True:
         scheduled = {uid for uid in relevant if uid not in hits or (push and by_id[uid].get("signs"))}
         for uid in sorted(scheduled):
             scheduled.update(by_id[uid].get("forces", []))
-        restored, refused = [], {}
+        restored, hardware, refused = [], {}, {}
         for uid, hit in hits.items():
-            for base in restored_names(uid, scheduled):
+            restoring = restored_names(uid, scheduled)
+            reading = read_in_place.get(uid, []) if uid not in scheduled and not probe else []
+            for base in dict.fromkeys([*restoring, *reading]):
                 name = f"{base}-{hit['attempt']}" if base in per_attempt else base
                 pin, why = pins(hit, name)
                 if pin is None:
                     refused.setdefault(uid, f"its artifact {name} cannot be restored exactly: {why}")
-                else:
+                    continue
+                if base in restoring:
                     restored.append({"name": name, "run_id": hit["run_id"], "unit": uid, "from": origin(hit), **pin})
                     if base in marked:
                         marked.add(name)
+                if base in reading:
+                    producer = origin(hit)
+                    hardware[uid] = {"name": name, "run_id": hit["run_id"], "origin_run": producer["run"],
+                                     "origin_attempt": producer["attempt"], "origin_sha": producer["sha"], **pin}
         if not refused:
             break
         # A proof whose artifacts cannot be pinned is no proof: the unit runs here, which can change what the others
@@ -261,7 +283,7 @@ def run_plan(probe=None):
     out = {
         "stage": stage, "run": jobs_run, "matrices": matrices,
         "mac_matrix": [u["matrix"] for u in units if u["job"] == "macos"] if not probe else [],
-        "proven": sorted(hits), "restore": restore, "units": unit_results, "keys": keys,
+        "proven": sorted(hits), "restore": restore, "hardware": hardware, "units": unit_results, "keys": keys,
         "test_inputs": test_inputs, "tasks": tasks,
         "need_version": str(not legacy and any(by_id[uid].get("version") for uid in scheduled)).lower(),
         "mode": "probe" if probe else "legacy" if legacy else "normal",
@@ -272,11 +294,20 @@ def run_plan(probe=None):
     # Every run keeps its plan (the ci-plan artifact, .github/actions/ci-proof-plan/action.yml): the units it considered,
     # which ran here, which reused a proof and from where, the restored artifacts and the units left out with the reason.
     # A probe also keeps it with its request.
+    # Each unit it considered and each entry it left out carries its system and target (probe.placed, the lookup the run
+    # record places its jobs with: the unit's own matrix and job against the CI units, and a probe build unit's scope),
+    # and a probe's left-out entry the target it was left out for (probe.resolve omitted_places). Never from a name.
+    planned = {uid: {**result, "matrix": by_id[uid].get("matrix")} for uid, result in unit_results.items()}
+
+    def where(uid):
+        system, target = placed(by_id[uid]["job"], by_id[uid].get("matrix"), catalog, planned.values())
+        return {"system": system, "target": target}
+
     if probe:
-        omitted = probe["omitted"]
+        omitted = {name: {"reason": reason, **probe["omitted_places"][name]} for name, reason in probe["omitted"].items()}
     else:
         reason = "a legacy fixture dispatch plans gpu-windows only" if legacy else f"not in stage {stage}"
-        omitted = {uid: reason for uid in by_id if uid not in relevant}
+        omitted = {uid: {"reason": reason, **where(uid)} for uid in by_id if uid not in relevant}
     document = json.dumps({
         "run_id": env["GITHUB_RUN_ID"], "run_attempt": env.get("GITHUB_RUN_ATTEMPT"),
         "source_sha": probe["commit"] if probe else env["GITHUB_SHA"], "workflow_sha": env["GITHUB_WORKFLOW_SHA"],
@@ -284,8 +315,10 @@ def run_plan(probe=None):
         "stage": stage, "systems": probe["systems"] if probe else None, "ci_line": names,
         "work": probe["work"] if probe else None, "omitted": omitted,
         # A matrix unit's values name its job leg (GitHub names a leg `<job> (<values>)`).
-        "units": {uid: {**result, "matrix": by_id[uid].get("matrix")} for uid, result in unit_results.items()},
+        "units": {uid: {**unit, **where(uid)} for uid, unit in planned.items()},
         "restore": restored,
+        # Each reused GPU unit's hardware results, pinned for the ledger and record jobs to read in place (see above).
+        "hardware": hardware,
         # The exact legs each matrix job that takes its matrix from this plan receives (ci.yml `include: ${{
         # fromJSON(needs.plan.outputs.matrices).<job> }}`, and the restore job's `restore`): {job: [leg, ...]}, each leg
         # the values the job's matrix gets, in their order.

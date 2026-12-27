@@ -245,6 +245,84 @@ class Names(unittest.TestCase):
         self.assertEqual(self.names(n410=TABS, n431=AIOS, n432=PLATFORM, n433=OBVIOUS), [])
 
 
+class NamesAcrossApprovals(unittest.TestCase):
+    """A name an issue's approved text held stays that issue's though its current block dropped it: another issue
+    listing it is refused, and that issue's own approval does not move it there."""
+
+    WITHOUT_R3 = TABS[:TABS.index("  - id: tabs-r3")] + TABS[TABS.index("demonstration:"):]
+    TAKES_R3 = edit(OBVIOUS, "search-r1", "tabs-r3")
+
+    @staticmethod
+    def approved(number, block):
+        item = issue(number, "Feature", block)
+        item.comments = [request_comment(item), approve(current_hash(item))]
+        return item
+
+    def names(self, *items):
+        """check_names over the items' current blocks and their approved texts."""
+        return workitem.check_names({item.number: workitem.read_block(item) for item in items},
+                                    {item.number: workitem.approved_history(item, PEOPLE) for item in items})
+
+    def test_a_name_dropped_after_approval_stays_its_issue_s(self):
+        tabs = self.approved(410, TABS)
+        tabs.body = body(self.WITHOUT_R3)
+        other = issue(440, "Feature", self.TAKES_R3)
+        self.assertEqual(workitem.check_names({410: workitem.read_block(tabs), 440: workitem.read_block(other)}), [],
+                         "the current blocks alone free the name")
+        self.assertIn("#440: tabs-r3 is already used by #410. Choose an unused moniker.", self.names(tabs, other))
+
+    def test_another_issue_s_approval_does_not_move_a_name(self):
+        tabs = self.approved(410, TABS)
+        tabs.body = body(self.WITHOUT_R3)
+        self.assertIn("#440: tabs-r3 is already used by #410. Choose an unused moniker.",
+                      self.names(tabs, self.approved(440, self.TAKES_R3)))
+
+    def test_a_name_retired_in_an_approval_and_since_deleted_stays_retired(self):
+        tabs = self.approved(410, self.WITHOUT_R3 + "retired:\n  - id: tabs-r3\n    text: Keep duplicates.\n")
+        tabs.body = body(self.WITHOUT_R3)
+        self.assertIn("#440: tabs-r3 was retired in #410 and can never be reused. Choose a new moniker.",
+                      self.names(tabs, issue(440, "Feature", self.TAKES_R3)))
+        owner = workitem.name_owners({410: workitem.read_block(tabs)}, {410: workitem.approved_history(tabs, PEOPLE)})[0]
+        self.assertEqual(owner["tabs-r3"], (410, "retired"))
+        self.assertEqual(workitem.owner_from_record(workitem.owner_record(owner)), owner)
+
+
+class TestMonikers(unittest.TestCase):
+    """A test checks a requirement some issue lists, never an unknown or retired one; the owner is check_names' (the
+    lowest issue number keeps a name), from each issue's current block."""
+
+    WHERE = "Rust test session::tests::restores (test binary denice-core, rust/crates/denice-core/src/session.rs line 40)"
+
+    def problems(self, cited, **blocks):
+        blocks = {int(k[1:]): workitem.read_block(issue(int(k[1:]), "Feature", v)) for k, v in blocks.items()}
+        return workitem.test_moniker_problems(workitem.name_owners(blocks)[0], [(self.WHERE, name) for name in cited])
+
+    def test_a_listed_requirement_passes(self):
+        self.assertEqual(self.problems(["tabs-r1", "tabs-r3", "search-r1"], n410=TABS, n433=OBVIOUS), [])
+
+    def test_an_unknown_moniker_is_refused_with_where_the_test_is(self):
+        self.assertEqual(self.problems(["tabs-r9"], n410=TABS), [
+            f"{self.WHERE} checks tabs-r9, which no issue lists as a requirement. Check an existing requirement's "
+            "moniker, or add the requirement to its issue first."])
+
+    def test_a_moniker_retired_in_another_issue_is_refused(self):
+        retired = TABS + "retired:\n  - id: tabs-r2\n    text: Restore the window size.\n"
+        self.assertEqual(self.problems(["tabs-r2", "search-r1"], n410=retired, n433=OBVIOUS), [
+            f"{self.WHERE} checks tabs-r2, which was retired in #410 and can never be reused. Check the requirement "
+            "that replaced it."])
+
+    def test_the_lowest_issue_keeps_a_name_another_issue_retires(self):
+        # #440 retiring #410's active tabs-r3 is #440's own name problem; #410 keeps the name, so the test passes.
+        retires = OBVIOUS + "retired:\n  - id: tabs-r3\n    text: Preserve separate tabs containing the same address.\n"
+        self.assertEqual(self.problems(["tabs-r3"], n410=TABS, n440=retires), [])
+
+    def test_a_requirement_only_in_the_current_draft_counts_as_listed(self):
+        # The current text counts, as check_names and the Work: line check (owned_requirements) read it; approval is
+        # the issue's own check.
+        draft = edit(TABS, "demonstration:", "  - id: tabs-r4\n    text: Keep pinned tabs pinned.\ndemonstration:")
+        self.assertEqual(self.problems(["tabs-r4"], n410=draft), [])
+
+
 def request_comment(item, cid=1, created="2026-12-20T10:00:00Z"):
     return Comment(cid, DEVELOPER, workitem.approval_request(item, workitem.read_block(item)), created)
 
@@ -345,6 +423,43 @@ class Approvals(unittest.TestCase):
                 self.assertFalse(state.current)
                 self.assertIn("#410: tabs-r3 was in the approved text and is now missing. Move it to \"retired:\" "
                               "instead of deleting it.", state.problems)
+
+    def approved_in_turn(self, *blocks):
+        """Feature #410 whose text was approved as each block in turn (a request and an approval each, an hour apart);
+        its current block is the last."""
+        item = issue(410, "Feature", blocks[0])
+        item.comments = []
+        for index, block in enumerate(blocks):
+            item.body = body(block)
+            hour = 10 + 2 * index
+            item.comments += [request_comment(item, 2 * index + 1, f"2026-12-20T{hour}:00:00Z"),
+                              approve(current_hash(item), 2 * index + 2, f"2026-12-20T{hour + 1}:00:00Z")]
+        return item
+
+    WITHOUT_R3 = TABS[:TABS.index("  - id: tabs-r3")] + TABS[TABS.index("demonstration:"):]
+    RETIRED_R3 = WITHOUT_R3 + "retired:\n  - id: tabs-r3\n    text: Preserve separate tabs containing the same address.\n"
+
+    def test_a_name_an_approval_dropped_is_refused_until_it_is_restored_and_approved(self):
+        """Only the newest approval used to be compared with the current block. tabs-r3, approved, then dropped by a
+        later approval, is refused while it is missing; listed again but not yet approved it is still missing from the
+        newest approval; restored and approved, it passes: it never left #410, so restoring it is not reuse."""
+        dropped = self.approved_in_turn(TABS, self.WITHOUT_R3)
+        self.assertEqual(self.state(dropped).problems, ["#410: tabs-r3 was in the approved text and is now missing. Move "
+                                                        "it to \"retired:\" instead of deleting it."])
+        first, second = (current_hash(issue(410, "Feature", b)) for b in (TABS, self.WITHOUT_R3))
+        dropped.body = body(TABS)
+        self.assertEqual(self.state(dropped).problems, [
+            f"#410: tabs-r3 was in the approved text sha256:{first[:12]}… and is missing from the newest approved text "
+            f"sha256:{second[:12]}…. Get the text that lists it again approved, or retire it."])
+        self.assertEqual(self.state(self.approved_in_turn(TABS, self.WITHOUT_R3, TABS)).problems, [])
+
+    def test_a_name_retired_in_a_later_approval_of_the_same_issue_passes(self):
+        self.assertEqual(self.state(self.approved_in_turn(TABS, self.RETIRED_R3)).problems, [])
+
+    def test_a_name_retired_in_an_earlier_approval_never_returns_in_a_later_one(self):
+        item = self.approved_in_turn(self.RETIRED_R3, TABS, self.RETIRED_R3)
+        self.assertEqual(self.state(item).problems,
+                         ["#410: tabs-r3 was retired in #410 and can never be reused. Choose a new moniker."])
 
     def test_a_retired_requirement_cannot_return(self):
         """Retired monikers are never reused, in the issue that retired them too: moving an approved retired:

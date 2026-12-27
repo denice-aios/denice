@@ -32,6 +32,10 @@ _spec = importlib.util.spec_from_file_location("ledger_history", SCRIPT)
 history = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(history)
 
+# GitHub's answers for a cancelled attempt: queued-* never started (its jobs listing holds no job with a step or a
+# runner), started-* ran jobs before it was cancelled. Each is a run as the runs API gives it and that attempt's jobs
+# listing; the commit is filled in by the test.
+CANCELLED_FIXTURES = HERE / "fixtures" / "ledger-history" / "cancelled"
 RUNS = {"P": 50, "A": 100, "B": 200, "C": 300, "D": 400, "E": 500, "X": 999}
 DATES = {"P": "2026-12-20T09:00:00Z", "A": "2026-12-21T09:00:00Z", "B": "2026-12-22T09:00:00Z", "C": "2026-12-23T09:00:00Z",
          "D": "2026-12-25T09:00:00Z", "E": "2026-12-26T15:00:00Z", "X": "2026-12-26T09:00:00Z"}
@@ -200,22 +204,36 @@ class Story:
 
 
 class FakeGitHub:
-    """GitHub's answers for the branch's runs: {run id: {"run": run, "artifacts": [...], "folders": {name: folder}}}."""
+    """GitHub's answers for the branch's runs: {run id: {"run": run, "artifacts": [...], "folders": {name: folder}}},
+    and for one attempt of a run ({(run id, attempt): run as that attempt}). Every call is kept in `calls`."""
 
-    def __init__(self, runs, since=None):
+    def __init__(self, runs, since=None, attempts=None, jobs=None):
         self.data, self.downloads, self.repo, self.since, self.asked_since = runs, [], REPO, since, []
+        self.attempts, self.jobs, self.calls = attempts or {}, jobs or {}, []
+
+    def attempt_job_pages(self, run_id, attempt):
+        self.calls.append(("jobs", run_id, attempt))
+        return self.jobs.get((run_id, attempt))
 
     def runs(self, branch):
+        self.calls.append(("runs", branch))
         return [entry["run"] for entry in self.data.values()]
 
     def runs_since(self, created):
+        self.calls.append(("runs_since", created))
         self.asked_since.append(created)
         return self.since
 
+    def attempt(self, run_id, attempt):
+        self.calls.append(("attempt", run_id, attempt))
+        return self.attempts.get((run_id, attempt))
+
     def artifact_entries(self, run_id):
+        self.calls.append(("artifacts", run_id))
         return self.data[run_id]["artifacts"]
 
     def download(self, run_id, name):
+        self.calls.append(("download", run_id, name))
         self.downloads.append((run_id, name))
         return self.data[run_id]["folders"].get(name)
 
@@ -736,6 +754,154 @@ class OlderPrepare(unittest.TestCase):
         self.assertEqual([(p["kind"], p["run"]) for p in gaps], [(history.GAP_UNFINISHED, 300)])
         self.assertIn("does not record whether it was cancelled", gaps[0]["text"])
 
+class CancelledQueuedOrStarted(unittest.TestCase):
+    """An attempt cancelled while still queued built nothing; one cancelled after its jobs ran may have built and tested
+    its commit (fixtures/ledger-history/cancelled). Only GitHub's jobs listing for the attempt tells them apart: no job
+    with a step or a runner, in a listing GitHub answers completely, is no build (as no run); anything else, a partial
+    listing or no answer, a gap."""
+
+    @staticmethod
+    def pages(kind):
+        """The fixture's jobs listing for `kind` (queued or started), as GitHub's pages."""
+        return [json.loads((CANCELLED_FIXTURES / f"{kind}-jobs.json").read_text())]
+
+    def listed(self, story, kind, jobs):
+        """D's candidates with C's run 300 attempt 1 as the fixture `kind` has it and its jobs listing `jobs` (GitHub's
+        pages, or None when GitHub does not answer); (candidates, gh calls)."""
+        run = dict(json.loads((CANCELLED_FIXTURES / f"{kind}-run.json").read_text()), head_sha=story.commits["C"])
+        b = github_run(RUNS["B"], story.commits["B"], number=3)
+        github = FakeGitHub({RUNS["C"]: {"run": run, "artifacts": [], "folders": {}},
+                             RUNS["B"]: {"run": b, "artifacts": [{"name": "ci-record-1", "expired": False}],
+                                         "folders": {"ci-record-1": record_artifact(story.work / "B-1", RUNS["B"], 1,
+                                                                                    story.ledger("B"))}}},
+                            jobs={(RUNS["C"], 1): jobs})
+        document = history.list_candidates(github, "working", story.commits["D"], (401, 1),
+                                           history.ancestry(story.git_dir))
+        return document["runs"], github.calls
+
+    def gaps(self, story, runs):
+        nearest, _, _, gaps = story.choose("D", runs, complete_from=story.commits["A"], current=(401, 1))
+        return nearest["candidate"]["run"], [(p["kind"], p.get("run")) for p in gaps]
+
+    def test_cancelled_while_queued_is_no_build(self):
+        with Story() as story:
+            for listing in (self.pages("queued"), [{"total_count": 0, "jobs": []}]):
+                runs, calls = self.listed(story, "queued", listing)
+                self.assertEqual([(c["run"], c["status"], c["unfinished"]) for c in runs],
+                                 [(300, history.NO_RECORD, None), (200, history.READABLE, None)])
+                self.assertIn("cancelled before any job started", runs[0]["reason"])
+                self.assertIn(("jobs", 300, 1), calls)
+                self.assertEqual(self.gaps(story, runs), (200, []), "no job started: as no run at C")
+
+    def test_cancelled_after_a_job_started_or_unknown_is_a_gap(self):
+        with Story() as story:
+            queued = self.pages("queued")[0]["jobs"][0]
+            for kind, listing in (
+                    ("started", self.pages("started")), ("queued", None), ("queued", []),
+                    ("queued", [{"total_count": 2, "jobs": [queued]}]),
+                    ("queued", [{"total_count": 1, "jobs": [queued]}, {"total_count": 2, "jobs": [queued]}]),
+                    ("queued", [{"total_count": 1, "jobs": [dict(queued, steps="unreadable")]}]),
+                    ("queued", [{"total_count": 1, "jobs": [dict(queued, steps=None)]}]),
+                    ("queued", [{"total_count": 1, "jobs": [{key: value for key, value in queued.items()
+                                                             if key != "runner_name"}]}]),
+                    ("queued", [{"total_count": 1, "jobs": [dict(queued, runner_name="GitHub Actions 7")]}]),
+                    ("queued", [{"total_count": 1, "jobs": ["not a job"]}]), ("queued", [{"jobs": [queued]}])):
+                with self.subTest(kind=kind, listing=listing):
+                    runs, _ = self.listed(story, kind, listing)
+                    self.assertEqual((runs[0]["status"], runs[0]["unfinished"]), (history.LOST, history.CANCELLED))
+                    self.assertEqual(self.gaps(story, runs), (200, [(history.GAP_UNFINISHED, 300)]))
+
+    def test_only_a_cancelled_attempt_without_a_ledger_reads_its_jobs(self):
+        with Story() as story:
+            b = github_run(RUNS["B"], story.commits["B"], number=3)
+            github = FakeGitHub({RUNS["B"]: {"run": b, "artifacts": [{"name": "ci-record-1", "expired": False}],
+                                             "folders": {"ci-record-1": record_artifact(story.work / "B-1", RUNS["B"],
+                                                                                        1, story.ledger("B"))}}})
+            history.list_candidates(github, "working", story.commits["D"], (401, 1), history.ancestry(story.git_dir))
+        self.assertFalse([call for call in github.calls if call[0] == "jobs"])
+
+
+class Reread(unittest.TestCase):
+    """The ledger job's one second read: an ancestor attempt Prepare's history found in progress is read once more after
+    the build, and its ledger fills the gap only when that attempt has since finished with one. Nothing else is read."""
+
+    def setUp(self):
+        self.story = Story()
+        self.addCleanup(self.story.__exit__)
+        self.story.ledger("B")
+
+    def gaps(self, candidate):
+        """Prepare's gaps.json for D with the one unfinished gap `candidate` makes, and Prepare's candidates beside it."""
+        story = self.story
+        path = story.work / "gaps.json"
+        history.write_json(path, {"branch": "working", "gaps": [history.unfinished_gap(candidate)],
+                                  "head": story.commits["D"], "history": history.GAP, "schema": 1})
+        listing = story.work / "candidates.json"
+        history.write_json(listing, {"branch": "working", "head": story.commits["D"], "runs": [candidate, story.candidate("B")],
+                                     "oldest": {"commit": story.commits["A"], "run": RUNS["A"]},
+                                     "run-numbers": {"from": 2, "missing": [], "to": 5}, "schema": 1,
+                                     "source": history.GITHUB, history.LISTS_UNFINISHED: True})
+        return path, listing
+
+    def github(self, status, conclusion):
+        """GitHub now: C's run 300 attempt 1 with that status and conclusion, its ci-record-1 holding C's ledger."""
+        story = self.story
+        run = github_run(RUNS["C"], story.commits["C"], number=4, status=status, conclusion=conclusion)
+        folder = record_artifact(story.work / "artifact-C-1", RUNS["C"], 1, story.ledger("C"))
+        return FakeGitHub({RUNS["C"]: {"run": run, "artifacts": [{"name": "ci-record-1", "expired": False}],
+                                       "folders": {"ci-record-1": folder}}}, attempts={(RUNS["C"], 1): run})
+
+    def chosen(self, *files):
+        runs, oldest = history.read_candidates(files)
+        nearest, _, _, gaps = self.story.choose("D", runs, complete_from=oldest, current=(401, 1))
+        return nearest["candidate"]["run"], [piece["kind"] for piece in gaps]
+
+    def test_an_attempt_in_progress_that_has_since_finished_fills_the_gap(self):
+        gaps, listing = self.gaps(self.story.unfinished("C"))
+        out = self.story.work / "reread" / "reread.json"
+        self.assertEqual(self.chosen(listing), (200, [history.GAP_UNFINISHED]), "Prepare's history alone")
+        github = self.github("completed", "success")
+        document = history.reread(github, gaps, out, io.StringIO())
+        self.assertEqual([(c["run"], c["attempt"], c["status"]) for c in document["runs"]], [(300, 1, history.READABLE)])
+        self.assertEqual(github.calls, [("attempt", 300, 1), ("artifacts", 300), ("download", 300, "ci-record-1")],
+                         "that attempt alone, once")
+        self.assertEqual(self.chosen(listing, out), (300, []), "C's ledger is now the nearest: no gap")
+
+    def test_an_attempt_still_running_or_finished_without_a_build_keeps_the_gap(self):
+        gaps, listing = self.gaps(self.story.unfinished("C"))
+        out = self.story.work / "reread.json"
+        for status, conclusion in (("in_progress", None), ("queued", None), ("completed", "cancelled")):
+            with self.subTest(status=status, conclusion=conclusion):
+                github = self.github(status, conclusion)
+                printed = io.StringIO()
+                self.assertEqual(history.reread(github, gaps, out, printed)["runs"], [])
+                self.assertIn("STILL A GAP run 300 attempt 1", printed.getvalue())
+                self.assertEqual(github.calls, [("attempt", 300, 1)], "read once, no artifact read, no retry")
+                self.assertEqual(self.chosen(listing, out), (200, [history.GAP_UNFINISHED]))
+        github = FakeGitHub({}, attempts={})
+        self.assertEqual(history.reread(github, gaps, out, io.StringIO())["runs"], [], "GitHub did not answer")
+        self.assertEqual(self.chosen(listing, out), (200, [history.GAP_UNFINISHED]))
+
+    def test_a_queued_or_cancelled_attempt_or_any_other_gap_is_never_read_again(self):
+        story = self.story
+        out = story.work / "reread.json"
+        for candidate in (story.unfinished("C", github_status="queued"),
+                          story.unfinished("C", why=history.CANCELLED, github_status="completed", conclusion="cancelled"),
+                          story.unfinished("C", why=history.UNRECORDED, github_status=None)):
+            with self.subTest(why=candidate["unfinished"], status=candidate["github-status"]):
+                gaps, _ = self.gaps(candidate)
+                github = self.github("completed", "success")
+                self.assertIsNone(history.reread(github, gaps, out, io.StringIO()))
+                self.assertEqual((github.calls, out.exists()), ([], False))
+        path = story.work / "other-gaps.json"
+        history.write_json(path, {"branch": "working", "head": story.commits["D"], "schema": 1, "gaps": [
+            history.gap(history.GAP_ATTEMPT, "lost", run=300, attempt=1, commit=story.commits["C"]),
+            history.incomplete_gap(story.candidate("C")), history.gap(history.GAP_HISTORY, "shallow")]})
+        github = self.github("completed", "success")
+        self.assertIsNone(history.reread(github, path, out, io.StringIO()))
+        self.assertEqual(github.calls, [])
+
+
 class BloblessClone(unittest.TestCase):
     """Prepare and the ledger job check out without file contents (filter: blob:none): whether a commit holds the ledger
     tool is read from its trees, so git never fetches a file's contents lazily (GIT_NO_LAZY_FETCH refuses any)."""
@@ -797,6 +963,8 @@ class Commands(unittest.TestCase):
         api = {f"repos/{REPO}/actions/workflows/ci.yml/runs": [{"workflow_runs": listed}],
                f"repos/{REPO}/actions/runs/{current[1]}/artifacts": [{"artifacts": []}]}
         artifacts = {}
+        for run in listed:
+            api[f"repos/{REPO}/actions/runs/{run['id']}/attempts/{run['run_attempt']}"] = [run]
         for name, (listed, kept) in runs.items():
             api[f"repos/{REPO}/actions/runs/{RUNS[name]}/artifacts"] = [{"artifacts": [
                 {"name": f"ci-record-{attempt}", "expired": attempt not in kept} for attempt in listed]}]
@@ -907,6 +1075,42 @@ class Commands(unittest.TestCase):
         self.assertEqual([(piece["kind"], piece["run"], piece["status"], piece["conclusion"]) for piece in summary["gaps"]],
                          [(history.GAP_UNFINISHED, 300, "completed", "cancelled")])
         self.assertIn("GAP unfinished run=300 number=3 attempt=1 status=completed conclusion=cancelled", output)
+
+    def reread(self, out):
+        """The reread command on history's gaps.json in `out`; (exit code, output, gh calls it made, its file or None)."""
+        before = len(self.gh_log.read_text().splitlines()) if self.gh_log.exists() else 0
+        reread = out / "reread" / "reread.json"
+        code, output = self.run_script("reread", "--gaps", str(out / "gaps.json"), "--repository", REPO, "--out",
+                                       str(reread), "--work", str(self.root / "work-reread"))
+        calls = [json.loads(line) for line in self.gh_log.read_text().splitlines()[before:]] if self.gh_log.exists() else []
+        return code, output, calls, reread if reread.exists() else None
+
+    def test_an_ordinary_complete_run_makes_no_added_github_call(self):
+        """No unfinished gap: the reread step reads gaps.json only, so the run's GitHub calls are Prepare's alone."""
+        self.github({"A": ([1], {1: self.story.ledger("A")}), "B": ([1], {1: self.story.ledger("B")}),
+                     "C": ([1], {1: self.story.ledger("C")})})
+        out, summary, _ = self.history()
+        self.assertEqual(summary["gaps"], [])
+        prepare = len(self.gh_log.read_text().splitlines())
+        code, output, calls, reread = self.reread(out)
+        self.assertEqual((code, calls, reread), (0, [], None), output)
+        self.assertEqual(len(self.gh_log.read_text().splitlines()), prepare, "with the reread as without it")
+        self.assertIn("no ancestor attempt was in progress, nothing read again", output)
+
+    def test_the_reread_step_fills_a_gap_whose_run_has_since_finished(self):
+        a, b = ([1], {1: self.story.ledger("A")}), ([1], {1: self.story.ledger("B")})
+        self.github({"A": a, "B": b, "C": ([], {})}, states={"C": ("in_progress", None)})
+        out, summary, _ = self.history()
+        self.assertEqual([piece["kind"] for piece in summary["gaps"]], [history.GAP_UNFINISHED])
+        self.github({"A": a, "B": b, "C": ([1], {1: self.story.ledger("C")})})  # C's run finishes during D's build
+        code, output, calls, reread = self.reread(out)
+        self.assertEqual(code, 0, output)
+        self.assertEqual([call[:2] + [call[-1].split("?")[0]] if call[0] == "api" else call[:2] for call in calls],
+                         [["api", "--paginate", f"repos/{REPO}/actions/runs/300/attempts/1"],
+                          ["api", "--paginate", f"repos/{REPO}/actions/runs/300/artifacts"], ["run", "download"]],
+                         "one read of that attempt, its artifacts, its record")
+        self.assertIn(f"REREAD run 300 attempt 1 ({self.story.commits['C']})", output)
+        self.assertEqual(self.history_of(out / "candidates.json", reread), (300, []))
 
     def test_with_no_run_deleted_an_unlisted_commit_is_unbuilt(self):
         self.github({"A": ([1], {1: self.story.ledger("A")}), "B": ([1], {1: self.story.ledger("B")})})
