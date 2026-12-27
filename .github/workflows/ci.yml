@@ -144,7 +144,8 @@ jobs:
           linux-gpu-runner: ${{ inputs.probe_request != '' && vars.DENICE_LINUX_GPU_PROBE_RUNNER || vars.DENICE_LINUX_GPU_RUNNER }}
           windows-gpu-runner: ${{ vars.DENICE_WINDOWS_GPU_RUNNER }}
 
-  # Republishes the artifacts of reused units that a job running here reads (the plan's restore list).
+  # Republishes the artifacts of reused units that a job running here reads (the plan's restore list), each exactly the
+  # artifact the plan pinned: its id and digest, made by the proof's own run and attempt.
   restore:
     needs: plan
     if: needs.plan.outputs.restore != '[]'
@@ -166,8 +167,12 @@ jobs:
         with:
           name: ${{ matrix.name }}
           run-id: ${{ matrix.run_id }}
+          artifact-id: ${{ matrix.artifact_id }}
+          digest: ${{ matrix.digest }}
           github-token: ${{ github.token }}
-          origin: ${{ toJSON(matrix.from) }}
+          origin-run: ${{ matrix.origin_run }}
+          origin-attempt: ${{ matrix.origin_attempt }}
+          origin-sha: ${{ matrix.origin_sha }}
 
   version:
     needs: plan
@@ -2128,7 +2133,8 @@ jobs:
   ledger:
     # restore: a proven test leg skips its tests and its evidence upload; the plan restores its evidence (catalogs,
     # tests-<rid>.json and origin.json) for this job on every run it runs on (.github/ci-units.yml `ledger: true`).
-    needs: [prepare, plan, work-check, restore, version, macos, windows, linux, target-tests, rust-gate]
+    # gpu-linux, gpu-windows: their hardware runs' results (hardware-tests-<rid>.json, desktop-capability.yml) count too.
+    needs: [prepare, plan, work-check, restore, version, macos, windows, linux, target-tests, rust-gate, gpu-linux, gpu-windows]
     if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -2153,6 +2159,12 @@ jobs:
         with:
           pattern: evidence-*
           path: ${{ runner.temp }}/ledger-inputs
+      - name: Download this attempt's GPU hardware runs' test results
+        if: ${{ needs.gpu-linux.result != 'skipped' || needs.gpu-windows.result != 'skipped' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: hardware-tests-*-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ledger-inputs
       - name: Write this run's source facts (run and source parts of ci-record.json)
         run: python3 -IB eng/ci-record.py --parts run,source --output "$RUNNER_TEMP/ci-record-source.json"
       - name: Build the test ledger
@@ -2168,7 +2180,7 @@ jobs:
           done < <(find "$inputs" -path '*/test-catalogs/*/*.json' | sort)
           while IFS= read -r results; do
             args+=(--results "$results")
-          done < <(find "$inputs" \( -name 'tests-*.json' -o -name 'rust-tests-*.json' \) | sort)
+          done < <(find "$inputs" \( -name 'tests-*.json' -o -name 'rust-tests-*.json' -o -name 'hardware-tests-*.json' \) | sort)
           mkdir -p "$RUNNER_TEMP/test-ledger"
           python3 -IB eng/test-ledger.py build "${args[@]}" --recovered --out "$RUNNER_TEMP/test-ledger/test-ledger.json"
       - name: Keep the test ledger for the release and the record

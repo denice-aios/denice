@@ -1,4 +1,5 @@
 """Schedule ordinary CI and pinned probes using the same proof store and workflow definitions."""
+import datetime
 import json
 import os
 from pathlib import Path
@@ -19,6 +20,63 @@ NO_CODE = ("docs/", "design/")
 # probe-request artifact).
 PLAN_DIRECTORY = "ci-plan"
 PROBE_DIRECTORY = "ci-probe"
+
+
+class Pins:
+    """The exact artifact a restore takes, read from the artifacts API: the one live artifact of that name that the
+    proof's own run uploaded during the proof's own attempt (created at or after that attempt started and before the
+    next one did), from a run that built the proof's commit, with the SHA-256 digest GitHub recorded for it at upload
+    (the API's `digest`). The restore job takes that artifact by id, refuses it unless GitHub still records that
+    digest for it, and download-artifact refuses bytes that do not hash to it. A pull request run's commit is the
+    merge commit GitHub made, which no run record holds, so only the run and attempt are checked for one. Anything
+    GitHub cannot answer, or more or fewer than one such artifact, is no pin."""
+
+    def __init__(self, lookup):
+        self.lookup, self.answers = lookup, {}
+
+    def read(self, path):
+        if path not in self.answers:
+            self.answers[path] = self.lookup.api(f"repos/{self.lookup.repo}/{path}")
+        return self.answers[path]
+
+    def started(self, run_id, attempt):
+        pages = self.read(f"actions/runs/{run_id}/attempts/{attempt}")
+        started = pages[0].get("run_started_at") if pages else None
+        return datetime.datetime.fromisoformat(started) if started else None
+
+    def __call__(self, hit, name):
+        """({artifact_id, digest}, None), or (None, why there is no pin)."""
+        source = origin(hit)
+        run_id, attempt, commit = source["run"], source["attempt"], source["sha"]
+        if attempt is None or commit is None:
+            return None, "its proof records no attempt or no commit"
+        pages = self.read(f"actions/runs/{run_id}")
+        if not pages:
+            return None, f"run {run_id} could not be read"
+        record = pages[0]
+        if record.get("event") != "pull_request" and record.get("head_sha") != commit:
+            return None, f"run {run_id} built {record.get('head_sha')}, not the proof's commit {commit}"
+        attempts = record.get("run_attempt")
+        if not isinstance(attempts, int) or attempt > attempts:
+            return None, f"run {run_id} has no attempt {attempt}"
+        start = self.started(run_id, attempt)
+        end = self.started(run_id, attempt + 1) if attempt < attempts else None
+        if start is None or (attempt < attempts and end is None):
+            return None, f"the start of run {run_id} attempt {attempt} or the next could not be read"
+        listed = self.read(f"actions/runs/{run_id}/artifacts?name={name}&per_page=100")
+        if listed is None:
+            return None, f"the artifacts of run {run_id} could not be read"
+        made = [artifact for page in listed for artifact in page["artifacts"]
+                if artifact["name"] == name and not artifact["expired"]
+                and (artifact.get("workflow_run") or {}).get("id") == run_id
+                and start <= datetime.datetime.fromisoformat(artifact["created_at"])
+                and (end is None or datetime.datetime.fromisoformat(artifact["created_at"]) < end)]
+        if len(made) != 1:
+            return None, f"run {run_id} attempt {attempt} holds {len(made)} live {name} artifacts, not one"
+        digest = made[0].get("digest")
+        if not isinstance(digest, str) or not digest.startswith("sha256:"):
+            return None, f"GitHub records no SHA-256 digest for {name} (artifact {made[0]['id']}) of run {run_id}"
+        return {"artifact_id": made[0]["id"], "digest": digest}, None
 
 
 def outputs(values):
@@ -105,32 +163,60 @@ def run_plan(probe=None):
         if hit:
             hits[uid] = {k: v for k, v in hit.items() if k != "dir"}
 
-    scheduled = {uid for uid in relevant if uid not in hits or (push and by_id[uid].get("signs"))}
-    for uid in sorted(scheduled):
-        scheduled.update(by_id[uid].get("forces", []))
-
-    # Each restored artifact with the unit and the proof's run, attempt and commit it comes from (plan.json); the restore
-    # job's matrix takes the name and the run to download from, and, for an artifact the catalog marks `origin: true`,
-    # that origin, which it writes into the artifact as origin.json. A probe's units name their artifacts only, so the
-    # marks come from the catalog either way.
+    # Each restored artifact with the unit, the proof's run, attempt and commit it comes from, and the exact artifact
+    # (its id and digest, Pins) (plan.json); the restore job's matrix takes the name, the run, the id and the digest,
+    # and, for an artifact the catalog marks `origin: true`, the origin, which it writes into the artifact as
+    # origin.json. A probe's units name their artifacts only, so the marks come from the catalog either way.
     marked = {artifact["name"] for unit in load_yaml(Path(__file__).resolve().parents[3] / CATALOG)
               for artifact in unit.get("artifacts", []) if artifact.get("origin")}
-    restored = []
-    for uid, hit in hits.items():
+
+    def restored_names(uid, scheduled):
         if probe:
             # Retain evidence as well as any artifact another job consumes.
-            artifact_names = by_id[uid]["artifacts"]
-        elif uid not in scheduled or by_id[uid].get("signs"):
-            # A proven test leg skips its tests and its evidence upload, so the artifact the test ledger reads (marked
-            # `ledger: true`: the leg's test catalogs and results) is restored on every run the ledger job runs on,
-            # every one but a probe (eng/test-ledger.py, the ledger job in ci.yml).
-            artifact_names = [artifact["name"] for artifact in by_id[uid].get("artifacts", [])
-                              if (artifact["for"] == "release" and releasing) or artifact["for"] in scheduled
-                              or artifact.get("ledger")]
-        else:
-            artifact_names = []
-        restored.extend({"name": name, "run_id": hit["run_id"], "unit": uid, "from": origin(hit)} for name in artifact_names)
-    restore = [{"name": entry["name"], "run_id": entry["run_id"], **({"from": entry["from"]} if entry["name"] in marked else {})}
+            return by_id[uid]["artifacts"]
+        if uid in scheduled and not by_id[uid].get("signs"):
+            return []
+        if uid in scheduled:
+            # A unit that runs here never also restores its `for: release` artifacts (docs/feature-release-tracking-spec.html,
+            # "In plan.py, a unit that is scheduled in this run never also restores its for: release artifacts"): a signing
+            # unit runs on a push with its tests proven and uploads its recording and install layouts itself. It restores
+            # only what its proven tests skip, which is what its proof recorded (the job saves that proof only when its
+            # tests ran): its coverage, for a coverage leg that runs here, and its evidence, the test ledger's and the
+            # release's only copy (`ledger: true`).
+            return [artifact["name"] for artifact in by_id[uid].get("artifacts", []) if artifact["name"] in hits[uid]["artifacts"]
+                    and (artifact.get("ledger") or (artifact["for"] != "release" and artifact["for"] in scheduled))]
+        # A proven test leg skips its tests and its evidence upload, so the artifact the test ledger reads (marked
+        # `ledger: true`: the leg's test catalogs and results) is restored on every run the ledger job runs on, every one
+        # but a probe (eng/test-ledger.py, the ledger job in ci.yml).
+        return [artifact["name"] for artifact in by_id[uid].get("artifacts", [])
+                if artifact.get("ledger") or artifact["for"] in scheduled or (artifact["for"] == "release" and releasing)]
+
+    pins = Pins(lookup)
+    while True:
+        scheduled = {uid for uid in relevant if uid not in hits or (push and by_id[uid].get("signs"))}
+        for uid in sorted(scheduled):
+            scheduled.update(by_id[uid].get("forces", []))
+        restored, refused = [], {}
+        for uid, hit in hits.items():
+            for name in restored_names(uid, scheduled):
+                pin, why = pins(hit, name)
+                if pin is None:
+                    refused.setdefault(uid, f"its artifact {name} cannot be restored exactly: {why}")
+                else:
+                    restored.append({"name": name, "run_id": hit["run_id"], "unit": uid, "from": origin(hit), **pin})
+        if not refused:
+            break
+        # A proof whose artifacts cannot be pinned is no proof: the unit runs here, which can change what the others
+        # restore, so the plan is made again without it.
+        for uid, why in refused.items():
+            print(f"{uid}: run {hits.pop(uid)['run_id']}: {why}")
+            notes[uid] = why
+    # Every matrix value is a string or a number: GitHub names each leg `restore (<values>)`, and how it shows an object
+    # there is not documented, so the origin goes as three values (written into origin.json unchanged).
+    restore = [{"name": entry["name"], "run_id": entry["run_id"], "artifact_id": entry["artifact_id"],
+                "digest": entry["digest"],
+                **({"origin_run": entry["from"]["run"], "origin_attempt": entry["from"]["attempt"],
+                    "origin_sha": entry["from"]["sha"]} if entry["name"] in marked else {})}
                for entry in restored]
 
     matrices, jobs_run = {}, []
@@ -142,6 +228,9 @@ def run_plan(probe=None):
                 legs.append(unit["matrix"])
         if uid in scheduled and job not in jobs_run:
             jobs_run.append(job)
+
+    assert "restore" not in matrices, "a unit's job is named restore"
+    legs = {**matrices, "restore": restore}
 
     unit_results = {uid: {"job": by_id[uid]["job"], "gate": bool(by_id[uid].get("gate")),
                           "scheduled": uid in scheduled, "hit": hits.get(uid)} for uid in relevant}
@@ -191,6 +280,10 @@ def run_plan(probe=None):
         # A matrix unit's values name its job leg (GitHub names a leg `<job> (<values>)`).
         "units": {uid: {**result, "matrix": by_id[uid].get("matrix")} for uid, result in unit_results.items()},
         "restore": restored,
+        # The exact legs each matrix job that takes its matrix from this plan receives (ci.yml `include: ${{
+        # fromJSON(needs.plan.outputs.matrices).<job> }}`, and the restore job's `restore`): {job: [leg, ...]}, each leg
+        # the values the job's matrix gets, in their order.
+        "legs": legs,
     }, indent=2) + "\n"
     for directory in [PLAN_DIRECTORY] + ([PROBE_DIRECTORY] if probe else []):
         Path(env["RUNNER_TEMP"], directory).mkdir(parents=True, exist_ok=True)
