@@ -2,7 +2,8 @@
 """Tests for eng/work/release.py: the release record of a publishing push, written against a real git history with
 GitHub replaced by eng/work/test_validate.py's FakeGitHub, and the record's check with the local cosign and a throwaway
 key (nothing is uploaded to a transparency log).
-Run: python3 -IB eng/work/test_release.py (needs the pinned yq, eng/devsetup.sh install probe, and cosign on PATH)."""
+Run: python3 -IB eng/work/test_release.py (needs the pinned yq, eng/devsetup.sh install probe, and cosign and bash
+on PATH)."""
 import hashlib
 import importlib
 import io
@@ -148,8 +149,10 @@ def approval_of(raw):
 
 
 class Evidence:
-    """The release job's folders for one version: dist with the six install zips, evidence.zip and this build's macOS
-    diagnostic recording with its sidecar (written for the release commit, build_log); one folder per coverage-json-<rid>
+    """The release job's folders for one version: dist with the six install zips and their .zip.sha256, the two Windows
+    setup .exe files with their .exe.sha256 and cosign bundles, install.sh, both systems' test certificates and trust
+    scripts, evidence.zip and this build's macOS diagnostic recording with its sidecar (written for the release commit,
+    build_log); one folder per coverage-json-<rid>
     artifact; one per evidence artifact holding a target's test results; one per evidence-rust-<OS> artifact."""
 
     def __init__(self, version):
@@ -159,8 +162,15 @@ class Evidence:
         self.dist.mkdir()
         found = release.release_targets()
         for rid, artifact in found.coverage.items():
-            (self.dist / f"denice-v{version}-{rid}.zip").write_bytes(f"install layout for {rid}".encode())
+            self.checked(f"denice-v{version}-{rid}.zip", f"install layout for {rid}")
+            if rid.startswith("win-"):
+                self.checked(f"denice-setup-v{version}-{rid}.exe", f"setup for {rid}")
+                (self.dist / f"denice-setup-v{version}-{rid}.exe.cosign.bundle").write_text(f"bundle of the {rid} setup")
             self.coverage_record(self.coverage / artifact / f"coverage-{rid}.json", rid)
+        (self.dist / "install.sh").write_text("#!/bin/sh\n")
+        for os_name, (certificate, script) in release.TEST_CERTIFICATES.items():
+            (self.dist / certificate).write_bytes(f"{os_name} public test certificate".encode())
+            (self.dist / script).write_text(f"trust the {os_name} test certificate\n")
         for rid, artifact in found.tests.items():
             self.test_results(self.evidence / artifact / "evidence" / f"tests-{rid}.json", rid)
         for rid, artifact in found.rust.items():
@@ -168,6 +178,12 @@ class Evidence:
             (self.evidence / artifact / "rust-coverage-Linux.lcov").write_text("TN:\n")
             self.coverage_record(self.evidence / artifact / f"rust-coverage-{rid}.json", rid)
         (self.dist / "evidence.zip").write_bytes(b"evidence")
+
+    def checked(self, name, content):
+        """A published file in dist with its <name>.sha256 beside it, as eng/ci-stage-layout.sh and the windows job's
+        installer step write them."""
+        (self.dist / name).write_text(content)
+        (self.dist / f"{name}.sha256").write_text(f"{hashlib.sha256(content.encode()).hexdigest()}  {name}\n")
 
     @staticmethod
     def coverage_record(path, rid):
@@ -673,7 +689,127 @@ class Record(unittest.TestCase):
             self.assertIn(f"{prefix} PR #482: The description needs an \"Impact:\" line", out)
 
 
+ALPHA_VERSION = "0.2.104-internal+abc1234"
 COSIGN = shutil.which("cosign")
+CI = HERE.parents[1] / ".github/workflows/ci.yml"
+
+
+class PublishedFiles(unittest.TestCase):
+    """Revision 118: "Verify every listed supporting file by its hash. Exclude the record itself and its signature from
+    its own hash list." Every file the release publishes is in the signed record with its sha256, and the release step
+    publishes exactly the files the record lists, with the record and its bundle."""
+
+    def run_release(self, change=None):
+        """(exit code, output, record, {name: sha256} of every file in dist but the record), for fast's first Alpha;
+        `change` alters dist first."""
+        with History() as history, Evidence(ALPHA_VERSION) as evidence:
+            if change:
+                change(evidence.dist)
+            code, out, document = record(history, alpha(history, *tabs()), "fast", "0.2.104-internal", evidence)
+            in_dist = {path.name: release.file_sha256(path) for path in evidence.dist.iterdir() if path.name != release.RECORD}
+        return code, out, document, in_dist
+
+    def test_every_file_in_dist_is_listed_with_its_sha256(self):
+        """Each kind the release publishes: the install zips and their .zip.sha256, the Windows setup .exe files with
+        their .exe.sha256 and cosign bundles, install.sh, the test certificates and trust scripts, evidence.zip, the
+        recordings with their sidecars and log, and the test results, ledger and coverage records."""
+        code, out, document, in_dist = self.run_release()
+        self.assertEqual(code, 0, out)
+        listed = list(release.listed_files(document))
+        self.assertEqual(len(listed), len({name for name, _ in listed}), "each file is listed once")
+        self.assertEqual(dict(listed), in_dist, "every file in dist, and nothing else, with its own sha256")
+        for rid in ("win-x64", "win-arm64"):
+            entry = document["targets"][rid]
+            self.assertEqual(
+                (entry["checksum"]["asset"], entry["setup"]["asset"], entry["setup"]["checksum"]["asset"],
+                 entry["setup"]["bundle"]["asset"]),
+                (f"denice-v{ALPHA_VERSION}-{rid}.zip.sha256", f"denice-setup-v{ALPHA_VERSION}-{rid}.exe",
+                 f"denice-setup-v{ALPHA_VERSION}-{rid}.exe.sha256", f"denice-setup-v{ALPHA_VERSION}-{rid}.exe.cosign.bundle"))
+        for rid in ("osx-arm64", "osx-x64", "linux-arm64", "linux-x64"):
+            self.assertEqual(sorted(document["targets"][rid]), ["asset", "checksum", "sha256"], f"{rid} has no setup")
+            self.assertEqual(document["targets"][rid]["checksum"]["asset"], f"denice-v{ALPHA_VERSION}-{rid}.zip.sha256")
+        self.assertEqual(document["install"], {"asset": "install.sh", "sha256": in_dist["install.sh"]})
+        self.assertEqual({os_name: (entry["asset"], entry["trust"]["asset"])
+                          for os_name, entry in document["test_certificates"].items()},
+                         {"macos": ("denice-macos-public.cer", "trust-cert.sh"),
+                          "windows": ("denice-windows-public.cer", "trust-cert.ps1")})
+
+    def test_a_missing_published_file_fails(self):
+        """"Never publish an incomplete release": each new kind, when missing, fails the record and nothing is written.
+        A test certificate without its trust script, or the reverse, is missing one."""
+        for name in (f"denice-v{ALPHA_VERSION}-osx-x64.zip.sha256", f"denice-setup-v{ALPHA_VERSION}-win-x64.exe",
+                     f"denice-setup-v{ALPHA_VERSION}-win-arm64.exe.sha256",
+                     f"denice-setup-v{ALPHA_VERSION}-win-x64.exe.cosign.bundle", "install.sh", "trust-cert.sh",
+                     "denice-windows-public.cer"):
+            with self.subTest(name):
+                code, out, document, _ = self.run_release(lambda dist, name=name: (dist / name).unlink())
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"PROBLEM {name} (", out)
+                self.assertIsNone(document, "nothing is written")
+
+    def test_a_system_off_its_test_certificate_lists_no_certificate(self):
+        """The release job stages a system's certificate and trust script only while it is on its test certificate."""
+        def signed_macos(dist):
+            for name in release.TEST_CERTIFICATES["macos"]:
+                (dist / name).unlink()
+        code, out, document, _ = self.run_release(signed_macos)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(sorted(document["test_certificates"]), ["windows"])
+
+    def test_the_release_step_publishes_exactly_the_listed_files_and_the_record(self):
+        """The release job's "Create the GitHub release" step, run as CI runs it with `gh` replaced by a script that
+        writes its arguments and the repository's eng/ (so the step's `release.py files` is this one): a file in dist
+        the record does not list, such as one the old coverage-*.json, rust-coverage-*.json and tests-*.json globs
+        matched or a pending recording, is never uploaded."""
+        strays = ("tests-stale.json", "coverage-extra.json", "rust-coverage-extra.json", "diagnostics-linux.mp4")
+        with History() as history, Evidence(ALPHA_VERSION) as evidence:
+            code, out, document = record(history, alpha(history, *tabs()), "fast", "0.2.104-internal", evidence)
+            self.assertEqual(code, 0, out)
+            (evidence.dist / release.BUNDLE).write_text("the record's cosign bundle")
+            for stray in strays:
+                (evidence.dist / stray).write_text("not in the record")
+            uploaded = self.publish(evidence.root)
+            missing = [name for name in uploaded if not (evidence.dist / name).is_file()]
+        listed = {name for name, _ in release.listed_files(document)}
+        self.assertEqual(sorted(uploaded), sorted(listed | {release.RECORD, release.BUNDLE}),
+                         "each listed file once, and the record and its bundle")
+        self.assertEqual(missing, [], "every uploaded file is in dist")
+        self.assertEqual(set(strays) & set(uploaded), set())
+
+    @staticmethod
+    def release_step():
+        """The run script of the release job's "Create the GitHub release" step in .github/workflows/ci.yml."""
+        workflow = workitem.yaml_tool.read_yaml(CI.read_text(encoding="utf-8"), str(CI), validate.Unreadable)
+        steps = [step for step in workflow["jobs"]["release"]["steps"] if step.get("name") == "Create the GitHub release"]
+        if len(steps) != 1:
+            raise AssertionError(f"the release job has {len(steps)} \"Create the GitHub release\" steps, not one")
+        return steps[0]["run"].replace("${{ github.repository }}", "owner/repo")
+
+    def publish(self, root):
+        """Runs the release step in `root` (holding dist, with the repository's eng/ linked in as the checkout has it)
+        with a `gh` that writes its arguments; the files it uploads."""
+        script = self.release_step()
+        self.assertNotIn("${{", script, "the step uses no workflow expression but the repository")
+        (root / "eng").symlink_to(HERE.parent, target_is_directory=True)
+        tools = root / "tools"
+        tools.mkdir()
+        (tools / "gh").write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$GH_ARGS\"\n")
+        (tools / "gh").chmod(0o755)
+        env = dict(os.environ, PATH=f"{tools}{os.pathsep}{os.environ['PATH']}", GH_ARGS=str(root / "gh-args"),
+                   CHANNEL="fast", TAG="0.2.104-internal", DENICE_ASSET_VERSION=ALPHA_VERSION,
+                   DENICE_MACOS_SIGNING="test", DENICE_WINDOWS_SIGNING="test", RUNNER_TEMP=str(root),
+                   GITHUB_SHA="a" * 40)
+        result = subprocess.run(["bash", "-c", script], cwd=root, env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        args = (root / "gh-args").read_text().splitlines()
+        self.assertEqual(args[:3], ["release", "create", "0.2.104-internal"])
+        uploaded, rest = [], iter(args[3:])
+        for arg in rest:
+            if arg in ("--repo", "--target", "--title", "--notes-file"):
+                next(rest)
+            elif not arg.startswith("--"):
+                uploaded.append(arg)
+        return uploaded
 
 
 LINUX_ONLY = TABS.replace("systems: [macOS, Windows, Linux]", "systems: [Linux]")
@@ -1105,7 +1241,20 @@ class Verify(unittest.TestCase):
     def test_a_changed_or_missing_recording_sidecar_or_result_log_fails(self):
         """Revision 118: "Verify every listed supporting file by its hash": the sidecar and the result log published
         beside this build's diagnostic are checked like the video."""
-        for name in ("diagnostics-macos.json", "diagnostics-macos.txt"):
+        self.changed_or_missing_fails("diagnostics-macos.json", "diagnostics-macos.txt")
+
+    def test_a_changed_or_missing_checksum_setup_install_script_or_certificate_fails(self):
+        """Revision 118: "Verify every listed supporting file by its hash": each zip's .zip.sha256, the setup .exe files
+        with their .exe.sha256 and cosign bundles, install.sh, and the test certificates and trust scripts."""
+        version = "0.1.1+abc1234"
+        self.changed_or_missing_fails(
+            f"denice-v{version}-linux-x64.zip.sha256", f"denice-setup-v{version}-win-x64.exe",
+            f"denice-setup-v{version}-win-arm64.exe.sha256", f"denice-setup-v{version}-win-x64.exe.cosign.bundle",
+            "install.sh", "denice-macos-public.cer", "trust-cert.sh", "denice-windows-public.cer", "trust-cert.ps1")
+
+    def changed_or_missing_fails(self, *names):
+        """Each named file, changed and then missing, fails verify with its own problem; restored, the record verifies."""
+        for name in names:
             with self.subTest(name):
                 path = self.evidence.dist / name
                 original = path.read_bytes()

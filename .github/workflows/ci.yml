@@ -2969,10 +2969,14 @@ jobs:
           eng/list-releases.sh "${{ github.repository }}" > "$RUNNER_TEMP/published.json"
           eng/release-check/check.sh "$RUNNER_TEMP/published.json" "$TAG" "$DENICE_ASSET_VERSION" dist
       # docs/feature-release-tracking-spec.html 11.1: the release record names this push's build, the work delivered
-      # since the previous release in this channel, and by hash the six install zips, evidence.zip, the recordings and
-      # each target's test results and coverage records, which it copies into dist. A missing or failed target's file
-      # stops it. It is signed with this workflow's identity and checked before anything is published: the signature
-      # against this exact push, the build against this run and attempt, every listed file against dist.
+      # since the previous release in this channel, and by hash every file the release publishes: the six install zips
+      # and their .zip.sha256, the Windows setup .exe files with their .exe.sha256 and cosign bundles, install.sh, the
+      # test certificates and trust scripts of each OS still on its test certificate, evidence.zip, the recordings with
+      # their sidecars and the build log's .txt, and each target's test results, the test ledger, hardware results and
+      # coverage records, which it copies into dist. The record and its cosign bundle cannot list themselves and are
+      # left out of its hash list. A missing or failed target's file stops it. It is signed with this workflow's
+      # identity and checked before anything is published: the signature against this exact push, the build against
+      # this run and attempt, every listed file against dist. The release step publishes only the files it lists.
       - name: Write and sign the release record
         env:
           GH_TOKEN: ${{ github.token }}
@@ -3010,27 +3014,15 @@ jobs:
           TITLE="Denice ${VERSION} (${KIND})"
           REPO="${{ github.repository }}"
           NOTES="$RUNNER_TEMP/notes.md"
-          # The certificates and trust scripts ship only for an OS still on its test certificate (docs/signing-switchover.md);
-          # the ${A[@]+"${A[@]}"} form keeps an empty list safe under `set -u` on macOS's bash 3.2.
-          CERTS=(); TRUST=()
-          if [ "$DENICE_MACOS_SIGNING" = test ]; then CERTS+=(denice-macos-public.cer); TRUST+=(trust-cert.sh); fi
-          if [ "$DENICE_WINDOWS_SIGNING" = test ]; then CERTS+=(denice-windows-public.cer); TRUST+=(trust-cert.ps1); fi
-          # Each target's Rust test results, exactly the files the signed release record lists (none until the Rust
-          # gate runs its tests under nextest and its CI units are marked tests: true).
-          RUST_TESTS=()
-          while IFS= read -r file; do RUST_TESTS+=("$file"); done < <(jq -r '(.rust_tests // {}) | .[] | .file' dist/release-record.json)
-          # Each GPU hardware run's test results the signed release record lists (one per run and attempt it used).
-          HARDWARE_TESTS=()
-          while IFS= read -r file; do HARDWARE_TESTS+=("$file"); done < <(jq -r '(.hardware_tests // {}) | .[] | .[] | .file' dist/release-record.json)
-          # The recordings the signed record lists, each with its sidecar (and the build log's .txt): this build's own
-          # diagnostic when its sidecar proves it standalone, and each delivered Feature's approved take
-          # (eng/work/release.py build_log, uat_recordings). Any other diagnostics-<os> file the packaging step copied,
-          # such as a pending Feature recording, is never uploaded.
-          RECORDINGS=()
-          while IFS= read -r video; do
-            RECORDINGS+=("$video" "${video%.mp4}.json")
-            if [ -f "dist/${video%.mp4}.txt" ]; then RECORDINGS+=("${video%.mp4}.txt"); fi
-          done < <(jq -r '(.recordings // [])[] | .asset' dist/release-record.json)
+          # Exactly the files the signed release record lists (eng/work/release.py files, which prints listed_files),
+          # plus the record and its cosign bundle, which cannot list themselves. The step above verified every listed
+          # file against its hash; a file in dist the record does not list is never uploaded. Each OS still on its test
+          # certificate ships its certificate and trust script because the record lists them (release.py
+          # certificate_entries). The listing is read into a variable first so a failure of release.py stops the step.
+          LISTED="$(python3 -IB eng/work/release.py files dist/release-record.json)"
+          [ -n "$LISTED" ] || { echo "::error::dist/release-record.json lists no file to publish" >&2; exit 1; }
+          ASSETS=()
+          while IFS= read -r file; do ASSETS+=("$file"); done <<< "$LISTED"
           {
             printf 'Channel: %s\n\n' "$CHANNEL_LINE"
             if [ "$DENICE_MACOS_SIGNING" = test ] && [ "$DENICE_WINDOWS_SIGNING" = test ]; then
@@ -3057,24 +3049,9 @@ jobs:
             --title "$TITLE" \
             --notes-file "$NOTES" \
             $PRERELEASE \
-            "denice-v${DENICE_ASSET_VERSION}"-{osx-arm64,osx-x64,win-x64,win-arm64,linux-arm64,linux-x64}.zip \
-            "denice-v${DENICE_ASSET_VERSION}"-{osx-arm64,osx-x64,win-x64,win-arm64,linux-arm64,linux-x64}.zip.sha256 \
-            "denice-setup-v${DENICE_ASSET_VERSION}"-{win-x64,win-arm64}.exe \
-            "denice-setup-v${DENICE_ASSET_VERSION}"-{win-x64,win-arm64}.exe.sha256 \
-            "denice-setup-v${DENICE_ASSET_VERSION}"-{win-x64,win-arm64}.exe.cosign.bundle \
-            install.sh \
-            evidence.zip \
-            ${RECORDINGS[@]+"${RECORDINGS[@]}"} \
+            "${ASSETS[@]}" \
             release-record.json \
-            release-record.json.cosign.bundle \
-            coverage-*.json \
-            rust-coverage-*.json \
-            tests-*.json \
-            test-ledger.json \
-            ${RUST_TESTS[@]+"${RUST_TESTS[@]}"} \
-            ${HARDWARE_TESTS[@]+"${HARDWARE_TESTS[@]}"} \
-            ${CERTS[@]+"${CERTS[@]}"} \
-            ${TRUST[@]+"${TRUST[@]}"}
+            release-record.json.cosign.bundle
 
       # Denice and install.sh read this signed copy of GitHub's release list instead of GitHub's API, whose limit is 60
       # requests per hour per internet address (pkg-05bdc04efda0 github-limit "c"). The list is GitHub's own answer
