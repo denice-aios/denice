@@ -147,8 +147,8 @@ class Agreement(unittest.TestCase):
             self.assertFalse(missing["passed"])
             self.assertEqual(failing(missing), {("rust-lld", "evidence")})
             # A difference in one pass fails that pass only.
-            folders.write(folders.out / "msvc.old-1.log", old_log(dict(TESTS, **{
-                ("denice-core", "version::tests::release_first"): "failed"})))
+            folders.write(folders.out / "msvc.old-1.log", old_log({**TESTS,
+                ("denice-core", "version::tests::release_first"): "failed"}))
             split = folders.compare()
         self.assertEqual(failing(split), {("msvc", "outcomes")})
         self.assertTrue(split["passes"]["rust-lld"]["passed"])
@@ -157,7 +157,7 @@ class Agreement(unittest.TestCase):
 class Disagreement(unittest.TestCase):
     def test_a_test_only_one_runner_ran_fails_the_names(self):
         with Folders("linux-x64") as folders:
-            folders.write(folders.out / "coverage.old-2.log", old_log(dict(TESTS, **{("x", "extra::case"): "passed"})))
+            folders.write(folders.out / "coverage.old-2.log", old_log({**TESTS, ("x", "extra::case"): "passed"}))
             document = folders.compare()
         self.assertEqual(failing(document), {("coverage", "names"), ("coverage", "outcomes")})
         self.assertIn("old-2 only old: extra::case", document["passes"]["coverage"]["checks"]["names"]["detail"])
@@ -172,15 +172,15 @@ class Disagreement(unittest.TestCase):
 
     def test_a_different_result_fails_the_outcomes(self):
         with Folders("win-x64") as folders:
-            folders.write(folders.out / "coverage.old-1.log", old_log(dict(TESTS, **{
-                ("denice-loader::real_processes", "updates_in_place"): "failed"})))
+            folders.write(folders.out / "coverage.old-1.log", old_log({**TESTS,
+                ("denice-loader::real_processes", "updates_in_place"): "failed"}))
             document = folders.compare()
         self.assertEqual(failing(document), {("coverage", "outcomes")})
 
     def test_nextest_s_repeat_must_give_the_same_results(self):
         with Folders("win-x64") as folders:
-            folders.write(folders.out / "coverage.nextest-2.junit.xml", junit(dict(TESTS, **{
-                ("denice-core", "version::tests::higher_wins"): "failed"})))
+            folders.write(folders.out / "coverage.nextest-2.junit.xml", junit({**TESTS,
+                ("denice-core", "version::tests::higher_wins"): "failed"}))
             document = folders.compare()
         self.assertEqual(failing(document), {("coverage", "outcomes")})
 
