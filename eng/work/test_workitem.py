@@ -245,6 +245,42 @@ class Names(unittest.TestCase):
         self.assertEqual(self.names(n410=TABS, n431=AIOS, n432=PLATFORM, n433=OBVIOUS), [])
 
 
+class TestMonikers(unittest.TestCase):
+    """A test checks a requirement some issue lists, never an unknown or retired one; the owner is check_names' (the
+    lowest issue number keeps a name), from each issue's current block."""
+
+    WHERE = "Rust test session::tests::restores (test binary denice-core, rust/crates/denice-core/src/session.rs line 40)"
+
+    def problems(self, cited, **blocks):
+        blocks = {int(k[1:]): workitem.read_block(issue(int(k[1:]), "Feature", v)) for k, v in blocks.items()}
+        return workitem.test_moniker_problems(blocks, [(self.WHERE, name) for name in cited])
+
+    def test_a_listed_requirement_passes(self):
+        self.assertEqual(self.problems(["tabs-r1", "tabs-r3", "search-r1"], n410=TABS, n433=OBVIOUS), [])
+
+    def test_an_unknown_moniker_is_refused_with_where_the_test_is(self):
+        self.assertEqual(self.problems(["tabs-r9"], n410=TABS), [
+            f"{self.WHERE} checks tabs-r9, which no issue lists as a requirement. Check an existing requirement's "
+            "moniker, or add the requirement to its issue first."])
+
+    def test_a_moniker_retired_in_another_issue_is_refused(self):
+        retired = TABS + "retired:\n  - id: tabs-r2\n    text: Restore the window size.\n"
+        self.assertEqual(self.problems(["tabs-r2", "search-r1"], n410=retired, n433=OBVIOUS), [
+            f"{self.WHERE} checks tabs-r2, which was retired in #410 and can never be reused. Check the requirement "
+            "that replaced it."])
+
+    def test_the_lowest_issue_keeps_a_name_another_issue_retires(self):
+        # #440 retiring #410's active tabs-r3 is #440's own name problem; #410 keeps the name, so the test passes.
+        retires = OBVIOUS + "retired:\n  - id: tabs-r3\n    text: Preserve separate tabs containing the same address.\n"
+        self.assertEqual(self.problems(["tabs-r3"], n410=TABS, n440=retires), [])
+
+    def test_a_requirement_only_in_the_current_draft_counts_as_listed(self):
+        # The current text counts, as check_names and the Work: line check (owned_requirements) read it; approval is
+        # the issue's own check.
+        draft = edit(TABS, "demonstration:", "  - id: tabs-r4\n    text: Keep pinned tabs pinned.\ndemonstration:")
+        self.assertEqual(self.problems(["tabs-r4"], n410=draft), [])
+
+
 def request_comment(item, cid=1, created="2026-12-20T10:00:00Z"):
     return Comment(cid, DEVELOPER, workitem.approval_request(item, workitem.read_block(item)), created)
 

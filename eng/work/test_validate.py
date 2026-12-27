@@ -2,6 +2,7 @@
 """Tests for eng/work/validate.py with GitHub replaced by GraphQL-shaped issue nodes (the shape ISSUE_QUERY returns).
 Run: python3 -IB eng/work/test_validate.py (needs the pinned yq, eng/devsetup.sh install probe)."""
 import contextlib
+import functools
 import hashlib
 import importlib
 import io
@@ -612,6 +613,129 @@ def working_with(history, *pulls):
         heads.append(history.head(history.tip("working"), f"change for #{pr['number']}"))
         history.merge("working", heads[-1], pr)
     return heads
+
+
+# A one-crate Rust workspace whose library tests check a listed requirement (tabs-r1), an unknown one (tabs-r9), one #410
+# retired (tabs-r2) and a malformed name, as eng/rust-test-monikers.py reads them.
+RUST_TESTS = """#[cfg(test)]
+mod tests {
+    /// Checks: tabs-r1
+    #[test]
+    fn restores() {}
+
+    /// Checks: tabs-r9
+    /// Checks: tabs-r2
+    #[test]
+    fn keeps_order() {}
+
+    /// Checks: Tabs_R3
+    #[test]
+    fn duplicates() {}
+}
+"""
+RETIRED_R2 = TABS + "retired:\n  - id: tabs-r2\n    text: Restore the window size.\n"
+
+
+# check_test_monikers as work-check calls it, before setUpModule points every other test at a Rust workspace with no
+# member: no test of this file depends on the repository's own Rust tests.
+CHECK_TEST_MONIKERS = validate.check_test_monikers
+
+
+def setUpModule():
+    no_rust_tests = Path(tempfile.mkdtemp())
+    unittest.addModuleCleanup(shutil.rmtree, no_rust_tests)
+    (no_rust_tests / "Cargo.toml").write_text("[workspace]\nmembers = []\n")
+    patcher = patch.object(validate, "check_test_monikers", functools.partial(CHECK_TEST_MONIKERS, rust=no_rust_tests))
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
+
+def rust_workspace(root, lib=RUST_TESTS):
+    """rust/ under the checkout `root`: the workspace denice-core, its library's source `lib`."""
+    crate = Path(root) / "rust" / "crates" / "denice-core"
+    (crate / "src").mkdir(parents=True)
+    (Path(root) / "rust" / "Cargo.toml").write_text('[workspace]\nmembers = ["crates/denice-core"]\n')
+    (crate / "Cargo.toml").write_text('[package]\nname = "denice-core"\nversion = "0.0.0"\n')
+    (crate / "src" / "lib.rs").write_text(lib)
+
+
+class TestMonikers(unittest.TestCase):
+    """Work-check refuses a Rust test whose `/// Checks:` line names a requirement no issue lists, a retired one or no
+    valid moniker, naming the test, its binary, file and line; on a pull request (an exempt one too) and on a push."""
+
+    WHERE = "Rust test tests::{test} (test binary denice-core, rust/crates/denice-core/src/lib.rs line {line})"
+    EXPECTED = [
+        WHERE.format(test="duplicates", line=12) + ' checks "Tabs_R3", which is not a valid moniker. Use lower-case '
+        "letters, digits and hyphens ending in -r<number>, e.g. tabs-r3.",
+        WHERE.format(test="keeps_order", line=7) + " checks tabs-r9, which no issue lists as a requirement. Check an "
+        "existing requirement's moniker, or add the requirement to its issue first.",
+        WHERE.format(test="keeps_order", line=8) + " checks tabs-r2, which was retired in #410 and can never be reused. "
+        "Check the requirement that replaced it."]
+
+    @staticmethod
+    def feature():
+        return approved(node(410, "Feature", RETIRED_R2, children=[(411, "Task")], work_approval="Approved"))
+
+    def test_each_unknown_retired_or_malformed_moniker_is_refused_with_where_the_test_is(self):
+        with tempfile.TemporaryDirectory() as root:
+            rust_workspace(root)
+            self.assertEqual(CHECK_TEST_MONIKERS(FakeGitHub(self.feature()), Path(root) / "rust"), self.EXPECTED)
+
+    def test_listed_requirements_pass_and_a_checkout_without_rust_has_none_to_check(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual(CHECK_TEST_MONIKERS(FakeGitHub(self.feature()), Path(root) / "rust"), [])
+            rust_workspace(root, RUST_TESTS[:RUST_TESTS.index("\n\n    /// Checks: tabs-r9")] + "\n}\n")
+            self.assertEqual(CHECK_TEST_MONIKERS(FakeGitHub(self.feature()), Path(root) / "rust"), [])
+
+    def test_the_checkout_s_rust_folder_is_the_default(self):
+        with tempfile.TemporaryDirectory() as root:
+            rust_workspace(root)
+            with patch.object(validate.workitem, "ROOT", Path(root)):
+                self.assertEqual(CHECK_TEST_MONIKERS(FakeGitHub(self.feature())), self.EXPECTED)
+
+    def test_an_unreadable_module_is_a_problem_not_a_skipped_test(self):
+        with tempfile.TemporaryDirectory() as root:
+            rust_workspace(root, "mod missing;\n")
+            problems = CHECK_TEST_MONIKERS(FakeGitHub(self.feature()), Path(root) / "rust")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertTrue(problems[0].startswith("The Rust tests' Checks lines cannot all be read: "), problems)
+
+    def test_an_exempt_pull_request_is_still_refused(self):
+        task = approved(node(411, "Task", TASK, parent=(410, "Feature"), work_approval="Approved"))
+        def setup(github, history, head):
+            rust_workspace(history.root)
+            # Work-check's own call, reading this checkout's rust/ (History.published makes it the checkout).
+            self.enterContext(patch.object(validate, "check_test_monikers", CHECK_TEST_MONIKERS))
+        code, out = pr(FakeGitHub(self.feature(), task), "no work block", number=266, setup=setup)
+        self.assertEqual(code, 1, out)
+        self.assertIn("is exempt", out)
+        for problem in self.EXPECTED:
+            self.assertIn(f"- {problem}", out)
+
+    def test_a_push_is_refused(self):
+        task = approved(node(411, "Task", TASK, parent=(410, "Feature"), work_approval="Approved"))
+        with History() as history:
+            before = history.tip("working")
+            working_with(history, merged(482, GOOD_BODY))
+            rust_workspace(history.root)
+            github = history.github(self.feature(), task)
+            with history.published(), rules()[0], rules()[1], \
+                    patch.object(validate, "check_test_monikers", CHECK_TEST_MONIKERS):
+                code, out = run(github, "range", "--base-sha", before, "--head-sha", history.tip("working"),
+                                "--base", "origin/working", "--branch", "working")
+        self.assertEqual(code, 1, out)
+        self.assertIn("brought: PR #482 completes #410", out)
+        for problem in self.EXPECTED:
+            self.assertIn(f"- {problem}", out)
+
+    def test_github_reads_every_issue_once_per_run(self):
+        answer = {"repository": {"issues": {"pageInfo": {"hasNextPage": False, "endCursor": None},
+                                            "nodes": [{"number": 410, "title": "t", "body": "", "issueType": None}]}}}
+        with patch.object(validate.GitHub, "graphql", return_value=answer) as graphql:
+            github = validate.GitHub()
+            self.assertEqual([i.number for i in github.all_issues()], [410])
+            self.assertEqual([i.number for i in github.all_issues()], [410])
+        self.assertEqual(graphql.call_count, 1)
 
 
 class Promotions(unittest.TestCase):

@@ -51,6 +51,10 @@ Comment, Issue, Relative, WorkError = workitem.Comment, workitem.Issue, workitem
 _spec = importlib.util.spec_from_file_location("check_recording", workitem.ROOT / "eng" / "check-recording.py")
 check_recording = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(check_recording)
+# The requirement names each Rust test checks, read from its `/// Checks:` lines by the script the ledger uses.
+_spec = importlib.util.spec_from_file_location("rust_test_monikers", workitem.ROOT / "eng" / "rust-test-monikers.py")
+rust_test_monikers = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(rust_test_monikers)
 
 REPOSITORY = ("denice-aios", "denice")
 # Work moves between these branches by promotion (working to fast, fast to dev, dev to main) and back-merge; a move's work
@@ -386,7 +390,10 @@ class GitHub:
         if result.returncode != 0:
             raise Unreadable(f"could not write the completion record on #{number}: {result.stderr.strip()}")
 
+    @functools.lru_cache(maxsize=None)
     def all_issues(self):
+        """Every issue of the repository, open and closed, read once per run (each issue check and the test monikers
+        check read the same answer)."""
         nodes, after = [], None
         while True:
             try:
@@ -491,6 +498,30 @@ def blocks_by_number(issues):
         except WorkError:
             pass
     return blocks
+
+
+def check_test_monikers(github, rust=None):
+    """The problems with the requirement names the checkout's Rust tests check (`/// Checks:` lines above #[test]
+    functions, read by eng/rust-test-monikers.py, the reader whose report the ledger and the Rust results join): each
+    must be a requirement name some issue lists now and not a retired one (workitem.test_moniker_problems). A malformed
+    Checks line and a module the reader cannot read are problems too, so no test is left unchecked. `rust` is the Cargo
+    workspace, the checkout's rust/ (workitem.ROOT / "rust") unless given; files are named from the folder holding it.
+    A checkout with no rust/ folder has no Rust tests to check."""
+    rust = Path(rust) if rust is not None else workitem.ROOT / "rust"
+    if not rust.is_dir():
+        return []
+    try:
+        report = rust_test_monikers.read_report(rust)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        return [f"The Rust tests' Checks lines cannot be read ({error!r}), so the requirements they check are unknown."]
+    problems = [f"The Rust tests' Checks lines cannot all be read: {problem}" for problem in report.problems]
+
+    def where(binary, test, file, line):
+        return f"Rust test {test} (test binary {binary}, {os.path.relpath(file, rust.resolve().parent)} line {line})"
+    problems += [f"{where(bad['binary'], bad['test'], bad['file'], bad['line'])} checks \"{bad['text']}\", which is not a "
+                 f"valid moniker. {workitem.MONIKER_FORMAT}" for bad in report.malformed]
+    cited = [(where(binary, test, file, line), moniker) for binary, test, file, line, moniker in report.places]
+    return problems + workitem.test_moniker_problems(blocks_by_number(github.all_issues()), cited)
 
 
 def check_issue(github, number, vocabulary, people, require_approval=False):
@@ -946,9 +977,11 @@ def report_pull_request(github, args, vocabulary, people, out):
         # Checked before the pull request opens, the change under review is the branch's own head.
         head = git("rev-parse", "HEAD", what="read the branch's head").strip()
     enforcement = read_enforcement(args.base)
+    # The tests the change holds, whatever work it names: an exempt pull request's tests are checked too.
+    monikers = check_test_monikers(github)
     if args.number in exempt_prs(enforcement):
         print(f"work-check: {label} is exempt (eng/work/enforcement.json lists it); steps 2 to 9 were skipped.", file=out)
-        return finish(label, [], enforcement, out, args.record, [args.number], [])
+        return finish(label, monikers, enforcement, out, args.record, [args.number], [])
     entries = [(args.number, entry) for entry in pullrequest.read_work_block(body).entries]
     if moved is None:
         problems = check_pull_request(github, body, opened_at, vocabulary, people, branch, head, args.number)
@@ -962,7 +995,8 @@ def report_pull_request(github, args, vocabulary, people, out):
         if move_names_its_own_work(moved[3], body):
             problems += check_pull_request(github, body, opened_at, vocabulary, people, branch, head, args.number,
                                            move=True)
-    return finish(label, problems, enforcement, out, args.record, [args.number] if args.number else [], entries)
+    return finish(label, monikers + problems, enforcement, out, args.record, [args.number] if args.number else [],
+                  entries)
 
 
 def report_range(github, args, vocabulary, people, out):
@@ -981,6 +1015,7 @@ def report_range(github, args, vocabulary, people, out):
             problems += [f"PR #{pr['number']}: {p}" for p in check_pull_request(
                 github, pr["body"], pr["createdAt"], vocabulary, people, args.branch, pr["head_sha"], pr["number"],
                 move=pr["move"])]
+    problems += check_test_monikers(github)
     for number, entry in entries:
         print(f"brought: PR #{number} {entry.role} #{entry.issue}", file=out)
     return finish(label, problems, enforcement, out, args.record, [pr["number"] for pr in pulls], entries)

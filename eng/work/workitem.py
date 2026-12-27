@@ -20,6 +20,8 @@ TYPES = ("Feature", "Task", "Bug")
 WORK_APPROVAL_FIELD = "Work approval"
 WORK_APPROVED = "Approved"
 MONIKER = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*-r[0-9]+")
+# What every message about a name that is not a moniker tells the reader to use.
+MONIKER_FORMAT = "Use lower-case letters, digits and hyphens ending in -r<number>, e.g. tabs-r3."
 BLOCK = re.compile(r"^```denice-work[ \t]*\r?\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL)
 SHA256 = r"sha256:([0-9a-f]{64})"
 REQUEST = re.compile(r"\A/denice approval-request public[ \t]*\r?\n+```json[ \t]*\r?\n(.*?)\r?\n```[ \t]*\Z", re.DOTALL)
@@ -279,6 +281,12 @@ def check_benefits(issue, block, vocabulary, add):
 def check_names(issues_blocks):
     """The problems with permanent requirement names across every issue, open, closed and retired (requirement
     requirement-format). `issues_blocks` maps issue number to its block; the lowest issue number keeps a name."""
+    return name_owners(issues_blocks)[1]
+
+
+def name_owners(issues_blocks):
+    """(owner, problems): every valid requirement name across the issues, {name: (issue number, "active" or "retired")},
+    the lowest issue number keeping a name, as each issue's current block lists it; and check_names' problems."""
     owner = {}
     problems = []
     for number in sorted(issues_blocks):
@@ -297,8 +305,7 @@ def check_names(issues_blocks):
                     problems.append(f"#{number}: a retired requirement has no id. Keep its original \"id:\".")
                 continue
             if not isinstance(name, str) or not MONIKER.fullmatch(name):
-                problems.append(f"#{number}: \"{name}\" is not a valid moniker. Use lower-case letters, digits and "
-                                "hyphens ending in -r<number>, e.g. tabs-r3.")
+                problems.append(f"#{number}: \"{name}\" is not a valid moniker. {MONIKER_FORMAT}")
                 continue
             if kind == "active" and not _text(entry.get("text")):
                 problems.append(f"#{number}: requirement {name} has no \"text:\".")
@@ -310,6 +317,22 @@ def check_names(issues_blocks):
                     problems.append(f"#{number}: {name} is already used by #{first}. Choose an unused moniker.")
                 continue
             owner[name] = (number, kind)
+    return owner, problems
+
+
+def test_moniker_problems(issues_blocks, cited):
+    """The problems with the requirement names tests check: `cited` is [(where, moniker)], where naming the test for the
+    message. A moniker must be a requirement name some issue lists (check_names' owner, from each issue's current block,
+    open or closed), and not a retired one: "Retired monikers are never reused"."""
+    owner = name_owners(issues_blocks)[0]
+    problems = []
+    for where, name in cited:
+        if name not in owner:
+            problems.append(f"{where} checks {name}, which no issue lists as a requirement. Check an existing "
+                            "requirement's moniker, or add the requirement to its issue first.")
+        elif owner[name][1] == "retired":
+            problems.append(f"{where} checks {name}, which was retired in #{owner[name][0]} and can never be reused. "
+                            "Check the requirement that replaced it.")
     return problems
 
 
