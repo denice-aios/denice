@@ -1760,7 +1760,10 @@ class SignedRecord:
         if COSIGN is None:
             self.fail("cosign is not on PATH; the signature check cannot be tested without it")
         self.keys = Path(tempfile.mkdtemp())
-        self.env = dict(os.environ, COSIGN_PASSWORD="")
+        # cosign 3 signs through a signing config by default, which refuses --tlog-upload=false; the throwaway key signs
+        # offline, with no signing config and no transparency log. cosign 2 has no such setting and signs as before, so
+        # the same environment serves both (the variable, unlike the --use-signing-config flag, is no error to cosign 2).
+        self.env = dict(os.environ, COSIGN_PASSWORD="", COSIGN_USE_SIGNING_CONFIG="false")
         subprocess.run([COSIGN, "generate-key-pair"], cwd=self.keys, env=self.env, check=True, capture_output=True)
         self.evidence = Evidence("0.1.1+abc1234")
         with History() as history:
