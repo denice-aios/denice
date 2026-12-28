@@ -9,6 +9,7 @@ import contextlib
 import hashlib
 import importlib
 import io
+import itertools
 import json
 import os
 from pathlib import Path
@@ -73,22 +74,48 @@ class ReleaseGitHub(test_validate.FakeGitHub):
     (actions/runs/<run>/attempts/<attempt>): self.attempts {(run, attempt): head_sha}; any other attempt does not exist.
     Each attempt read is logged in self.reads. And the diagnostics artifacts a release downloads approved recordings
     from: self.artifacts {run: [GitHub's artifact entries]} (actions/runs/<run>/artifacts?name=<name>) and self.zips
-    {artifact id: {member: bytes}} (artifact_members)."""
+    {artifact id: {member: bytes}} (artifact_members). A pull_request attempt (self.attempt_fields {(run, attempt): {field:
+    value}}, merged into GitHub's answer: event, repository, referenced_workflows) names the merge it tested, and
+    self.merge_commits {sha: [parent shas], or GitHub's whole answer} answers git/commits/<sha> (logged in self.reads); any
+    other commit does not exist."""
 
     def __init__(self, *nodes, **options):
         super().__init__(*nodes, **options)
         self.attempts, self.reads, self.artifacts, self.zips, self.downloaded = {}, [], {}, {}, []
+        self.attempt_fields, self.merge_commits = {}, {}
 
     def rest(self, path, what):
         if match := re.fullmatch(r"actions/runs/(\d+)/artifacts\?name=([a-z-]+)&per_page=100", path):
             return {"artifacts": [entry for entry in self.artifacts.get(int(match[1]), []) if entry["name"] == match[2]]}
+        if match := re.fullmatch(r"git/commits/([0-9a-f]{40})", path):
+            self.reads.append(path)
+            if match[1] not in self.merge_commits:
+                raise validate.Unreadable(f"could not read {what} from GitHub: gh: Not Found (HTTP 404)")
+            found = self.merge_commits[match[1]]
+            return found if isinstance(found, dict) else {"sha": match[1], "parents": [{"sha": parent} for parent in found]}
         match = re.fullmatch(r"actions/runs/(\d+)/attempts/(\d+)", path)
         assert match, path
         self.reads.append(path)
         key = (int(match[1]), int(match[2]))
         if key not in self.attempts:
             raise validate.Unreadable(f"could not read {what} from GitHub: gh: Not Found (HTTP 404)")
-        return {"id": key[0], "run_attempt": key[1], "head_sha": self.attempts[key], "status": "completed"}
+        return {"id": key[0], "run_attempt": key[1], "head_sha": self.attempts[key], "status": "completed",
+                "event": "push", "head_branch": "working", "repository": {"full_name": "denice-aios/denice"},
+                "path": ".github/workflows/ci.yml", **self.attempt_fields.get(key, {})}
+
+    def pull_attempt(self, run, attempt, head, merge, base, ref="refs/pull/314/merge", workflows=None):
+        """GitHub's answer for a pull_request attempt that tested `merge` (base, head): head_sha the pull request's head,
+        and its reusable workflows resolved at the merge from `ref` (plus ci-prepare.yml from working, which names
+        working's commit), unless `workflows` replaces them; and git/commits/<merge> with parents [base, head]."""
+        self.attempts[(run, attempt)] = head
+        listed = [{"path": "denice-aios/denice/.github/workflows/gpu-vm.yml@" + merge, "sha": merge, "ref": ref},
+                  {"path": "denice-aios/denice/.github/workflows/desktop-capability.yml@" + merge, "sha": merge, "ref": ref},
+                  {"path": "denice-aios/denice/.github/workflows/ci-prepare.yml@working", "sha": base,
+                   "ref": "refs/heads/working"}]
+        self.attempt_fields[(run, attempt)] = {"event": "pull_request", "head_branch": "promote/fast-a004310",
+                                               "head_repository": {"full_name": "denice-aios/denice"},
+                                               "referenced_workflows": listed if workflows is None else workflows}
+        self.merge_commits.setdefault(merge, [base, head])
 
     def artifact_members(self, artifact, wanted=lambda member: member.endswith((".json", ".txt"))):
         self.downloaded.append(artifact)
@@ -2119,6 +2146,297 @@ class HardwareResults(unittest.TestCase):
                 release.read_plan(folder, RUN + 1, 2)
             with self.assertRaises(validate.Unreadable):
                 release.read_plan(Path(folder, "none"), RUN, 2)
+
+
+class PullRequestProvenance(unittest.TestCase):
+    """#328: a pull_request attempt runs on the merge GitHub made of its head into the base; its results' origin names
+    that merge and GitHub's head_sha names the head. The release accepts the origin only as the merge GitHub says that
+    attempt tested (Provenance.tested_merge), and a recording the attempt made as a recording of its head. Push builds
+    keep the exact head_sha rule."""
+    RUN, ATTEMPT = 51400000314, 1
+    HEAD, BASE, MERGE = "a" * 40, "b" * 40, "c" * 40
+    OTHER_BASE, OTHER_MERGE = "d" * 40, "e" * 40
+
+    def coverage(self, origin, github_change):
+        """(exit code, output, record, GitHub's reads) of fast's first Alpha whose linux-x64 coverage was restored from
+        `origin` (run, attempt, sha); `github_change(github)` sets GitHub's answers."""
+        run, attempt, sha = origin
+        with History() as history, Evidence("0.2.104-internal+abc1234") as evidence:
+            (evidence.coverage / "coverage-json-linux-x64" / "origin.json").write_text(
+                json.dumps({"run": run, "attempt": attempt, "sha": sha}))
+            github = alpha(history, *tabs())
+            github_change(github)
+            code, out, document = record(history, github, "fast", "0.2.104-internal", evidence)
+            reads = list(github.reads)
+        return code, out, document, reads
+
+    def pull(self, github, **options):
+        github.pull_attempt(self.RUN, self.ATTEMPT, self.HEAD, self.MERGE, self.BASE, **options)
+
+    def test_the_merge_a_pull_request_attempt_tested_is_accepted_and_kept_as_the_origin(self):
+        code, out, document, reads = self.coverage((self.RUN, self.ATTEMPT, self.MERGE), self.pull)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(document["coverage"]["linux-x64"]["origin"],
+                         {"run": self.RUN, "attempt": self.ATTEMPT, "sha": self.MERGE})
+        self.assertEqual([read for read in reads if read.startswith(("actions/runs/51400000314", "git/commits"))],
+                         [f"actions/runs/{self.RUN}/attempts/{self.ATTEMPT}", f"git/commits/{self.MERGE}"],
+                         "one read of the attempt and one of its merge")
+
+    def test_the_real_failed_alpha_inputs_are_accepted(self):
+        """Run 52353784997's restored coverage: run 52328391974 attempt 1 tested 1c8c3919, the merge of #314's head
+        47aa7963 into dd35f25e, as GitHub's answers on Dec 28 said."""
+        run, head, base = 52328391974, "47aa796300a880aa44a2efe8f8dafbf1484339ea", "dd35f25ef001cb6248f75259e3d84f1dd077c8f3"
+        merge = "1c8c3919216f217257ad47be3c47ea8f8a529298"
+        code, out, document, _ = self.coverage(
+            (run, 1, merge), lambda github: github.pull_attempt(run, 1, head, merge, base))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(document["coverage"]["linux-x64"]["origin"], {"run": run, "attempt": 1, "sha": merge})
+
+    def test_anything_but_the_merge_the_attempt_tested_fails(self):
+        named = f"coverage-linux-x64.json was restored from run {self.RUN} attempt {self.ATTEMPT}"
+        pull = f"but that pull_request attempt of {self.HEAD}"
+        entry = lambda name, sha, ref="refs/pull/314/merge", at=None: {
+            "path": f"denice-aios/denice/.github/workflows/{name}@{at or sha}", "sha": sha, "ref": ref}
+        answer = lambda github, **fields: (self.pull(github), github.attempt_fields[(self.RUN, self.ATTEMPT)].update(fields))
+        for name, origin, change, wanted in (
+                ("the pull request's head, though the attempt tested its merge", (self.RUN, self.ATTEMPT, self.HEAD),
+                 self.pull, f"{pull} tested {self.MERGE}, not {self.HEAD}"),
+                ("another merge of the same head (another base)", (self.RUN, self.ATTEMPT, self.OTHER_MERGE),
+                 lambda github: (self.pull(github), github.merge_commits.update({self.OTHER_MERGE: [self.OTHER_BASE, self.HEAD]})),
+                 f"{pull} tested {self.MERGE}, not {self.OTHER_MERGE}"),
+                ("the merge another attempt tested", (self.RUN, self.ATTEMPT, self.MERGE),
+                 lambda github: github.pull_attempt(self.RUN, self.ATTEMPT, self.HEAD, self.OTHER_MERGE, self.OTHER_BASE),
+                 f"{pull} tested {self.OTHER_MERGE}, not {self.MERGE}"),
+                ("the merge's second parent is not the head", (self.RUN, self.ATTEMPT, self.MERGE),
+                 lambda github: (github.merge_commits.update({self.MERGE: [self.BASE, "f" * 40]}), self.pull(github)),
+                 "are not a base and the pull request's head"),
+                ("parents in the other order", (self.RUN, self.ATTEMPT, self.MERGE),
+                 lambda github: (github.merge_commits.update({self.MERGE: [self.HEAD, self.BASE]}), self.pull(github)),
+                 "are not a base and the pull request's head"),
+                ("one parent", (self.RUN, self.ATTEMPT, self.MERGE),
+                 lambda github: (github.merge_commits.update({self.MERGE: [self.HEAD]}), self.pull(github)),
+                 "are not a base and the pull request's head"),
+                ("three parents", (self.RUN, self.ATTEMPT, self.MERGE),
+                 lambda github: (github.merge_commits.update({self.MERGE: [self.BASE, self.HEAD, self.OTHER_BASE]}),
+                                 self.pull(github)),
+                 "are not a base and the pull request's head"),
+                ("a malformed parent among three entries", (self.RUN, self.ATTEMPT, self.MERGE),
+                 lambda github: (github.merge_commits.update({self.MERGE: {"sha": self.MERGE, "parents": [
+                     {"sha": self.BASE}, "junk", {"sha": self.HEAD}]}}), self.pull(github)),
+                 "are not a base and the pull request's head"),
+                ("a parent that is not a commit id", (self.RUN, self.ATTEMPT, self.MERGE),
+                 lambda github: (github.merge_commits.update({self.MERGE: ["main", self.HEAD]}), self.pull(github)),
+                 "are not a base and the pull request's head"),
+                ("parents missing", (self.RUN, self.ATTEMPT, self.MERGE),
+                 lambda github: (github.merge_commits.update({self.MERGE: {"sha": self.MERGE}}), self.pull(github)),
+                 "are not a base and the pull request's head"),
+                ("GitHub answers for another commit", (self.RUN, self.ATTEMPT, self.MERGE),
+                 lambda github: (github.merge_commits.update({self.MERGE: {"sha": self.OTHER_MERGE, "parents": [
+                     {"sha": self.BASE}, {"sha": self.HEAD}]}}), self.pull(github)),
+                 "but GitHub's answer for it is for another commit"),
+                ("a merge GitHub cannot read", (self.RUN, self.ATTEMPT, self.MERGE),
+                 lambda github: (self.pull(github), github.merge_commits.pop(self.MERGE)),
+                 f"tested {self.MERGE}, which cannot be read: could not read commit {self.MERGE} from GitHub"),
+                ("no merge named: only the workflow called from working", (self.RUN, self.ATTEMPT, self.MERGE),
+                 lambda github: self.pull(github, workflows=[entry("ci-prepare.yml", self.MERGE, "refs/heads/working",
+                                                                   "working")]),
+                 "names no merge it tested"),
+                ("no reusable workflow at all", (self.RUN, self.ATTEMPT, self.MERGE),
+                 lambda github: self.pull(github, workflows=[]), "names no merge it tested"),
+                ("another repository's workflow from the pull request's merge", (self.RUN, self.ATTEMPT, self.MERGE),
+                 lambda github: self.pull(github, workflows=[
+                     {"path": f"someone/denice/.github/workflows/gpu-vm.yml@{self.MERGE}", "sha": self.MERGE,
+                      "ref": "refs/pull/314/merge"}]),
+                 "that is not this repository's at one commit"),
+                ("a workflow whose path names another commit than its sha", (self.RUN, self.ATTEMPT, self.MERGE),
+                 lambda github: self.pull(github, workflows=[entry("gpu-vm.yml", self.MERGE, at=self.OTHER_MERGE)]),
+                 "that is not this repository's at one commit"),
+                ("a workflow sha that is not a commit id", (self.RUN, self.ATTEMPT, self.MERGE),
+                 lambda github: self.pull(github, workflows=[entry("gpu-vm.yml", "working")]),
+                 "that is not this repository's at one commit"),
+                ("two different merges named", (self.RUN, self.ATTEMPT, self.MERGE),
+                 lambda github: self.pull(github, workflows=[entry("gpu-vm.yml", self.MERGE),
+                                                             entry("desktop-capability.yml", self.OTHER_MERGE)]),
+                 "names more than one merge or pull request as tested"),
+                ("two pull requests named", (self.RUN, self.ATTEMPT, self.MERGE),
+                 lambda github: self.pull(github, workflows=[entry("gpu-vm.yml", self.MERGE),
+                                                             entry("desktop-capability.yml", self.MERGE,
+                                                                   "refs/pull/999/merge")]),
+                 "names more than one merge or pull request as tested"),
+                ("another repository's run", (self.RUN, self.ATTEMPT, self.MERGE),
+                 lambda github: answer(github, repository={"full_name": "someone/denice"}),
+                 "but GitHub's answer for that attempt is refused: its repository is 'someone/denice', not "
+                 "'denice-aios/denice'"),
+                ("another repository's run, its name a string", (self.RUN, self.ATTEMPT, self.MERGE),
+                 lambda github: answer(github, repository="someone/denice"),
+                 "its repository is 'someone/denice', not 'denice-aios/denice'"),
+                ("no repository", (self.RUN, self.ATTEMPT, self.MERGE),
+                 lambda github: answer(github, repository=None), "it does not say its repository"),
+                ("another workflow's run", (self.RUN, self.ATTEMPT, self.MERGE),
+                 lambda github: answer(github, path=".github/workflows/desktop-capability.yml"),
+                 "its path is '.github/workflows/desktop-capability.yml', not '.github/workflows/ci.yml'"),
+                ("an event CI does not run on", (self.RUN, self.ATTEMPT, self.MERGE),
+                 lambda github: answer(github, event="pull_request_target"),
+                 "its event is 'pull_request_target', not one of push, pull_request, merge_group, workflow_dispatch"),
+                ("a head that is not a commit", (self.RUN, self.ATTEMPT, self.MERGE),
+                 lambda github: answer(github, head_sha="a" * 12), f"GitHub names its head '{'a' * 12}', not a commit"),
+                ("GitHub's pull_request answer is for another attempt", (self.RUN, self.ATTEMPT, self.MERGE),
+                 lambda github: answer(github, run_attempt=self.ATTEMPT + 1),
+                 "but GitHub's answer is for another run or attempt"),
+                ("reusable workflows that are not a list", (self.RUN, self.ATTEMPT, self.MERGE),
+                 lambda github: self.pull(github, workflows={"path": "x"}),
+                 "names its reusable workflows as {'path': 'x'}, not a list"),
+                ("reusable workflows given as true", (self.RUN, self.ATTEMPT, self.MERGE),
+                 lambda github: self.pull(github, workflows=True), "names its reusable workflows as True, not a list"),
+                ("a reusable workflow entry that is not an object", (self.RUN, self.ATTEMPT, self.MERGE),
+                 lambda github: self.pull(github, workflows=["junk", entry("gpu-vm.yml", self.MERGE)]),
+                 "names a reusable workflow without its ref: 'junk'"),
+                ("a reusable workflow entry without a ref", (self.RUN, self.ATTEMPT, self.MERGE),
+                 lambda github: self.pull(github, workflows=[{"path": "x", "sha": self.MERGE},
+                                                             entry("gpu-vm.yml", self.MERGE)]),
+                 "names a reusable workflow without its ref"),
+                ("a pull request from another repository", (self.RUN, self.ATTEMPT, self.MERGE),
+                 lambda github: answer(github, head_repository={"full_name": "someone/denice"}),
+                 "comes from the repository 'someone/denice', not denice-aios/denice"),
+                ("a pull request that names no head repository", (self.RUN, self.ATTEMPT, self.MERGE),
+                 lambda github: answer(github, head_repository=None),
+                 "comes from the repository None, not denice-aios/denice"),
+                ("parents that are not a list", (self.RUN, self.ATTEMPT, self.MERGE),
+                 lambda github: (github.merge_commits.update({self.MERGE: {"sha": self.MERGE, "parents": "x"}}),
+                                 self.pull(github)),
+                 "whose parents 'x' are not a base and the pull request's head"),
+                ("an attempt GitHub does not show", (self.RUN, 2, self.MERGE), self.pull,
+                 f"coverage-linux-x64.json was restored from run {self.RUN} attempt 2 ({self.MERGE}), which GitHub does "
+                 "not show"),
+                ("a push run on another commit: the push rule is exact", (self.RUN, self.ATTEMPT, self.MERGE),
+                 lambda github: (github.attempts.update({(self.RUN, self.ATTEMPT): self.HEAD}),
+                                 github.merge_commits.update({self.MERGE: [self.BASE, self.HEAD]})),
+                 f"{named} ({self.MERGE}), but that attempt ran on {self.HEAD}."),
+                ("a push run of another repository on the same commit", (self.RUN, self.ATTEMPT, self.HEAD),
+                 lambda github: (github.attempts.update({(self.RUN, self.ATTEMPT): self.HEAD}),
+                                 github.attempt_fields.update({(self.RUN, self.ATTEMPT): {"repository": {"full_name": "x/y"}}})),
+                 "its repository is 'x/y', not 'denice-aios/denice'")):
+            with self.subTest(name):
+                code, out, document, reads = self.coverage(origin, change)
+                self.assertEqual(code, 1, out)
+                self.assertIn(wanted, out)
+                self.assertIsNone(document, "nothing is written")
+                if name.startswith("a push run"):
+                    self.assertNotIn(f"git/commits/{self.MERGE}", reads, "a push attempt never reads a merge")
+
+    def test_genuine_push_and_probe_origins_still_pass(self):
+        for event in ("push", "merge_group", "workflow_dispatch"):
+            with self.subTest(event):
+                code, out, document, reads = self.coverage((self.RUN, self.ATTEMPT, self.HEAD), lambda github: (
+                    github.attempts.update({(self.RUN, self.ATTEMPT): self.HEAD}),
+                    github.attempt_fields.update({(self.RUN, self.ATTEMPT): {"event": event}})))
+                self.assertEqual(code, 0, out)
+                self.assertEqual(document["coverage"]["linux-x64"]["origin"],
+                                 {"run": self.RUN, "attempt": self.ATTEMPT, "sha": self.HEAD})
+                self.assertFalse([read for read in reads if read.startswith("git/commits")], "no merge is read")
+
+
+class PullRequestRecording(unittest.TestCase):
+    """#328: a reused GPU unit's recording made by a pull_request attempt names the pull request's head, which GitHub
+    gives as the attempt's head_sha, while its origin names the merge that attempt tested."""
+    HEAD, BASE, MERGE = "a" * 40, "b" * 40, "c" * 40
+    PROOF = (51100000777, 3, "c" * 40)
+    run_release, reused_linux = BuildLog.run_release, BuildLog.reused_linux
+
+    def pull_proof(self, github):
+        github.pull_attempt(self.PROOF[0], self.PROOF[1], self.HEAD, self.MERGE, self.BASE)
+
+    def test_a_pull_request_attempt_s_recording_of_its_head_is_published_with_its_merge_as_origin(self):
+        run, attempt, _ = self.PROOF
+        code, out, document, _ = self.run_release(
+            lambda e, commit: self.reused_linux(e, commit, made=(run, attempt, self.HEAD), origin=self.PROOF,
+                                                event="pull_request", checkout_sha=self.MERGE), self.pull_proof)
+        self.assertEqual(code, 0, out)
+        (entry,) = [entry for entry in document["recordings"] if entry["os"] == "linux" and not entry["features"]]
+        self.assertEqual((entry["source"], entry["origin"]),
+                         ({"run": run, "attempt": attempt, "head": self.HEAD},
+                          {"run": run, "attempt": attempt, "sha": self.MERGE}))
+
+    def test_a_recording_of_anything_but_the_verified_head_fails(self):
+        run, attempt, _ = self.PROOF
+        missing = (f"gpu-linux was reused from run {run} attempt {attempt}, but the release publishes no diagnostics "
+                   "recording of it for linux. Never publish without the required Diagnostics results.")
+        for name, head, video_change, github_change, wanted in (
+                ("the merge instead of the head", self.MERGE, None, self.pull_proof,
+                 f"it is a recording of '{self.MERGE}', not of the commit of run {run} attempt {attempt}, which it was "
+                 f"restored from, {self.HEAD}"),
+                ("another pull request's head", "9" * 40, None, self.pull_proof,
+                 f"it is a recording of '{'9' * 40}', not of the commit of run {run} attempt {attempt}"),
+                ("an attempt GitHub did not verify", self.HEAD, None, lambda github: None,
+                 "(an attempt GitHub did not verify)"),
+                ("an altered video", self.HEAD, b"another video", self.pull_proof, "has sha256:"),
+                ("a checkout other than the merge its origin names", self.HEAD, None, self.pull_proof,
+                 f"its build checked out '{self.HEAD}', not {self.MERGE}, the commit its origin names")):
+            with self.subTest(name):
+                def change(e, commit, head=head, video_change=video_change, name=name):
+                    checkout = self.HEAD if name.startswith("a checkout") else self.MERGE
+                    self.reused_linux(e, commit, made=(run, attempt, head), origin=self.PROOF, event="pull_request",
+                                      checkout_sha=checkout)
+                    if video_change:
+                        (e.dist / "diagnostics-linux.mp4").write_bytes(video_change)
+                code, out, document, _ = self.run_release(change, github_change)
+                self.assertEqual(code, 1, out)
+                self.assertIn(wanted, out)
+                self.assertIn(f"PROBLEM {missing}", out)
+                self.assertIsNone(document, "nothing is written")
+
+
+class PullRequestHeadAsOrigin(unittest.TestCase):
+    """#328: a pull_request attempt's results and recording whose origin names the pull request's head (GitHub's
+    head_sha) instead of the merge it tested are refused, though the recording's sidecar rightly names the head."""
+    HEAD, BASE, MERGE = "a" * 40, "b" * 40, "c" * 40
+    PROOF = (51100000777, 3, "a" * 40)
+    run_release, reused_linux = BuildLog.run_release, BuildLog.reused_linux
+
+    def test_results_and_recording_whose_origin_is_the_head_fail(self):
+        run, attempt, _ = self.PROOF
+        code, out, document, _ = self.run_release(
+            lambda e, commit: self.reused_linux(e, commit, made=(run, attempt, self.HEAD), origin=self.PROOF,
+                                                event="pull_request"),
+            lambda github: github.pull_attempt(run, attempt, self.HEAD, self.MERGE, self.BASE))
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"was restored from run {run} attempt {attempt} ({self.HEAD}), but that pull_request attempt of "
+                      f"{self.HEAD} tested {self.MERGE}, not {self.HEAD}", out)
+        self.assertIn(f"it is a recording of '{self.HEAD}', not of the commit of run {run} attempt {attempt}, which it "
+                      f"was restored from, {self.HEAD} (an attempt GitHub did not verify)", out)
+        self.assertIn(f"PROBLEM gpu-linux was reused from run {run} attempt {attempt}, but the release publishes no "
+                      "diagnostics recording of it for linux.", out)
+        self.assertIsNone(document, "nothing is written")
+
+
+class ProducerRules(unittest.TestCase):
+    """#328: what Provenance accepts as the producer of restored evidence."""
+
+    def test_the_events_accepted_are_ci_yml_s_own(self):
+        """release.CI_EVENTS is exactly the events .github/workflows/ci.yml runs on (its `on:` keys), so an event added
+        there is accepted here and one removed is refused."""
+        lines = (workitem.ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8").splitlines()
+        start = lines.index("on:")
+        block = itertools.takewhile(lambda line: not line or line[0] in " #", lines[start + 1:])
+        events = {match[1] for line in block if (match := re.fullmatch(r"  ([a-z_]+):.*", line))}
+        self.assertEqual(set(release.CI_EVENTS), events)
+
+    def test_a_head_belongs_to_the_whole_origin_that_was_verified(self):
+        """A second origin naming the same run and attempt as a verified one, with another commit, gets no head: the
+        head is kept for the run, attempt and commit together, and a restored origin that was not verified has none."""
+        run, attempt, head, base, merge = 51400000314, 1, "a" * 40, "b" * 40, "c" * 40
+        github = ReleaseGitHub()
+        github.pull_attempt(run, attempt, head, merge, base)
+        found = release.Findings()
+        provenance = release.Provenance(github, {"run": RUN, "attempt": ATTEMPT, "sha": "f" * 40}, found)
+        provenance.check({"run": run, "attempt": attempt, "sha": merge}, "first.json")
+        provenance.check({"run": run, "attempt": attempt, "sha": "e" * 40}, "second.json")
+        self.assertEqual(provenance.head({"run": run, "attempt": attempt, "sha": merge}), head)
+        self.assertIsNone(provenance.head({"run": run, "attempt": attempt, "sha": "e" * 40}))
+        self.assertIsNone(provenance.head({"run": RUN, "attempt": ATTEMPT, "sha": "f" * 40}),
+                          "this run's commit has a head only for its own evidence, which Provenance.of registers")
+        self.assertEqual(len(found.problems), 1, found.problems)
+        self.assertIn("second.json was restored from run 51400000314 attempt 1", found.problems[0])
 
 
 if __name__ == "__main__":
