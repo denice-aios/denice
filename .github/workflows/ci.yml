@@ -1063,7 +1063,9 @@ jobs:
           signpath-signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
           signpath-artifact-configuration-slug: ${{ vars.SIGNPATH_SETUP_CONFIGURATION_SLUG || 'denice-setup' }}
       - name: Install, run and uninstall the win-x64 setup silently as this user (no admin; user PATH per pkg-d4e90c3ce176; rust/REQUIREMENTS.md I1 I2)
-        if: env.TESTS_PROVEN != 'true'
+        # A push always runs it, even when this job's tests are proven: the push rebuilds and signs the setup, so no proof
+        # covers it, and the file it installs is the exact signed setup the checksum step below copies into dist.
+        if: env.TESTS_PROVEN != 'true' || github.event_name == 'push'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -1116,7 +1118,8 @@ jobs:
           if ($pathAfter -cne $pathBefore) { throw "uninstall changed the rest of the user's PATH: before '$pathBefore', after '$pathAfter'" }
           Write-Host "installed, ran ($out), uninstalled"
       - name: Install and run the win-x64 setup as a standard (non-administrator) user (rust/REQUIREMENTS.md I1 I10)
-        if: env.TESTS_PROVEN != 'true'
+        # A push always runs it too: the exact signed setup that goes into dist, as the step above.
+        if: env.TESTS_PROVEN != 'true' || github.event_name == 'push'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'

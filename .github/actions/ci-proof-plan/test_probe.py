@@ -1480,5 +1480,52 @@ class ReleaseWorkflow(unittest.TestCase):
         self.assertEqual(downloads, [given["--diagnostics"]])
 
 
+class PrePublicationInstall(unittest.TestCase):
+    """ci.yml's windows job installs the exact signed win-x64 setup that goes into dist on every push, its tests proven
+    or not (revision 119, "Verify the exact staged packages and installation on each required platform before
+    publication.")."""
+    SIGN = "Signing hand-off 2 of 2 — sign the setup programs and put them back"
+    INSTALL = ("Install, run and uninstall the win-x64 setup silently as this user (no admin; user PATH per "
+               "pkg-d4e90c3ce176; rust/REQUIREMENTS.md I1 I2)")
+    STANDARD_USER = "Install and run the win-x64 setup as a standard (non-administrator) user (rust/REQUIREMENTS.md I1 I10)"
+    STAGE = "Checksum, cosign and verify the installers (push only)"
+    SETUP = 'Get-ChildItem installers -Filter "denice-setup-v*-win-x64.exe" | Select-Object -First 1 -ExpandProperty FullName'
+
+    @classmethod
+    def setUpClass(cls):
+        cls.steps = load_yaml(str(ROOT / ".github/workflows/ci.yml"))["jobs"]["windows"]["steps"]
+        cls.names = [step.get("name") for step in cls.steps]
+
+    def step(self, name):
+        self.assertEqual(self.names.count(name), 1, name)
+        return self.steps[self.names.index(name)]
+
+    def test_both_setup_installs_run_on_every_push_whatever_the_tests(self):
+        """Each install step runs on a push even when TESTS_PROVEN is true, and otherwise only when the tests run, as
+        the installer build does."""
+        for name in (self.INSTALL, self.STANDARD_USER):
+            with self.subTest(step=name):
+                self.assertEqual(self.step(name)["if"], "env.TESTS_PROVEN != 'true' || github.event_name == 'push'")
+
+    def test_both_installs_run_the_signed_setup_the_checksum_step_puts_into_dist(self):
+        """The signing hand-off puts the signed setups back into installers/; both installs then run the win-x64 one
+        from there, silently and per user (the standard user's through a copy), and no step between them and the
+        checksum step, which copies installers/ into dist, touches installers/ again."""
+        sign, stage = self.names.index(self.SIGN), self.names.index(self.STAGE)
+        self.assertEqual(self.steps[sign]["with"]["restore-to"], "${{ github.workspace }}/installers")
+        self.assertIn('cp "$setup" "dist/$name"', self.steps[stage]["run"])
+        self.assertIn("for setup in installers/denice-setup-*.exe; do", self.steps[stage]["run"])
+        install, standard = self.step(self.INSTALL)["run"], self.step(self.STANDARD_USER)["run"]
+        for run in (install, standard):
+            self.assertIn(f"$setup = {self.SETUP}", run)
+        self.assertIn("Start-Process -FilePath $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"
+                      "'/CURRENTUSER' -Wait -PassThru", install)
+        self.assertIn("Copy-Item $setup $copy", standard)
+        self.assertIn('"`"$copy`" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /LOG=`"$log`""', standard)
+        between = [name for name, step in zip(self.names[sign + 1:stage], self.steps[sign + 1:stage])
+                   if "installers" in str(step.get("run", "")) + str(step.get("with", ""))]
+        self.assertEqual(between, [self.INSTALL, self.STANDARD_USER])
+
+
 if __name__ == "__main__":
     unittest.main()
