@@ -931,6 +931,20 @@ class BloblessClone(unittest.TestCase):
                              0, "no file contents were fetched")
 
 
+class WriteJson(unittest.TestCase):
+    def test_the_bytes_are_the_same_where_text_files_end_their_lines_with_crlf(self):
+        # Windows' text mode writes each newline as os.linesep, CR LF; the Rust gate legs' rust-monikers.json, written
+        # on Linux and on Windows, must still be byte for byte the same file (eng/test-ledger.py compares them).
+        def windows_open(file, mode="r", *args, newline=None, **kwargs):
+            return open(file, mode, *args, newline="\r\n" if newline is None else newline, **kwargs)
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root, "made", "record.json")
+            with unittest.mock.patch.object(history, "open", windows_open, create=True):
+                history.write_json(path, {"tests": {"a": ["b-r1"]}, "schema": 1})
+            self.assertEqual(path.read_bytes(),
+                             b'{\n  "tests": {\n    "a": [\n      "b-r1"\n    ]\n  },\n  "schema": 1\n}\n')
+
+
 class Commands(unittest.TestCase):
     """history and fetch as Prepare runs them: separate processes, with the fake gh and az first on PATH."""
 

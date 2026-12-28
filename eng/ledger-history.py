@@ -234,9 +234,10 @@ def read_json(path, what):
 
 def write_json(path, document):
     """The document as JSON, two-space indented with a final newline, its folder made; eng/coverage_record.py writes
-    through this too."""
+    through this too. The bytes are the same on every OS (UTF-8, LF line endings): the test ledger compares the Rust gate
+    legs' rust-monikers.json byte for byte, and a file Windows writes in text mode would end its lines with CR LF."""
     Path(path).parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w") as out:
+    with open(path, "w", encoding="utf-8", newline="\n") as out:
         json.dump(document, out, indent=2)
         out.write("\n")
 
