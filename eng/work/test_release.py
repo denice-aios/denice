@@ -1064,7 +1064,8 @@ class WorkflowCalls(unittest.TestCase):
     def test_the_release_job_checks_and_publishes_the_record_it_writes_from_the_folders_it_downloads(self):
         """record writes <dist>/release-record.json (no --out); the job signs it into <dist>/release-record.json.
         cosign.bundle, and verify and files read those, verify against the same dist folder, commit, run and attempt.
-        Each folder record reads is one the release job downloads artifacts into."""
+        Each folder record reads is one the release job hands it before the record step: a download's own path, or the
+        folder eng/ci-record.py place moves a pattern download into (handed_folders)."""
         ci = self.ci_calls()
         record, verify, files = ci["record"], ci["verify"], ci["files"]
         self.assertIsNone(record.out)
@@ -1076,11 +1077,37 @@ class WorkflowCalls(unittest.TestCase):
         signing = [step["run"] for step in steps if "release.py record" in step.get("run", "")]
         self.assertEqual(len(signing), 1)
         self.assertRegex(signing[0], rf"cosign sign-blob\b[^\n]*--bundle {re.escape(bundle)} {re.escape(written)}\n")
-        downloads = {step["with"]["path"] for step in steps
-                     if str(step.get("uses", "")).startswith("actions/download-artifact@")}
+        before = steps[:next(at for at, step in enumerate(steps) if "release.py record" in step.get("run", ""))]
+        handed = self.handed_folders(before)
         for option in ("dist", "coverage", "evidence", "plan", "diagnostics"):
             with self.subTest(option=option):
-                self.assertIn(getattr(record, option), downloads, f"--{option} is no folder the release job downloads")
+                self.assertIn(getattr(record, option), handed, f"--{option} is no folder the release job hands record")
+        # A broken handoff is no folder: the place step left out, or one of its downloads given another path.
+        placing = [at for at, step in enumerate(before) if "eng/ci-record.py place" in step.get("run", "")]
+        self.assertEqual(len(placing), 1)
+        without = before[:placing[0]] + before[placing[0] + 1:]
+        self.assertFalse({record.coverage, record.evidence, record.plan, record.diagnostics} & self.handed_folders(without))
+        moved = [dict(step) for step in before]
+        moved[placing[0]] = {**moved[placing[0]], "run": moved[placing[0]]["run"].replace("release-downloads/ci-plan",
+                                                                                          "release-downloads/elsewhere")}
+        self.assertNotIn(record.plan, self.handed_folders(moved))
+        self.assertIn(record.evidence, self.handed_folders(moved))
+
+    @staticmethod
+    def handed_folders(steps):
+        """The folders these steps leave artifacts in: each download's own path, but for a pattern download that
+        eng/ci-record.py place moves (its pattern and path given to --download), whose artifacts are in the place
+        step's folder instead (${{ runner.temp }} in a step's `with` is $RUNNER_TEMP in its script)."""
+        downloads = {(str(step["with"].get("pattern")), step["with"]["path"].replace("${{ runner.temp }}", "$RUNNER_TEMP"))
+                     for step in steps if str(step.get("uses", "")).startswith("actions/download-artifact@")}
+        placed = set()
+        for step in steps:
+            if "eng/ci-record.py place" in step.get("run", ""):
+                words = shlex.split(step["run"].replace("\\\n", " "))
+                placed |= {tuple(words[at + 1:at + 4]) for at, word in enumerate(words) if word == "--download"}
+        moved = {(pattern, folder) for pattern, folder, _ in placed if (pattern, folder) in downloads}
+        return ({folder for _, folder in downloads - moved}
+                | {into for pattern, folder, into in placed if (pattern, folder) in downloads})
 
     def test_check_release_verifies_the_record_and_bundle_it_downloads(self):
         """eng/check-release.sh's verify reads the published release-record.json and its bundle (release.py RECORD,
