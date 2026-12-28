@@ -209,18 +209,22 @@ public class LocatedRegistrationsTests
         Assert.Empty(LocatedRegistrations.Unbound(tree, compilation.GetSemanticModel(tree), CancellationToken.None));
     }
 
-    [Fact]
-    public async Task AStartGivenARegisterMethodGroup_NamesTheRoot_AndAStartGivenAStoredDelegateDoesNot()
+    // Program starts production with ServiceLookup.Run(Registration.Register, app, report): the registrations are the first of
+    // more arguments, in a file that names only Run.
+    [Theory]
+    [InlineData("Start(stored)", "Start(Registration.Register)")]
+    [InlineData("Run(stored, () => 0, new object())", "Run(Registration.Register, () => 0, new object())")]
+    public async Task AStartOrRunGivenARegisterMethodGroup_NamesTheRoot_AndOneGivenAStoredDelegateDoesNot(string stored, string call)
     {
-        string source = ServiceRuleSources.Registration(string.Empty) + """
+        string source = ServiceRuleSources.Registration(string.Empty) + $$"""
             namespace App
             {
                 internal static class Program
                 {
                     internal static void Main(System.Action<Denice.Composition.Registrar> stored)
                     {
-                        _ = Denice.Composition.ServiceLookup.Start(Registration.Register);
-                        _ = Denice.Composition.ServiceLookup.Start(stored);
+                        _ = Denice.Composition.ServiceLookup.{{call}};
+                        _ = Denice.Composition.ServiceLookup.{{stored}};
                     }
                 }
             }
@@ -231,7 +235,7 @@ public class LocatedRegistrationsTests
 
         (Location site, string assembly) = Assert.Single(LocatedRegistrations.StartsIn(tree, compilation.GetSemanticModel(tree), CancellationToken.None));
         Assert.Equal(ServiceRuleSources.LookupAssembly, assembly);
-        Assert.Contains("Start(Registration.Register)", (await tree.GetTextAsync()).ToString(site.SourceSpan), System.StringComparison.Ordinal);
+        Assert.Contains(call, (await tree.GetTextAsync()).ToString(site.SourceSpan), System.StringComparison.Ordinal);
         Assert.False(LocatedRegistrations.MayStart("class A { }"));
     }
 

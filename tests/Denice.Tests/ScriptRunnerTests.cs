@@ -278,22 +278,25 @@ public sealed class ScriptRunnerTests : IDisposable
     [Fact]
     public void EachStep_GetsItsActionsServiceFromTheLookupWhenItRuns_SoNoCompiledScriptHoldsOne()
     {
-        var first = new ShowingActions();
-        var second = new ShowingActions();
-        ScriptProgram program;
-        using (TestLayer before = Layer(TestDiagnosticsDisplay.Showing(_log), _time, TestRunRecorder.Create(_log)).Use<IDiagnosticsActions>(first))
-        {
-            program = ScriptEngine.Create().Load(TestScripts.YourScript);
-            program.Run(_log.Changed, CancellationToken.None).State.Should().Be(StepState.Passed);
-        }
+        // Each lookup of the actions makes a new one, numbered in order, so a step that ran on a service fetched once per run
+        // (or held by the compiled script) would share its number with another step.
+        var calls = new List<string>();
+        int made = 0;
+        using TestLayer t = Layer(TestDiagnosticsDisplay.Showing(_log), _time, TestRunRecorder.Create(_log))
+            .Each<IDiagnosticsActions>(_ => new StepActions(calls, ++made))
+            .Each<IPauseActions>(_ => new StepActions(calls, ++made));
+        string script = TestScripts.Script(
+            "- call: { action: diagnostics.open }",
+            $"- {ShowOs}",
+            "- call: { action: pause, with: { seconds: 1 } }",
+            $"- {ShowCpu}",
+            "- call: { action: pause, with: { seconds: 2 } }",
+            "- call: { action: diagnostics.close }",
+            "- end:");
 
-        using (TestLayer after = Layer(TestDiagnosticsDisplay.Showing(_log), _time, TestRunRecorder.Create(_log)).Use<IDiagnosticsActions>(second))
-        {
-            program.Run(_log.Changed, CancellationToken.None).State.Should().Be(StepState.Passed);
-        }
+        ScriptEngine.Create().Load(script).Run(_log.Changed, CancellationToken.None).State.Should().Be(StepState.Passed);
 
-        first.Shown.Should().Equal(DiagnosticsCard.Os, DiagnosticsCard.Cpu);
-        second.Shown.Should().Equal(DiagnosticsCard.Os, DiagnosticsCard.Cpu);
+        calls.Should().Equal("1 open", "2 show Os", "3 pause 1", "4 show Cpu", "5 pause 2", "6 close");
     }
 
     [Theory]
@@ -505,19 +508,15 @@ public sealed class ScriptRunnerTests : IDisposable
     // The first snapshot in which a step is in a state.
     private int FirstWith(int step, StepState state) => _log.Snapshots.FindIndex(snapshot => snapshot.Steps[step].State == state);
 
-    // The Diagnostics actions of one layer: the cards its runs showed, in order.
-    private sealed class ShowingActions : IDiagnosticsActions
+    // One lookup's Diagnostics or pause actions: each call is written to the shared list with the lookup's number.
+    private sealed class StepActions(List<string> calls, int made) : IDiagnosticsActions, IPauseActions
     {
-        internal List<DiagnosticsCard> Shown { get; } = [];
+        public void Show(DiagnosticsCard card, string? message, CancellationToken stopping) => calls.Add($"{made} show {card}");
 
-        public void Show(DiagnosticsCard card, string? message, CancellationToken stopping) => Shown.Add(card);
+        public void Open(CancellationToken stopping) => calls.Add($"{made} open");
 
-        public void Open(CancellationToken stopping)
-        {
-        }
+        public void Close(CancellationToken stopping) => calls.Add($"{made} close");
 
-        public void Close(CancellationToken stopping)
-        {
-        }
+        public void Pause(TimeSpan time, CancellationToken stopping) => calls.Add($"{made} pause {time.Seconds}");
     }
 }

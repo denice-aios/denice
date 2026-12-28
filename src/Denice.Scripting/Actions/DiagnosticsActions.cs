@@ -53,25 +53,15 @@ internal sealed class DiagnosticsActions : IDiagnosticsActions
 
     /// <inheritdoc />
     public void Open(CancellationToken stopping) =>
-        Within(ServiceLookup.Get<IDiagnosticsDisplay>().OpenAsync(stopping), $"Diagnostics did not open within {OpenLimit.TotalSeconds:0} seconds.", ServiceLookup.Get<TimeProvider>(), stopping);
+        Within(ServiceLookup.Get<IDiagnosticsDisplay>().OpenAsync(stopping), OpenLimit, $"Diagnostics did not open within {OpenLimit.TotalSeconds:0} seconds.", stopping);
 
     /// <inheritdoc />
     public void Close(CancellationToken stopping) =>
-        Within(ServiceLookup.Get<IDiagnosticsDisplay>().CloseAsync(stopping), $"Diagnostics did not close within {OpenLimit.TotalSeconds:0} seconds.", ServiceLookup.Get<TimeProvider>(), stopping);
+        Within(ServiceLookup.Get<IDiagnosticsDisplay>().CloseAsync(stopping), OpenLimit, $"Diagnostics did not close within {OpenLimit.TotalSeconds:0} seconds.", stopping);
 
     /// <inheritdoc />
-    public void Show(DiagnosticsCard card, string? message, CancellationToken stopping)
-    {
-        Task shown = ServiceLookup.Get<IDiagnosticsDisplay>().ShowAsync(card, message, stopping);
-        try
-        {
-            shown.WaitAsync(ShownLimit, ServiceLookup.Get<TimeProvider>(), stopping).GetAwaiter().GetResult();
-        }
-        catch (TimeoutException timeout)
-        {
-            throw new ScriptStepException($"The card did not finish showing within {ShownLimit.TotalSeconds:0} seconds.", timeout);
-        }
-    }
+    public void Show(DiagnosticsCard card, string? message, CancellationToken stopping) =>
+        Within(ServiceLookup.Get<IDiagnosticsDisplay>().ShowAsync(card, message, stopping), ShownLimit, $"The card did not finish showing within {ShownLimit.TotalSeconds:0} seconds.", stopping);
 
     /// <summary>Lists the actions: each step gets the registered <see cref="IDiagnosticsActions"/> when it runs.</summary>
     /// <returns>The actions.</returns>
@@ -90,12 +80,13 @@ internal sealed class DiagnosticsActions : IDiagnosticsActions
         _ => new StepWords("Showing the message", "The message is shown"),
     };
 
-    // Waits on the clock for the screen to have done it, failing the step with the reason once the limit has passed.
-    private static void Within(Task done, string late, TimeProvider clock, CancellationToken stopping)
+    // Waits for the screen to have done it, on the lookup's clock (got here only), failing the step with the reason once the
+    // limit has passed.
+    private static void Within(Task done, TimeSpan limit, string late, CancellationToken stopping)
     {
         try
         {
-            done.WaitAsync(OpenLimit, clock, stopping).GetAwaiter().GetResult();
+            done.WaitAsync(limit, ServiceLookup.Get<TimeProvider>(), stopping).GetAwaiter().GetResult();
         }
         catch (TimeoutException timeout)
         {

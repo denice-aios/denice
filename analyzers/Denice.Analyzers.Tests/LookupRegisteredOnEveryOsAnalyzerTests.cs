@@ -11,11 +11,11 @@ namespace Denice.Analyzers.Tests;
 
 /// <summary>
 /// DN0111, what the lookup is asked for is registered on every OS the code runs on: a ServiceLookup.Get, ServiceLookup.All,
-/// Resolver.Get or Resolver.All in a production assembly whose type no production binary registered on one of the
-/// assembly's OSes locates is reported, naming the OSes it is missing on. A binary registers on an OS only when that OS's
-/// composition root reaches its Register; a type parameter is checked where its generic method is called with a concrete
-/// type. A type located on every OS, test and analyzer assemblies, Denice.Composition, and a compilation given no
-/// categories file are not reported.
+/// IServiceLookup.Resolve, IServiceLookup.ResolveAll, Resolver.Get or Resolver.All in a production assembly whose type no
+/// production binary registered on one of the assembly's OSes locates is reported, naming the OSes it is missing on. A
+/// binary registers on an OS only when that OS's composition root reaches its Register; a type parameter is checked where
+/// its generic method is called with a concrete type. A type located on every OS, test and analyzer assemblies,
+/// Denice.Composition, and a compilation given no categories file are not reported.
 /// </summary>
 public class LookupRegisteredOnEveryOsAnalyzerTests
 {
@@ -153,6 +153,8 @@ public class LookupRegisteredOnEveryOsAnalyzerTests
     [InlineData("_ = Denice.Composition.ServiceLookup.All<IBar>();", "Denice.Composition.ServiceLookup.All<IBar>()", "App.IBar", "linux-x64")]
     [InlineData("_ = Denice.Composition.ServiceLookup.Get<IBaz>();", "Denice.Composition.ServiceLookup.Get<IBaz>()", "App.IBaz", "linux-x64, osx-arm64, win-x64")]
     [InlineData("System.Func<IBar> later = Denice.Composition.ServiceLookup.Get<IBar>;", "Denice.Composition.ServiceLookup.Get<IBar>", "App.IBar", "linux-x64")]
+    [InlineData("_ = Denice.Composition.ServiceLookup.Instance.Resolve<IBar>();", "Denice.Composition.ServiceLookup.Instance.Resolve<IBar>()", "App.IBar", "linux-x64")]
+    [InlineData("_ = Denice.Composition.ServiceLookup.Instance.ResolveAll<IBaz>();", "Denice.Composition.ServiceLookup.Instance.ResolveAll<IBaz>()", "App.IBaz", "linux-x64, osx-arm64, win-x64")]
     public async Task ATypeMissingOnAnOsTheAssemblyRunsOn_IsReportedWithTheOses(string body, string call, string asked, string missing)
     {
         Diagnostic diagnostic = Assert.Single(await RunAsync(body, "Denice.Desktop"));
@@ -191,6 +193,12 @@ public class LookupRegisteredOnEveryOsAnalyzerTests
     public async Task ATypeLocatedOnEveryOs_IsNotReported()
     {
         Assert.Empty(await RunAsync("_ = Denice.Composition.ServiceLookup.Get<IFoo>(); _ = Denice.Composition.ServiceLookup.All<IFoo>();", "Denice.Desktop"));
+    }
+
+    [Fact]
+    public async Task ATypeLocatedOnEveryOs_AskedThroughTheLocatorsResolveOrResolveAll_IsNotReported()
+    {
+        Assert.Empty(await RunAsync("_ = Denice.Composition.ServiceLookup.Instance.Resolve<IFoo>(); _ = Denice.Composition.ServiceLookup.Instance.ResolveAll<IFoo>();", "Denice.Desktop"));
     }
 
     [Fact]

@@ -12,8 +12,8 @@ namespace Denice.Analyzers.Tests;
 
 /// <summary>
 /// Which type parameters reach the lookup, as both DN0111 and the located-types pass find them: one the lookup is asked
-/// for, and one passed on to such a type parameter, of a method or a type, to any depth; named the same from source and
-/// from metadata, with no comma.
+/// for, and one passed on to such a type parameter, of a method or a type, to any depth, but never a lookup's own type
+/// parameter; named the same from source and from metadata, with no comma.
 /// </summary>
 public class LookupForwardersTests
 {
@@ -57,6 +57,26 @@ public class LookupForwardersTests
 
         Assert.Contains("M:Remote.Forward.Get``1~``0#0", forwarded);
         Assert.DoesNotContain(forwarded, id => id.StartsWith("M:App.Methods.Unrelated", System.StringComparison.Ordinal));
+    }
+
+    // The fixture's ServiceLookup.Get<T> and All<T>, compiled with the source, pass their T to IServiceLookup.Resolve<T> and
+    // ResolveAll<T>, as the real lookup does: each is itself a lookup, checked where it is called, so neither T forwards.
+    [Theory]
+    [InlineData("Resolve", "Get")]
+    [InlineData("ResolveAll", "All")]
+    public async Task ALookupsOwnTypeParameter_PassedToTheLocator_IsNeverAForwarder(string locatorMember, string lookupMember)
+    {
+        IReadOnlyCollection<ISymbol> uses = await UsesAsync();
+        IMethodSymbol forward = uses.OfType<IMethodSymbol>().First(use => string.Equals(use.Name, locatorMember, System.StringComparison.Ordinal));
+        ITypeParameterSymbol passed = Assert.IsAssignableFrom<ITypeParameterSymbol>(Assert.Single(LookupForwarders.Passed(forward, [])));
+        Assert.Equal(lookupMember, passed.DeclaringMethod?.Name);
+
+        HashSet<string> forwarded = LookupForwarders.Find(uses, []);
+
+        string? id = LookupForwarders.Id(passed);
+        Assert.NotNull(id);
+        Assert.DoesNotContain(id, forwarded);
+        Assert.DoesNotContain(forwarded, id => id.StartsWith("M:Denice.Composition.ServiceLookup.", System.StringComparison.Ordinal));
     }
 
     // Every member the source uses, resolved as DN0111 and the pass resolve them.
