@@ -924,6 +924,35 @@ class ResultFiles(unittest.TestCase):
         self.assertEqual(result["recordings"], {"macos": "diagnostics-macos.json"})
         self.assertEqual(result["ledger"], "test-ledger.json")
 
+    def test_the_results_folder_is_read_beside_this_run_s_rust_evidence(self):
+        """A run that lists Rust gate evidence (run here or restored) still names the .NET results and the ledger the
+        results folder holds: each evidence download is read for its rust-*.json alone, and the results folder is read
+        as itself, never as the last evidence folder downloaded (every download succeeds, as in push run 52265384311),
+        nor skipped when the last one listed cannot be downloaded."""
+        coverage = {"covered": 3, "testable": 4}
+        for case, downloaded in (("every download succeeds", ("linux-x64", "win-x64")),
+                                 ("the last one listed is not downloaded", ("linux-x64",))):
+            with self.subTest(case), tempfile.TemporaryDirectory() as artifacts, \
+                    tempfile.TemporaryDirectory() as results:
+                for rid in downloaded:
+                    evidence = Path(artifacts, f"evidence-rust-{rid}-1")
+                    evidence.mkdir()
+                    (evidence / f"rust-tests-{rid}.json").write_text(json.dumps({"target": rid, "tests": []}))
+                    (evidence / f"rust-coverage-{rid}.json").write_text(json.dumps(coverage))
+                for rid in ("linux-x64", "win-x64"):
+                    Path(results, f"tests-{rid}.json").write_text("{}")
+                Path(results, "test-ledger.json").write_text("{}")
+                result = build(FakeGitHub(ALL | {"evidence-rust-linux-x64-1", "evidence-rust-win-x64-1"},
+                                          folder=artifacts), results=results)
+                rust_tests = {rid: f"rust-tests-{rid}.json" for rid in downloaded}
+                rust_coverage = {rid: dict(coverage, file=f"rust-coverage-{rid}.json") for rid in downloaded}
+                if "win-x64" not in downloaded:
+                    rust_tests["evidence-rust-win-x64-1"] = rust_coverage["evidence-rust-win-x64-1"] = UNAVAILABLE
+                self.assertEqual(result["tests"], {"linux-x64": "tests-linux-x64.json", "win-x64": "tests-win-x64.json"})
+                self.assertEqual(result["ledger"], "test-ledger.json")
+                self.assertEqual(result["rust_tests"], rust_tests)
+                self.assertEqual(result["rust_coverage"], rust_coverage)
+
     def test_each_rust_target_s_test_results_come_from_its_gate_evidence(self):
         with tempfile.TemporaryDirectory() as folder:
             for artifact, rid in (("evidence-rust-linux-arm64-1", "linux-arm64"), ("evidence-rust-win-arm64-1", "win-arm64")):

@@ -1407,6 +1407,20 @@ class Promotions(unittest.TestCase):
 class CompleteCommand(unittest.TestCase):
     """Section 6: records written after the required checks pass on working."""
 
+    def test_the_completion_job_runs_on_every_working_and_main_push_whose_gate_passed(self):
+        """work-complete needs only the gate, but GitHub adds the implicit success() to a job condition that names no
+        status function, and success() needs every transitive need to have succeeded: a skipped need of the gate
+        skipped the completion job though the gate passed (push run 52265384311). So its condition starts with
+        !cancelled() and checks the gate's result by name, on pushes to working and main only."""
+        ci = HERE.parents[1] / ".github/workflows/ci.yml"
+        job = workitem.yaml_tool.read_yaml(ci.read_text(encoding="utf-8"), str(ci), validate.Unreadable)["jobs"]["work-complete"]
+        condition = job["if"].strip()
+        self.assertEqual(job["needs"], ["gate"])
+        self.assertTrue(condition.startswith("${{ !cancelled() && ") and condition.endswith("}}"), condition)
+        for part in ("github.event_name == 'push'", "github.ref == 'refs/heads/working'",
+                     "github.ref == 'refs/heads/main'", "needs.gate.result == 'success'"):
+            self.assertIn(part, condition)
+
     def complete(self, github, *pulls):
         """Merges the pull requests into working and runs the completion job for the push."""
         with History() as history:

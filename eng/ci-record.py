@@ -944,15 +944,15 @@ def results_part(folder, github=None, run_id=None, names=None, attempt=None):
                     for key, file in found.items():
                         parts["recordings"][key] = file if available(read_json(downloaded, file)) else UNAVAILABLE
                 elif (rust := RUST_ARTIFACT.fullmatch(name)) and newest_attempt(names, rust["base"], attempt) == name:
-                    folder = github.download(run_id, name)
-                    if folder is None:
+                    downloaded = github.download(run_id, name)
+                    if downloaded is None:
                         parts["rust_coverage"][name] = parts["rust_tests"][name] = UNAVAILABLE
                         continue
-                    for path in sorted(Path(folder).glob("rust-*.json")):
+                    for path in sorted(Path(downloaded).glob("rust-*.json")):
                         if rust := RUST_COVERAGE.fullmatch(path.name):
-                            parts["rust_coverage"][rust["rid"]] = coverage_entry(read_json(folder, path.name), path.name)
+                            parts["rust_coverage"][rust["rid"]] = coverage_entry(read_json(downloaded, path.name), path.name)
                         elif rust := RUST_TESTS.fullmatch(path.name):
-                            readable = available(read_json(folder, path.name))
+                            readable = available(read_json(downloaded, path.name))
                             parts["rust_tests"][rust["rid"]] = path.name if readable else UNAVAILABLE
     if folder is None:
         return parts
