@@ -59,11 +59,11 @@ public sealed class MacRedirectionProofTests
         {
             MacRedirectionProof probe = Assert.IsType<MacRedirectionProof>(ServiceLookup.Get<ICoreAudioProbe>());
             Assert.Same(probe, ServiceLookup.Get<IRedirectionProbe>());
-            Assert.True(AudioTrace.IsOn);
+            Assert.True(ServiceLookup.Get<IAudioTrace>().IsOn);
         }
 
         using TestLayer product = TestLookup.Begin(Unfaked.Production);
         Assert.IsType<NoCoreAudioProbe>(ServiceLookup.Get<ICoreAudioProbe>());
-        Assert.False(AudioTrace.IsOn);
+        Assert.False(ServiceLookup.Get<IAudioTrace>().IsOn);
     }
 }

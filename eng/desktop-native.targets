@@ -84,8 +84,9 @@
 
   <!-- Builds the browser helper, then adds it as content under CEF/ (its place in eng/loader-protocol.json). Added inside
        the target because the files exist only once the helper is built; AssignTargetPaths gives them their output and
-       publish places, also when a referencing project (tests, Denice Runtime) collects this project's content. -->
-  <Target Name="DeniceBuildBrowserHelper" BeforeTargets="AssignTargetPaths" Condition="'$(_DeniceBrowserHelperBuildable)' == 'true'">
+       publish places, also when a referencing project (tests, Denice Runtime) collects this project's content. Not in a
+       design-time build, which only reads the project's sources and references and copies nothing. -->
+  <Target Name="DeniceBuildBrowserHelper" BeforeTargets="AssignTargetPaths" Condition="'$(_DeniceBrowserHelperBuildable)' == 'true' and '$(DesignTimeBuild)' != 'true'">
     <Exec Command="&quot;$(DeniceCefGlueBash)&quot; &quot;$(MSBuildThisFileDirectory)build-browser-helper.sh&quot; $(DeniceDesktopRid) &quot;$(_DeniceBrowserHelperRoot.TrimEnd('/').TrimEnd('\'))&quot;" />
     <ItemGroup>
       <_DeniceBrowserHelperFile Include="$(_DeniceBrowserHelperRoot)**/*" />

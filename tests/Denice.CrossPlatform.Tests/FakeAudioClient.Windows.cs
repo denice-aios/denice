@@ -94,7 +94,7 @@ internal sealed partial class FakeAudioClient(TimeProvider clock) : IAudioClient
     {
         ShareMode = shareMode;
         Flags = flags;
-        Format = ComNative.ReadFormat(format);
+        Format = ServiceLookup.Get<IComShapes>().ReadFormat(format);
         return InitializeStatus;
     }
 

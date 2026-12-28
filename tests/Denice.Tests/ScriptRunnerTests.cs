@@ -3,6 +3,7 @@
 using System.Threading.Channels;
 using Denice.Abstractions.Contracts;
 using Denice.Scripting;
+using Denice.Scripting.Actions;
 using Denice.Scripting.Run;
 using Denice.Scripting.Values;
 using Denice.TestHelpers;
@@ -274,6 +275,30 @@ public sealed class ScriptRunnerTests : IDisposable
         target!.GetType().FullName.Should().Be("System.Linq.Expressions.Interpreter.LightLambda");
     }
 
+    [Fact]
+    public void EachStep_GetsItsActionsServiceFromTheLookupWhenItRuns_SoNoCompiledScriptHoldsOne()
+    {
+        // Each lookup of the actions makes a new one, numbered in order, so a step that ran on a service fetched once per run
+        // (or held by the compiled script) would share its number with another step.
+        var calls = new List<string>();
+        int made = 0;
+        using TestLayer t = Layer(TestDiagnosticsDisplay.Showing(_log), _time, TestRunRecorder.Create(_log))
+            .Each<IDiagnosticsActions>(_ => new StepActions(calls, ++made))
+            .Each<IPauseActions>(_ => new StepActions(calls, ++made));
+        string script = TestScripts.Script(
+            "- call: { action: diagnostics.open }",
+            $"- {ShowOs}",
+            "- call: { action: pause, with: { seconds: 1 } }",
+            $"- {ShowCpu}",
+            "- call: { action: pause, with: { seconds: 2 } }",
+            "- call: { action: diagnostics.close }",
+            "- end:");
+
+        ScriptEngine.Create().Load(script).Run(_log.Changed, CancellationToken.None).State.Should().Be(StepState.Passed);
+
+        calls.Should().Equal("1 open", "2 show Os", "3 pause 1", "4 show Cpu", "5 pause 2", "6 close");
+    }
+
     [Theory]
     [MemberData(nameof(TruthTests))]
     public void If_RunsThenOrElse_ByItsTest_AndSkipsTheOtherBranch(string test, bool holds)
@@ -482,4 +507,16 @@ public sealed class ScriptRunnerTests : IDisposable
 
     // The first snapshot in which a step is in a state.
     private int FirstWith(int step, StepState state) => _log.Snapshots.FindIndex(snapshot => snapshot.Steps[step].State == state);
+
+    // One lookup's Diagnostics or pause actions: each call is written to the shared list with the lookup's number.
+    private sealed class StepActions(List<string> calls, int made) : IDiagnosticsActions, IPauseActions
+    {
+        public void Show(DiagnosticsCard card, string? message, CancellationToken stopping) => calls.Add($"{made} show {card}");
+
+        public void Open(CancellationToken stopping) => calls.Add($"{made} open");
+
+        public void Close(CancellationToken stopping) => calls.Add($"{made} close");
+
+        public void Pause(TimeSpan time, CancellationToken stopping) => calls.Add($"{made} pause {time.Seconds}");
+    }
 }

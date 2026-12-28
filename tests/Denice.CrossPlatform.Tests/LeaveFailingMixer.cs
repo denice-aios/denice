@@ -29,6 +29,8 @@ internal sealed class LeaveFailingMixer(IMixer real) : IMixer
 
     public void Unregister(IMixerSource source) => throw new RedirectionException(Failure);
 
+    public bool RecordFailure(CallbackSite site, Exception failure) => real.RecordFailure(site, failure);
+
     public void QueueSpeech(float[] samples) => real.QueueSpeech(samples);
 
     public void HoldSpeech(bool held) => real.HoldSpeech(held);
