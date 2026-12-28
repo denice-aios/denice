@@ -6,8 +6,9 @@ using Denice.Abstractions.Contracts;
 namespace Denice.Desktop.Settings;
 
 /// <summary>
-/// The settings the desktop declares, as a plain list: the browser's debugging port, the recording's size, and the run
-/// settings (recording.outputPath, run.diagnosticsScript). Runtime declares them on the settings manager.
+/// The settings the desktop declares, as a plain list: the browser's debugging port, the recording's size, the orb's zoom
+/// (orb.zoom), the boot show's logos (boot.logo, boot.flipTo), and the run settings (recording.outputPath,
+/// run.diagnosticsScript). Runtime declares them on the settings manager.
 /// </summary>
 public static class DesktopSettings
 {
@@ -16,6 +17,9 @@ public static class DesktopSettings
     [
         BrowserSettings.DebugPort,
         RecordingSettings.Size,
+        OrbSettings.Zoom,
+        BootSettings.Logo,
+        BootSettings.FlipTo,
         RunSettings.RecordingOutputPath,
         RunSettings.DiagnosticsScript,
     ];

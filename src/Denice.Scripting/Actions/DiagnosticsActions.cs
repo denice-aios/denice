@@ -18,9 +18,11 @@ namespace Denice.Scripting.Actions;
 /// card (Tim, 2026-12-06: "We need a dignostics.show: { card: message, message: "Display Graphics System Crash" }") is
 /// <c>card: message</c> with its <c>message</c>, which goes only with it. A run starts with Diagnostics closed (Tim):
 /// <c>diagnostics.open</c> opens it and <c>diagnostics.close</c> closes it, neither with parameters, and a card shown opens
-/// it first when it is closed.
+/// it first when it is closed. The list of its actions is fixed; what each does is the registered service's
+/// (<see cref="IDiagnosticsActions"/>), made only in the assembly's Register method, which each step gets from the lookup
+/// when it runs, so no compiled script holds the service.
 /// </summary>
-internal static class DiagnosticsActions
+internal sealed class DiagnosticsActions : IDiagnosticsActions
 {
     /// <summary>
     /// The longest a card's entrance may take before its step fails, measured on the lookup's clock. The entrance is
@@ -42,13 +44,32 @@ internal static class DiagnosticsActions
     private static readonly ActionParameter Message =
         ActionParameter.Text(MessageWord, new ParameterCondition(Card.Name, MessageWord, DiagnosticsCard.Message));
 
-    /// <summary>Lists the actions.</summary>
+    /// <summary>
+    /// Initializes a new instance of the <see cref="DiagnosticsActions"/> class. Made only in the assembly's Register method.
+    /// </summary>
+    internal DiagnosticsActions()
+    {
+    }
+
+    /// <inheritdoc />
+    public void Open(CancellationToken stopping) =>
+        Within(ServiceLookup.Get<IDiagnosticsDisplay>().OpenAsync(stopping), OpenLimit, $"Diagnostics did not open within {OpenLimit.TotalSeconds:0} seconds.", stopping);
+
+    /// <inheritdoc />
+    public void Close(CancellationToken stopping) =>
+        Within(ServiceLookup.Get<IDiagnosticsDisplay>().CloseAsync(stopping), OpenLimit, $"Diagnostics did not close within {OpenLimit.TotalSeconds:0} seconds.", stopping);
+
+    /// <inheritdoc />
+    public void Show(DiagnosticsCard card, string? message, CancellationToken stopping) =>
+        Within(ServiceLookup.Get<IDiagnosticsDisplay>().ShowAsync(card, message, stopping), ShownLimit, $"The card did not finish showing within {ShownLimit.TotalSeconds:0} seconds.", stopping);
+
+    /// <summary>Lists the actions: each step gets the registered <see cref="IDiagnosticsActions"/> when it runs.</summary>
     /// <returns>The actions.</returns>
     internal static IEnumerable<ScriptAction> Actions() =>
     [
-        ScriptAction.Of<DiagnosticsCard>("diagnostics.show", Card, Message, Show, WordsFor),
-        ScriptAction.Of("diagnostics.open", Open, new StepWords("Opening Diagnostics", "Diagnostics is open")),
-        ScriptAction.Of("diagnostics.close", Close, new StepWords("Closing Diagnostics", "Diagnostics is closed")),
+        ScriptAction.Of<DiagnosticsCard>("diagnostics.show", Card, Message, (card, message, stopping) => ServiceLookup.Get<IDiagnosticsActions>().Show(card, message, stopping), WordsFor),
+        ScriptAction.Of("diagnostics.open", stopping => ServiceLookup.Get<IDiagnosticsActions>().Open(stopping), new StepWords("Opening Diagnostics", "Diagnostics is open")),
+        ScriptAction.Of("diagnostics.close", stopping => ServiceLookup.Get<IDiagnosticsActions>().Close(stopping), new StepWords("Closing Diagnostics", "Diagnostics is closed")),
     ];
 
     // The stage lines the Diagnostics runner shows (diagnostics.js COMMANDS; diagnostics-message.html for the message).
@@ -59,38 +80,17 @@ internal static class DiagnosticsActions
         _ => new StepWords("Showing the message", "The message is shown"),
     };
 
-    // Opens Diagnostics and returns once it is open: Passed when it is.
-    private static void Open(CancellationToken stopping) =>
-        Within(ServiceLookup.Get<IDiagnosticsDisplay>().OpenAsync(stopping), $"Diagnostics did not open within {OpenLimit.TotalSeconds:0} seconds.", stopping);
-
-    // Closes Diagnostics and returns once it is closed: Passed when it is.
-    private static void Close(CancellationToken stopping) =>
-        Within(ServiceLookup.Get<IDiagnosticsDisplay>().CloseAsync(stopping), $"Diagnostics did not close within {OpenLimit.TotalSeconds:0} seconds.", stopping);
-
-    // Waits for the screen to have done it, failing the step with the reason once the limit has passed.
-    private static void Within(Task done, string late, CancellationToken stopping)
+    // Waits for the screen to have done it, on the lookup's clock (got here only), failing the step with the reason once the
+    // limit has passed.
+    private static void Within(Task done, TimeSpan limit, string late, CancellationToken stopping)
     {
         try
         {
-            done.WaitAsync(OpenLimit, ServiceLookup.Get<TimeProvider>(), stopping).GetAwaiter().GetResult();
+            done.WaitAsync(limit, ServiceLookup.Get<TimeProvider>(), stopping).GetAwaiter().GetResult();
         }
         catch (TimeoutException timeout)
         {
             throw new ScriptStepException(late, timeout);
-        }
-    }
-
-    // Shows a card and returns once its entrance has ended: Passed when it is shown.
-    private static void Show(DiagnosticsCard card, string? message, CancellationToken stopping)
-    {
-        Task shown = ServiceLookup.Get<IDiagnosticsDisplay>().ShowAsync(card, message, stopping);
-        try
-        {
-            shown.WaitAsync(ShownLimit, ServiceLookup.Get<TimeProvider>(), stopping).GetAwaiter().GetResult();
-        }
-        catch (TimeoutException timeout)
-        {
-            throw new ScriptStepException($"The card did not finish showing within {ShownLimit.TotalSeconds:0} seconds.", timeout);
         }
     }
 }

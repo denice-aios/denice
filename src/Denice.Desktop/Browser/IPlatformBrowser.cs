@@ -20,6 +20,12 @@ public interface IPlatformBrowser
     SKRect? OrbSlot { get; }
 
     /// <summary>
+    /// Gets the layout's orb area the main page last reported with the slot, in the page's points, or <see langword="null"/>
+    /// before its first report: where the orb may grow when a camera zooms.
+    /// </summary>
+    SKRect? OrbArea { get; }
+
+    /// <summary>
     /// Starts transparent GPU rendering into the registered <see cref="IPlatformBrowserFrameSink"/>, which must finish
     /// reading each borrowed surface before returning, with the mixed audio handed to the registered
     /// <see cref="IPlatformBrowserAudioSink"/>.

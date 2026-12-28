@@ -11,7 +11,8 @@ using System.Threading.Tasks;
 namespace Denice.LocatedTypes;
 
 /// <summary>
-/// The located-types pass: reads what every given project locates, for every given target OS at once
+/// The located-types pass: restores every given project for every given target OS, source only
+/// (<see cref="ProjectScan.RestoreAsync"/>), then reads what every given project locates, for every given target OS at once
 /// (<see cref="ProjectScan"/>), and writes the union to the output file, one tab-separated line per fact
 /// (<see cref="Fact.Line"/>), sorted so the file is the same on every OS. A question unresolved on one OS but answered on
 /// another (a per-OS project, which loads only for its own OS) is written only as answered. The file is rewritten only when
@@ -64,7 +65,7 @@ internal static class Program
 
         // An unresolved load is never answered by another OS's load: every project loads for every OS it is for.
         IEnumerable<string> lines = facts
-            .Where(fact => fact.Resolved ? !IsLoad(fact) : IsLoad(fact) || !answered.Contains(fact.Key))
+            .Where(fact => fact.Resolved ? fact.Kind is not (ProjectScan.Load or ProjectScan.Read) : IsLoad(fact) || !answered.Contains(fact.Key))
             .Select(fact => fact.Line)
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal);

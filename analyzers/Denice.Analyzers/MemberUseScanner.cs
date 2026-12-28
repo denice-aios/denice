@@ -86,17 +86,6 @@ internal static class MemberUseScanner
             : type.Name + "." + member.Name;
     }
 
-    private static void Dispatch(
-        OperationAnalysisContext context,
-        Action<OperationAnalysisContext, ISymbol, INamedTypeSymbol> inspect)
-    {
-        (ISymbol? member, INamedTypeSymbol? type) = Resolve(context.Operation);
-        if (member is not null && type is not null)
-        {
-            inspect(context, member, type);
-        }
-    }
-
     /// <summary>
     /// Resolves an operation to the member it references and the type that declares that member. Object creation
     /// resolves to the constructor and the created type; the others resolve to the invoked method, referenced
@@ -105,7 +94,7 @@ internal static class MemberUseScanner
     /// <param name="operation">The operation to resolve.</param>
     /// <returns>The referenced member and its declaring type, or a pair of <see langword="null"/> when the
     /// operation references neither.</returns>
-    private static (ISymbol? Member, INamedTypeSymbol? Type) Resolve(IOperation operation)
+    internal static (ISymbol? Member, INamedTypeSymbol? Type) Resolve(IOperation operation)
     {
         return operation switch
         {
@@ -117,5 +106,16 @@ internal static class MemberUseScanner
             IMethodReferenceOperation method => (method.Method, method.Method.ContainingType),
             _ => (null, null),
         };
+    }
+
+    private static void Dispatch(
+        OperationAnalysisContext context,
+        Action<OperationAnalysisContext, ISymbol, INamedTypeSymbol> inspect)
+    {
+        (ISymbol? member, INamedTypeSymbol? type) = Resolve(context.Operation);
+        if (member is not null && type is not null)
+        {
+            inspect(context, member, type);
+        }
     }
 }

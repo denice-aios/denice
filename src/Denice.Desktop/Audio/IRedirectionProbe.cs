@@ -6,7 +6,7 @@ namespace Denice.Desktop.Audio;
 
 /// <summary>
 /// What a proof or diagnostics build observes of the browser-audio redirection (core-layering design §7): the events and
-/// counters the redirection and the macOS audio hooks report through <see cref="AudioTrace"/>. It is a registered service:
+/// counters the redirection and the macOS audio hooks report through <see cref="IAudioTrace"/>. It is a registered service:
 /// normal runs register <see cref="NoRedirectionProbe"/>, which is off, and a proof or diagnostics run swaps in its own.
 /// It is never called from the mixer's real-time thread.
 /// </summary>

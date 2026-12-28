@@ -21,11 +21,16 @@ namespace Denice.LocatedTypes;
 /// Loads the given projects for one target OS (the <c>DenicePlatformRid</c> the build uses to choose each OS's projects
 /// and files) and reads every registration in their registration files (<see cref="LocatedRegistrations.IsRegistrationFile"/>:
 /// <c>Registration.cs</c> and <c>PlatformServices.cs</c>; a registration anywhere else is not read) with
-/// <see cref="LocatedRegistrations"/>, as <see cref="Fact"/>s. The
+/// <see cref="LocatedRegistrations"/>, as <see cref="Fact"/>s: what each registration locates, the other <c>Register</c>
+/// methods a registration file calls (<see cref="Registers"/>), the <c>Register</c> each <c>ServiceLookup.Start</c> is given
+/// (<see cref="Starts"/>), and whether a project's registrations could be read at all (<see cref="Read"/>: a project whose
+/// registrar does not resolve gives an unresolved fact that it could not be read, never a shorter list). The pass also finds, over all the projects of the OS together, the type parameters that reach the lookup
+/// (<see cref="ForwarderScan"/>). The
 /// projects are evaluated in a configuration of their own (<see cref="Configuration"/>), so the design-time builds write
 /// their intermediate files apart from every real build's, and as a source-only load (<see cref="SourceOnlyLoad"/>), so a
 /// per-OS project loads for its OS on every machine, whichever OS's native payloads the machine has restored. A project
-/// with no registration call in its registration files is never compiled. A per-OS project is not for another OS: its load
+/// with no registration call in its registration files and no file naming <c>ServiceLookup.Start</c> is compiled only for
+/// the forwarder scan. A per-OS project is not for another OS: its load
 /// for that OS fails with eng/desktop-native.targets' RID check (<see cref="NotThisOs"/>), and the projects that depend on
 /// it are not for that OS either; none of them is read for it. Any other project is expected to load for the OS: a load
 /// the workspace reports as failed, or registration files that do not bind (a reference that does not resolve, or a
@@ -45,6 +50,18 @@ internal static partial class ProjectScan
 
     /// <summary>The kind of a fact that says whether a project loaded (<see cref="Fact.Kind"/>).</summary>
     internal const string Load = "load";
+
+    /// <summary>The kind of the fact naming a type a registration locates.</summary>
+    internal const string Located = "located";
+
+    /// <summary>The kind of the fact that a registration calls another <c>Register</c> on an OS: <c>rid:assembly</c>.</summary>
+    internal const string Registers = "registers";
+
+    /// <summary>The kind of the fact that <c>ServiceLookup.Start</c> is given the assembly's <c>Register</c> on an OS.</summary>
+    internal const string Starts = "starts";
+
+    /// <summary>The kind of the fact that a project's registrations could be read for an OS (<see cref="LocatedRegistrations.CanRead"/>).</summary>
+    internal const string Read = "read";
 
     /// <summary>
     /// The mark of the one expected load failure: eng/desktop-native.targets' RID check, failing a per-OS project loaded
@@ -102,12 +119,13 @@ internal static partial class ProjectScan
 
         Solution solution = workspace.CurrentSolution;
         HashSet<string> notForThisOs = NotForThisOs(solution, notThisOs.Keys);
-        foreach (Project project in solution.Projects.Where(loaded => loaded.FilePath is { } path && projects.Contains(path) && !notForThisOs.Contains(path)))
+        List<Project> forThisOs = solution.Projects.Where(loaded => loaded.FilePath is { } path && projects.Contains(path) && !notForThisOs.Contains(path)).ToList();
+        foreach (Project project in forThisOs)
         {
             // A project whose load failed on this OS is in the workspace all the same, with what it could read; so is one
             // whose registration files do not bind (a reference that does not resolve, as in a project never restored, where
             // every registration call silently reads as no registration). Neither is loaded for this OS.
-            (IReadOnlyList<Fact> found, string? unbound) = await ProjectFactsAsync(project, cancellationToken).ConfigureAwait(false);
+            (IReadOnlyList<Fact> found, string? unbound) = await ProjectFactsAsync(project, rid, cancellationToken).ConfigureAwait(false);
             if (unbound is not null)
             {
                 facts.Add(new Fact("-", project.FilePath!, Load, $"{rid}: its registration files do not bind: {unbound}", Resolved: false));
@@ -117,12 +135,10 @@ internal static partial class ProjectScan
                 facts.Add(new Fact("-", project.FilePath!, Load, rid, Resolved: true));
             }
 
-            foreach (Fact fact in found)
-            {
-                facts.Add(fact);
-            }
+            AddAll(facts, found);
         }
 
+        AddAll(facts, await ForwarderScan.FactsAsync(forThisOs, cancellationToken).ConfigureAwait(false));
         return facts;
     }
 
@@ -204,6 +220,15 @@ internal static partial class ProjectScan
     [GeneratedRegex("'(?<path>[^']+\\.csproj)'", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture, matchTimeoutMilliseconds: 1000)]
     private static partial Regex ProjectFileIn();
 
+    // Adds every found fact to the bag.
+    private static void AddAll(ConcurrentBag<Fact> facts, IEnumerable<Fact> found)
+    {
+        foreach (Fact fact in found)
+        {
+            facts.Add(fact);
+        }
+    }
+
     // The per-OS projects for another OS, and every project that depends on one: none of them is for this OS.
     private static HashSet<string> NotForThisOs(Solution solution, ICollection<string> otherOs)
     {
@@ -220,62 +245,110 @@ internal static partial class ProjectScan
     private static bool IsLoaded(Workspace workspace, string project) =>
         workspace.CurrentSolution.Projects.Any(loaded => string.Equals(loaded.FilePath, project, StringComparison.Ordinal));
 
-    // The facts of the project's registration files, and why they do not bind, if they do not: the first errors of a
-    // reference that does not resolve, and the registration calls that bind to nothing.
-    private static async Task<(IReadOnlyList<Fact> Facts, string? Unbound)> ProjectFactsAsync(Project project, CancellationToken cancellationToken)
+    // The facts of the project's registration files and of the files that may start the lookup, and why the registration
+    // files do not bind, if they do not: the first errors of a reference that does not resolve, and the registration calls
+    // that bind to nothing.
+    private static async Task<(IReadOnlyList<Fact> Facts, string? Unbound)> ProjectFactsAsync(Project project, string rid, CancellationToken cancellationToken)
     {
-        var trees = new List<SyntaxTree>();
-        foreach (Document document in project.Documents.Where(document => LocatedRegistrations.IsRegistrationFile(document.FilePath)))
-        {
-            if (await document.GetSyntaxTreeAsync(cancellationToken).ConfigureAwait(false) is { } tree
-                && (await tree.GetRootAsync(cancellationToken).ConfigureAwait(false)).DescendantNodes().Any(LocatedRegistrations.IsCandidate))
-            {
-                trees.Add(tree);
-            }
-        }
+        List<SyntaxTree> trees = await TreesAsync(
+            project.Documents.Where(document => LocatedRegistrations.IsRegistrationFile(document.FilePath)),
+            (tree, _) => tree.GetRoot(cancellationToken).DescendantNodes().Any(LocatedRegistrations.IsCandidate),
+            cancellationToken).ConfigureAwait(false);
+
+        // The files that may start the service lookup: the one whose Register is given to it is this OS's composition root.
+        List<SyntaxTree> startTrees = await TreesAsync(project.Documents, (_, text) => LocatedRegistrations.MayStart(text), cancellationToken).ConfigureAwait(false);
 
         var facts = new List<Fact>();
-        if (trees.Count == 0)
+        if (trees.Count == 0 && startTrees.Count == 0)
         {
             return (facts, null);
         }
 
         if (await project.GetCompilationAsync(cancellationToken).ConfigureAwait(false) is not { } compilation)
         {
-            return (facts, "the project has no compilation");
+            return (facts, trees.Count > 0 ? "the project has no compilation" : null);
+        }
+
+        if (!LocatedRegistrations.CanRead(compilation))
+        {
+            // A project with registration files must be read; one that only names ServiceLookup.Start without the lookup
+            // (a build tool, an analyzer's text) starts nothing.
+            if (trees.Count > 0)
+            {
+                facts.Add(Unread(project, rid, "Denice.Composition.Registrar does not resolve, so its registrations cannot be read (is it restored?)"));
+            }
+        }
+        else
+        {
+            facts.Add(new Fact(project.AssemblyName, project.FilePath!, Read, rid, Resolved: true));
+            foreach (SyntaxTree tree in startTrees)
+            {
+                foreach ((Location site, string root) in LocatedRegistrations.StartsIn(tree, compilation.GetSemanticModel(tree), cancellationToken))
+                {
+                    facts.Add(new Fact(root, ServiceScan.SiteOf(site), Starts, rid, Resolved: true));
+                }
+            }
         }
 
         var unbound = new List<string>();
-        string assembly = project.AssemblyName;
         foreach (SyntaxTree tree in trees)
         {
             SemanticModel model = compilation.GetSemanticModel(tree);
             unbound.AddRange(model.GetDiagnostics(cancellationToken: cancellationToken)
                 .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error && UnresolvedReferenceErrors.Contains(diagnostic.Id))
                 .Select(diagnostic => diagnostic.ToString()));
-            unbound.AddRange((await tree.GetRootAsync(cancellationToken).ConfigureAwait(false)).DescendantNodes()
-                .Where(node => LocatedRegistrations.IsCandidate(node) && model.GetSymbolInfo(node, cancellationToken).Symbol is null)
-                .Select(node => $"{ServiceScan.SiteOf(node.GetLocation())}: the call {node} binds to nothing"));
-            foreach (LocatedRegistration registration in LocatedRegistrations.In(tree, model, cancellationToken))
-            {
-                string site = ServiceScan.SiteOf(registration.Site);
-                Fact located = Named(assembly, site, "located", registration.Located);
-                facts.Add(located);
-                if (registration.Implementation is { } made)
-                {
-                    facts.Add(Named(assembly, site, "implementation", made));
-                }
-                else if (located.Resolved)
-                {
-                    facts.Add(new Fact(assembly, site, "other", $"{located.Text}: {registration.NoImplementation}", Resolved: true));
-                }
-            }
+            unbound.AddRange(LocatedRegistrations.Unbound(tree, model, cancellationToken)
+                .Select(call => $"{ServiceScan.SiteOf(call.Site)}: the call {tree.GetText(cancellationToken).ToString(call.Site.SourceSpan)} binds to nothing ({call.Reason}; {call.Error ?? "no compiler error at the call"})"));
+            facts.AddRange(TreeFacts(project.AssemblyName, rid, tree, model, cancellationToken));
         }
 
         return (facts, unbound.Count == 0 ? null : string.Join("; ", unbound.Distinct(StringComparer.Ordinal).Take(FirstErrors)));
     }
 
-    // A source location as the file, relative to the repository root, and line.
+    // The syntax trees of the documents whose tree and text the filter accepts.
+    private static async Task<List<SyntaxTree>> TreesAsync(IEnumerable<Document> documents, Func<SyntaxTree, string, bool> accepts, CancellationToken cancellationToken)
+    {
+        var trees = new List<SyntaxTree>();
+        foreach (Document document in documents)
+        {
+            if (await document.GetSyntaxTreeAsync(cancellationToken).ConfigureAwait(false) is { } tree
+                && accepts(tree, (await tree.GetTextAsync(cancellationToken).ConfigureAwait(false)).ToString()))
+            {
+                trees.Add(tree);
+            }
+        }
+
+        return trees;
+    }
+
+    // What one registration file says: the Register methods it calls and what it locates.
+    private static IEnumerable<Fact> TreeFacts(string assembly, string rid, SyntaxTree tree, SemanticModel model, CancellationToken cancellationToken)
+    {
+        foreach ((Location site, string called) in LocatedRegistrations.RegisterCallsIn(tree, model, cancellationToken))
+        {
+            yield return new Fact(assembly, ServiceScan.SiteOf(site), Registers, $"{rid}:{called}", Resolved: true);
+        }
+
+        foreach (LocatedRegistration registration in LocatedRegistrations.In(tree, model, cancellationToken))
+        {
+            string site = ServiceScan.SiteOf(registration.Site);
+            Fact located = Named(assembly, site, Located, registration.Located);
+            yield return located;
+            if (registration.Implementation is { } made)
+            {
+                yield return Named(assembly, site, "implementation", made);
+            }
+            else if (located.Resolved)
+            {
+                yield return new Fact(assembly, site, "other", $"{located.Text}: {registration.NoImplementation}", Resolved: true);
+            }
+        }
+    }
+
+    // The fact that the project's registrations could not be read for the OS, and why: what it locates is unknown, not none.
+    private static Fact Unread(Project project, string rid, string why) =>
+        new(project.AssemblyName, project.FilePath!, Read, $"{rid}: {why}", Resolved: false);
+
     // The fact naming the type, or the unresolved fact saying why it has no name.
     private static Fact Named(string assembly, string site, string kind, ITypeSymbol type)
     {

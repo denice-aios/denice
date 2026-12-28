@@ -84,6 +84,8 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         bool completed = false;
         try
         {
+            // The boot show's logo is read and checked before the window opens: it is the orb's first showing.
+            BootLogo.Set();
             IDesktopWindow window = OpenWindow();
             DesktopFrames frames = DesktopFrames.Create(window, _recording, _statistics, BootShow.Create(), Composition());
             _frames = frames;
@@ -395,7 +397,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     /// <summary>
     /// Gives the frames the window's size, read here on the main thread; keeps the page's viewport at the frames' scene (one
     /// CSS pixel is one point), resizing the browser when the scene follows a change of the window's size; draws the orb where
-    /// the page last reported its slot; and plays the orb in the motion the OS's Reduce Motion setting asks for.
+    /// the page last reported its slot, inside the orb area it reported with it; and plays the orb in the motion the OS's Reduce Motion setting asks for.
     /// </summary>
     private void FollowWindow(IDesktopWindow window, DesktopFrames frames)
     {
@@ -408,6 +410,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         }
 
         frames.OrbSlot = ServiceLookup.Get<IPlatformBrowser>().OrbSlot;
+        frames.OrbArea = ServiceLookup.Get<IPlatformBrowser>().OrbArea;
         frames.FollowMotion(ServiceLookup.Get<MotionPreference>().Reduced());
     }
 

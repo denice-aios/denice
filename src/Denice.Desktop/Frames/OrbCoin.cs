@@ -14,8 +14,9 @@ namespace Denice.Desktop.Frames;
 /// leaves, all standing on the coin's glass body, the enterprise circle. It turns about its upright axis by the boot
 /// show's turns alone (<see cref="BootShow.CoinTurnsAt"/>), never by the core's steady turn or the jitter's tumble; the core's points gather onto its face and turn with it
 /// (<see cref="OrbBody"/>). Its parts are drawn far to near each frame, sorted in the drawer's own room
-/// (<see cref="Order"/>), so it holds nothing a frame changes. Each orb reads its own coin and disposes it: the coin owns its
-/// parts and their curves. Its units are the mark's half-width, y up.
+/// (<see cref="Order"/>), so it holds nothing a frame changes. Each coin is read for one owner, which disposes it: the orb's
+/// own mark's coin is its scene's, a figure's coin is its figure's (<see cref="OrbFigure"/>); the coin owns its parts and
+/// their curves, and no part is shared with another coin. Its units are the mark's half-width, y up.
 /// </summary>
 internal sealed class OrbCoin : IDisposable
 {
@@ -50,35 +51,19 @@ internal sealed class OrbCoin : IDisposable
     /// <param name="coin">The coin's JSON object.</param>
     /// <returns>The coin.</returns>
     /// <exception cref="InvalidDataException">The file is not a coin.</exception>
-    internal static OrbCoin Read(JsonElement coin)
-    {
-        float centre = (float)BootAssets.Number(coin, "centre");
-        float half = (float)BootAssets.Number(coin, "half");
-        if (!(half > 0) || !coin.TryGetProperty("light", out JsonElement light) || !coin.TryGetProperty("parts", out JsonElement parts) || parts.ValueKind != JsonValueKind.Array)
-        {
-            throw new InvalidDataException("The coin file has no light or no parts.");
-        }
+    internal static OrbCoin Read(JsonElement coin) => Read(coin, back: null);
 
-        // The art's units, y down from its top left, to the coin's: its half-width, y up from its centre.
-        var units = new SKMatrix(1 / half, 0, -centre / half, 0, -1 / half, centre / half, 0, 0, 1);
-        var read = new List<ShapeObject>();
-        try
-        {
-            foreach (JsonElement part in parts.EnumerateArray())
-            {
-                read.Add(ShapeData.Read(part, units, Light(light, part)));
-            }
-
-            var made = new OrbCoin([.. read]);
-            read.Clear();
-            return made;
-        }
-        finally
-        {
-            // A part that fails to read leaves the ones read before it to be released here.
-            read.ForEach(part => part.Dispose());
-        }
-    }
+    /// <summary>
+    /// Reads a coin with a second coin's mark on its back, for a logo that flips into a second logo: the first coin's body
+    /// and parts, then the second's parts (its own body left out, the first's serving both) read again from its data, each
+    /// turned half a turn about the upright axis, so they face out of the back and read the right way round once the coin
+    /// has turned. Every part is read anew, so the coin owns all its parts and shares no base with another coin.
+    /// </summary>
+    /// <param name="front">The first coin's JSON object.</param>
+    /// <param name="back">The JSON object of the coin whose mark goes on the back.</param>
+    /// <returns>The coin with two faces.</returns>
+    /// <exception cref="InvalidDataException">Either file is not a coin.</exception>
+    internal static OrbCoin Flip(JsonElement front, JsonElement back) => Read(front, back);
 
     /// <summary>Gets the coin's turn about its upright axis, as a stored number of turns.</summary>
     /// <param name="turns">The turns.</param>
@@ -113,6 +98,47 @@ internal sealed class OrbCoin : IDisposable
         {
             Matrix4x4 world = _parts[part].Placement.World(Quaternion.Identity) * coin;
             painter.Draw(canvas, _parts[part], world, view, light, lineWidth, amber, part);
+        }
+    }
+
+    // Reads a coin's parts, then, for a coin that flips, the back coin's parts but its body, turned half a turn.
+    private static OrbCoin Read(JsonElement coin, JsonElement? back)
+    {
+        var read = new List<ShapeObject>();
+        try
+        {
+            ReadParts(coin, Quaternion.Identity, skip: 0, read);
+            if (back is { } second)
+            {
+                ReadParts(second, Turn(0.5), skip: 1, read);
+            }
+
+            var made = new OrbCoin([.. read]);
+            read.Clear();
+            return made;
+        }
+        finally
+        {
+            // A part that fails to read leaves the ones read before it to be released here.
+            read.ForEach(part => part.Dispose());
+        }
+    }
+
+    // Reads a coin's parts, from its centre and half-width in the art's units and each colour's light, turned about its centre.
+    private static void ReadParts(JsonElement coin, Quaternion turn, int skip, List<ShapeObject> read)
+    {
+        float centre = (float)BootAssets.Number(coin, "centre");
+        float half = (float)BootAssets.Number(coin, "half");
+        if (!(half > 0) || !coin.TryGetProperty("light", out JsonElement light) || !coin.TryGetProperty("parts", out JsonElement parts) || parts.ValueKind != JsonValueKind.Array)
+        {
+            throw new InvalidDataException("The coin file has no light or no parts.");
+        }
+
+        // The art's units, y down from its top left, to the coin's: its half-width, y up from its centre.
+        var units = new SKMatrix(1 / half, 0, -centre / half, 0, -1 / half, centre / half, 0, 0, 1);
+        foreach (JsonElement part in parts.EnumerateArray().Skip(skip))
+        {
+            read.Add(ShapeData.Read(part, units, Light(light, part), turn));
         }
     }
 

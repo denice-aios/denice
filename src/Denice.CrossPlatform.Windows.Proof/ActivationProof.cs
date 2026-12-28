@@ -22,13 +22,13 @@ internal sealed class ActivationProof : IComActivationProbe
     }
 
     /// <inheritdoc />
-    public void OnWinRtActivation(string call, string className) => AudioTrace.Count($"libcef {call} {className}");
+    public void OnWinRtActivation(string call, string className) => ServiceLookup.Get<IAudioTrace>().Count($"libcef {call} {className}");
 
     /// <inheritdoc />
     public void OnAudioInterfaceActivation(string device, in Guid iid)
     {
-        AudioTrace.Count($"libcef ActivateAudioInterfaceAsync {iid}");
-        AudioTrace.Note($"ActivateAudioInterfaceAsync {device} {iid} passed through (not redirected by the proof)");
+        ServiceLookup.Get<IAudioTrace>().Count($"libcef ActivateAudioInterfaceAsync {iid}");
+        ServiceLookup.Get<IAudioTrace>().Note($"ActivateAudioInterfaceAsync {device} {iid} passed through (not redirected by the proof)");
     }
 
     /// <summary>Patches the probe into libcef.dll's import slots.</summary>
@@ -53,7 +53,7 @@ internal sealed class ActivationProof : IComActivationProbe
         nint function = patcher.ResolveOrdinal(mmdevapi, 17);
         string identity = PeExports.NameAt(patcher.MappedImage(mmdevapi), mmdevapi, function);
         bool activate = function != 0 && patcher.ResolveExport(mmdevapi, "ActivateAudioInterfaceAsync") == function;
-        AudioTrace.Note($"MMDevAPI ordinal 17 = 0x{function:x}: export name '{identity}', equals ActivateAudioInterfaceAsync={activate}");
+        ServiceLookup.Get<IAudioTrace>().Note($"MMDevAPI ordinal 17 = 0x{function:x}: export name '{identity}', equals ActivateAudioInterfaceAsync={activate}");
         return activate && cef.Slot(ActivateAudioInterface) != 0 ? function : 0;
     }
 }

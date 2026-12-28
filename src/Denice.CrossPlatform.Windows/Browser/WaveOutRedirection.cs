@@ -33,18 +33,18 @@ internal sealed class WaveOutRedirection : IWaveOutTarget
     /// <inheritdoc />
     public uint DeviceCount()
     {
-        AudioTrace.Count("waveOutGetNumDevs");
+        ServiceLookup.Get<IAudioTrace>().Count("waveOutGetNumDevs");
         return 1;
     }
 
     /// <inheritdoc />
     public uint Open(Handle stream, uint device, WaveFormat format, uint flags)
     {
-        AudioTrace.Note($"waveOutOpen device {device} flags 0x{flags:x}: {format.Describe()}");
+        ServiceLookup.Get<IAudioTrace>().Note($"waveOutOpen device {device} flags 0x{flags:x}: {format.Describe()}");
         if (!format.IsMixable(IMixer.SampleRate))
         {
             // Mixing another rate or layout unconverted would play it wrongly, so the stream is refused and reported.
-            RedirectionFailures.Refuse($"Chromium opened a wave-out stream DENICE cannot mix ({format.Describe()}); it was refused.");
+            ServiceLookup.Get<IRedirectionFailures>().Report($"Chromium opened a wave-out stream DENICE cannot mix ({format.Describe()}); it was refused.");
             return BadFormat;
         }
 
@@ -53,7 +53,7 @@ internal sealed class WaveOutRedirection : IWaveOutTarget
             return Ok;
         }
 
-        AudioTrace.Count("waveOutOpen (redirected)");
+        ServiceLookup.Get<IAudioTrace>().Count("waveOutOpen (redirected)");
         WaveOutSource source = ServiceLookup.Get<WaveOutSourceMaker>()(format.Channels, format.Bits);
         lock (_gate)
         {
@@ -107,11 +107,11 @@ internal sealed class WaveOutRedirection : IWaveOutTarget
                 {
                     // Out of the mix first, so the count noted is final.
                     removed.Leave();
-                    AudioTrace.Note($"waveOutClose: frames mixed {removed.Ring.Mixed}");
+                    ServiceLookup.Get<IAudioTrace>().Note($"waveOutClose: frames mixed {removed.Ring.Mixed}");
                 }
             }
         }
-        catch (Exception error) when (RedirectionFailures.Record(error))
+        catch (Exception error) when (ServiceLookup.Get<IRedirectionFailures>().Record(error))
         {
             // Recorded for the main thread: a managed exception must not cross into Chromium.
         }

@@ -25,6 +25,8 @@ internal static class ServiceRuleSources
             public abstract class Resolver
             {
                 public T Get<T>() where T : class => null!;
+
+                public System.Collections.Generic.IReadOnlyList<T> All<T>() where T : class => null!;
             }
 
             public abstract class Registrar
@@ -39,6 +41,8 @@ internal static class ServiceRuleSources
             public interface IServiceLookup
             {
                 T Resolve<T>() where T : class;
+
+                System.Collections.Generic.IReadOnlyList<T> ResolveAll<T>() where T : class;
             }
 
             public static class ServiceLookup
@@ -50,6 +54,8 @@ internal static class ServiceRuleSources
                 public static int Run(System.Action<Registrar> register, System.Func<int> app, object report) => 0;
 
                 public static T Get<T>() where T : class => Instance.Resolve<T>();
+
+                public static System.Collections.Generic.IReadOnlyList<T> All<T>() where T : class => Instance.ResolveAll<T>();
             }
         }
 

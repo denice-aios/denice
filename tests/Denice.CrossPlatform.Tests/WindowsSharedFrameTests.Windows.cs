@@ -211,10 +211,12 @@ public sealed class WindowsSharedFrameTests
     private static void Copy(WindowsSharedFrame frame, int width, int height) => frame.Copy(0, new BorrowedTexture(Handle), width, height);
 
     /// <summary>
-    /// Begins the test's layer with this test's GPU and clock, an environment whose fail-fast throws, a faked per-user data
-    /// folder (<see cref="FakeUserDataFolder"/>); the copy's deadline is the fixed browser GPU copy timeout (10 s).
+    /// Begins the test's layer with this test's GPU and clock, an environment whose fail-fast throws (reached through the
+    /// browser GPU copy termination), a faked per-user data folder (<see cref="FakeUserDataFolder"/>); the copy's deadline
+    /// is the fixed browser GPU copy timeout (10 s).
     /// </summary>
-    private TestLayer Fake() => _gpu.Use(FakeUserDataFolder.Use(TestLookup.Begin(Unfaked.Fail))).Use<TimeProvider>(_clock).Use<IEnvironment>(FakeEnvironment.ForHost());
+    private TestLayer Fake() => _gpu.Use(FakeUserDataFolder.Use(TestLookup.Begin(Unfaked.Fail))).Use<TimeProvider>(_clock).Use<IEnvironment>(FakeEnvironment.ForHost())
+        .Shared<IBrowserGpuCopyTermination>(_ => new BrowserGpuCopyTermination());
 
     private WindowsSharedFrame NewFrame() => new(_device.State, _draw.State);
 }

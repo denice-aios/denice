@@ -41,6 +41,20 @@ public sealed class DesktopBehaviorTests
     }
 
     [Fact]
+    public void ThePlaceholderSpeechEngine_IsRegisteredOnlyWhileNoEngineIsInstalled()
+    {
+        // NoSpeechEngine stands in for the engine DENICE does not ship yet, so DN0111 finds ISpeechEngine registered on
+        // Linux. The day an engine is installed, production must register that engine instead: this fails while the
+        // placeholder is still what the lookup hands out, so DN0111's silence can never hide a missing real engine.
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+
+        bool placeholder = ServiceLookup.Get<ISpeechEngine>() is NoSpeechEngine;
+
+        (LinuxSpeechEngines.Installed && placeholder).Should().BeFalse("an installed speech engine must be the registered ISpeechEngine, not the placeholder");
+        placeholder.Should().Be(!LinuxSpeechEngines.Installed);
+    }
+
+    [Fact]
     public void TheWindowReportsTheContextsSizeRendererAndTitleAndReleasesItsContext()
     {
         var egl = new FakeEglGraphics();

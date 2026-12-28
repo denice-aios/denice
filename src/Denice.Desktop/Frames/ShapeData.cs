@@ -20,7 +20,16 @@ internal static class ShapeData
     /// <param name="color">Its colour.</param>
     /// <returns>The object.</returns>
     /// <exception cref="InvalidDataException">The data is not an object of the shape model.</exception>
-    internal static ShapeObject Read(JsonElement data, SKMatrix units, SKColor color)
+    internal static ShapeObject Read(JsonElement data, SKMatrix units, SKColor color) => Read(data, units, color, Quaternion.Identity);
+
+    /// <summary>Reads one object turned about its owner's centre: its place turned, and its facing turned with it.</summary>
+    /// <param name="data">The object's JSON.</param>
+    /// <param name="units">The transform from its SVG data's units to its base's, y up.</param>
+    /// <param name="color">Its colour.</param>
+    /// <param name="turn">The turn.</param>
+    /// <returns>The object.</returns>
+    /// <exception cref="InvalidDataException">The data is not an object of the shape model.</exception>
+    internal static ShapeObject Read(JsonElement data, SKMatrix units, SKColor color, Quaternion turn)
     {
         try
         {
@@ -33,7 +42,7 @@ internal static class ShapeData
             ShapeFacing facing = data.TryGetProperty("facing", out JsonElement f) ? Enum.Parse<ShapeFacing>(f.GetString() ?? string.Empty, ignoreCase: true) : ShapeFacing.Space;
             ShapeMoves moves = data.TryGetProperty("moves", out JsonElement v) ? Enum.Parse<ShapeMoves>(v.GetString() ?? string.Empty, ignoreCase: true) : ShapeMoves.None;
             JsonElement shapeBase = data.GetProperty("base");
-            return new ShapeObject(name, ShapeBase.FromData(shapeBase, units), depth, material, new ShapePlacement(at, Quaternion.Identity, size), facing, moves);
+            return new ShapeObject(name, ShapeBase.FromData(shapeBase, units), depth, material, new ShapePlacement(Vector3.Transform(at, turn), turn, size), facing, moves);
         }
         catch (Exception exception) when (exception is KeyNotFoundException or InvalidOperationException or FormatException or ArgumentException or IndexOutOfRangeException)
         {

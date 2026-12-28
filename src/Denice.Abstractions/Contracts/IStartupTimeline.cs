@@ -28,6 +28,6 @@ public interface IStartupTimeline
     /// </summary>
     void Thump();
 
-    /// <summary>Records <c>show-finished</c>: the boot show reached idle's end, after ready.</summary>
+    /// <summary>Records <c>show-finished</c>: the boot show reached idle's end, or handed the orb to its first showing, after ready.</summary>
     void ShowFinished();
 }

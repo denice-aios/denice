@@ -119,7 +119,9 @@
    *  reads it, as the spike's display reports `geo`). The drawing is a STAND-IN for the design pages (Tim: "JUST GIVE
    *  ME A FAKE BUT OBVIOUSE SPERE FOR THE ORB UNTIL I tell you I need more!"): a plain shaded sphere in the accent
    *  colour, lighter top-left and darker at the edge, filling the slot. No dots, no motion, no label. */
-  /** Orb: a square slot the host draws the orb in. props: size, onRect({x, y, size}), state, level, draw.
+  /** Orb: a square slot the host draws the orb in. props: size, area (the layout's orbArea the slot sits in, set by
+   *  LayoutShell), onRect({x, y, size}, area), state, level, draw. onRect is called whenever the slot's window rect or its
+   *  area changes.
    *  draw false (the app): the page draws nothing in the slot; the host draws the GPU orb at the reported rect.
    *  state null (the default, every layout window): the plain shaded sphere. Tim: "JUST GIVE ME A FAKE BUT OBVIOUSE
    *  SPERE FOR THE ORB UNTIL I tell you I need more!"
@@ -244,7 +246,7 @@
       if (particles && c.props.state) particles.state = c.props.state;
       el.dataset.state = c.props.state || '';
       drawn = '';
-    }, { size: 0, onRect: null, state: null, level: 0, draw: true }, props);
+    }, { size: 0, area: null, onRect: null, state: null, level: 0, draw: true }, props);
     const ctx = canvas.getContext('2d');
     function sphere(W) {
       const r = W / 2, cx = r;
@@ -256,8 +258,9 @@
     (function frame() {
       if (el.isConnected) {
         const r = el.getBoundingClientRect();
-        const key = [r.left, r.top, r.width].map(Math.round).join(',');
-        if (key !== last) { last = key; if (c.props.onRect) c.props.onRect({ x: r.left, y: r.top, size: r.width }); }
+        const a = c.props.area;
+        const key = [r.left, r.top, r.width].map(Math.round).concat(a ? [a.x, a.y, a.width, a.height] : []).join(',');
+        if (key !== last && a) { last = key; if (c.props.onRect) c.props.onRect({ x: r.left, y: r.top, size: r.width }, a); }
       }
       if (el.isConnected && c.props.draw) {
         const r = el.getBoundingClientRect(), d = devicePixelRatio || 1;
@@ -547,7 +550,7 @@
       el.classList.toggle('is-animated', !first && !np.width && !np.height);
       el.classList.toggle('dn-show-labels', !!p.labels);
       el.style.width = p.width + 'px'; el.style.height = p.height + 'px';
-      place(regions.orb, { x: g.orb.x, y: g.orb.y, width: g.orb.size, height: g.orb.size }); orb.set({ size: g.orb.size });
+      place(regions.orb, { x: g.orb.x, y: g.orb.y, width: g.orb.size, height: g.orb.size }); orb.set({ size: g.orb.size, area: g.orbArea });
       if (speech) place(regions.speech, g.speech);
       place(regions.controls, g.controls);
       // The display region: when a mode has none, the display keeps its last rect and moves away past the right edge.

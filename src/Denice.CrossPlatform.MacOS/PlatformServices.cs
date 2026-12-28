@@ -37,7 +37,9 @@ public static class PlatformServices
         MacOS.Native.Registration.Register(r);
         global::Denice.Desktop.Registration.Register(r);
 
-        // The desktop's window and its H.264/AAC encoder.
+        // The desktop's window, with the check that refuses graphics Chromium's Metal renderer refuses, and its H.264/AAC
+        // encoder.
+        r.Shared<IBrowserGraphicsCheck>(_ => new BrowserGraphicsCheck());
         r.Shared<MacGpuWindow>(_ => new MacGpuWindow());
         r.Shared<IDesktopWindow>(l => l.Get<MacGpuWindow>());
         r.Shared<IWindowFrames>(l => l.Get<MacGpuWindow>());
