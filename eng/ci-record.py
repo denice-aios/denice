@@ -19,7 +19,7 @@ only when its job reports one. It publishes job and step names, results and time
     python3 -IB eng/ci-record.py --output <ci-record.json> [--results <folder>] [--hardware <folder>]
     python3 -IB eng/ci-record.py --output <ci-record-source.json> --parts run,source
     python3 -IB eng/ci-record.py newest (--folder <dir> | --run <id>) --prefix <name> --attempt <n> [--this-attempt]
-    python3 -IB eng/ci-record.py place --run <id> --download <pattern> <download folder> <into folder> [--download ...]
+    python3 -IB eng/ci-record.py place --run <id> --download <pattern> <download folder> <into folder> <outcome> [...]
 
 --results names a folder holding this run's tests-<rid>.json, rust-tests-<rid>.json, coverage-<rid>.json,
 diagnostics-<os>.json and test-ledger.json files; each one present is listed in the record by file name.
@@ -45,8 +45,10 @@ place puts each artifact a workflow step downloaded by pattern (actions/download
 under <into folder>, the one-folder-per-artifact layout that newest, entries_read, the ledger and the release record read
 by name. download-artifact gives that layout itself only when several artifacts match: it extracts a lone match straight
 into its path (src/download-artifact.ts at the pinned v8.0.2: `artifacts.length === 1`). Which of the two a download
-holds is read from run <id>'s live artifacts that the same pattern matches. It exits 1, naming each, when a download
-holds something else or GitHub does not answer; a download folder that is missing or empty is nothing to place.
+holds is read from run <id>'s live artifacts that the same pattern matches. <outcome> is the download step's outcome:
+only a download that succeeded is placed. It exits 1, naming each, when a download holds something else, a download
+that did not succeed left files, or GitHub does not answer; a download folder that is missing or empty is nothing to
+place.
 """
 import argparse
 from dataclasses import dataclass
@@ -58,6 +60,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1072,21 +1075,28 @@ def pattern_globs(pattern):
             for glob in pattern_globs(pattern[:choice.start()] + option + pattern[choice.end():])]
 
 
-def place(names, pattern, download, into):
+def place_download(names, pattern, download, into, outcome):
     """The problems with moving the pattern download in the folder `download` into `into`, one folder per artifact named
-    for it, moving it when there are none (the place command, the module's docstring). `names` are the run's artifacts:
-    those `pattern` matches say which layout download-artifact gave. One matched: the download is that artifact's
-    contents, unless it holds a folder the pattern matches (a file may: hardware-tests-* matches the one artifact's own
-    hardware-tests-linux-x64.json; a folder would be an artifact of the other layout). Several: the
-    download holds exactly one folder for each. A missing or empty download (the step did not run, matched nothing or
-    failed) places nothing: the step that reads `into` names what it lacks, as it does for a failed download."""
+    for it, moving it when there are none (the place command, the module's docstring). `outcome` is the download step's
+    (steps.<id>.outcome): only a download that succeeded is placed. One that did not run places nothing and must have
+    left nothing; one that failed or was cancelled is left where it is, named when it left files (download-artifact
+    extracts before it checks the digest), so the reader of `into` names what it lacks, as for a missing download.
+    `names` are the run's artifacts: those `pattern` matches say which layout download-artifact gave. One matched: the
+    download is that artifact's contents, unless it holds a folder the pattern matches (a file may: hardware-tests-*
+    matches the one artifact's own hardware-tests-linux-x64.json; a folder would be an artifact of the other layout).
+    Several: the download holds exactly one folder for each. A missing or empty download (it matched nothing) places
+    nothing."""
     download, into = Path(download), Path(into)
     entries = sorted(download.iterdir()) if download.is_dir() else []
+    held = ", ".join(entry.name for entry in entries)
+    if outcome in ("", "skipped"):
+        return [f"{download} holds {held}, but its download step did not run"] if entries else []
+    if outcome != "success":
+        return [f"{download} holds {held}, but its download step ended {outcome}, so none of it is placed"] if entries else []
     if not entries:
         return []
     globs = pattern_globs(pattern)
     matched = sorted(name for name in names if any(fnmatch.fnmatchcase(name, glob) for glob in globs))
-    held = ", ".join(entry.name for entry in entries)
     if not matched:
         return [f"{download} holds {held}, but the run holds no artifact matching {pattern}"]
     if len(matched) == 1:
@@ -1106,22 +1116,54 @@ def place(names, pattern, download, into):
     return []
 
 
+PLACE = "eng/ci-record.py place"
+
+
+def download_folders(steps, env=None):
+    """{download: folder}: where a job's steps, in their order, leave what each download step fetches, keyed by its
+    pattern (or its name, for a download by name): the step's own path, or, when a later place step moves it, that
+    step's folder. A place step moves a download only when its --download gives the step's pattern and path and the
+    step's own outcome (steps.<id>.outcome), and GH_TOKEN is set for it (its env or the job's `env`), which reading the
+    run's artifacts needs. The workflow tests read the ledger and release jobs' handoffs with it, so a place step above
+    its downloads, without its token, or given another path or outcome leaves the download in its own path. A step's
+    ${{ runner.temp }} is its script's $RUNNER_TEMP."""
+    folders, ids = {}, {}
+    for step in steps:
+        given = step.get("with") or {}
+        if str(step.get("uses", "")).startswith("actions/download-artifact@"):
+            key = given.get("pattern") or given.get("name")
+            folders[key] = str(given.get("path")).replace("${{ runner.temp }}", "$RUNNER_TEMP")
+            ids[key] = step.get("id")
+        elif PLACE in str(step.get("run", "")) and "GH_TOKEN" in {**(env or {}), **(step.get("env") or {})}:
+            words = shlex.split(step["run"].replace("\\\n", " "))
+            for at, word in enumerate(words):
+                pattern, folder, into, outcome = (words[at + 1:at + 5] + [None] * 4)[:4]
+                if (word == "--download" and folders.get(pattern) == folder and ids.get(pattern)
+                        and outcome == f"${{{{ steps.{ids[pattern]}.outcome }}}}"):
+                    folders[pattern] = into
+    return folders
+
+
 def place_command(argv):
     """The place command (the module's docstring): 0 when every download is placed, 1 naming each problem."""
     parser = argparse.ArgumentParser(prog="ci-record.py place", description="put each artifact a step downloaded by "
                                      "pattern into a folder of its name")
     parser.add_argument("--run", required=True, help="the run of $GITHUB_REPOSITORY the downloads came from")
-    parser.add_argument("--download", nargs=3, action="append", required=True, metavar=("PATTERN", "FOLDER", "INTO"),
-                        help="the step's pattern, the path it downloaded into, and the folder to place each artifact in")
+    parser.add_argument("--download", nargs=4, action="append", required=True,
+                        metavar=("PATTERN", "FOLDER", "INTO", "OUTCOME"),
+                        help="the step's pattern, the path it downloaded into, the folder to place each artifact in, and "
+                             "the step's outcome (success, failure, cancelled or skipped)")
     args = parser.parse_args(argv)
-    if not any(Path(folder).is_dir() and any(Path(folder).iterdir()) for _, folder, _ in args.download):
-        return 0
-    names = live_artifacts(os.environ["GITHUB_REPOSITORY"], args.run, gh_api)
-    if names is None:
-        print(f"ci-record: the artifacts of run {args.run} could not be read, so no download was placed",
-              file=sys.stderr)
-        return 1
-    problems = [problem for pattern, folder, into in args.download for problem in place(names, pattern, folder, into)]
+    names = set()
+    if any(outcome == "success" and Path(folder).is_dir() and any(Path(folder).iterdir())
+           for _, folder, _, outcome in args.download):
+        names = live_artifacts(os.environ["GITHUB_REPOSITORY"], args.run, gh_api)
+        if names is None:
+            print(f"ci-record: the artifacts of run {args.run} could not be read, so no download was placed",
+                  file=sys.stderr)
+            return 1
+    problems = [problem for pattern, folder, into, outcome in args.download
+                for problem in place_download(names, pattern, folder, into, outcome)]
     for problem in problems:
         print(f"ci-record: {problem}", file=sys.stderr)
     return 1 if problems else 0

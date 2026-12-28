@@ -1457,8 +1457,8 @@ class ReleaseWorkflow(unittest.TestCase):
     def test_the_record_step_gives_every_argument_release_py_record_requires(self):
         """The "Write and sign the release record" step's `release.py record` command gives each option the record
         parser requires, as the parser itself names them when given none, each with a value; its --diagnostics is the
-        folder the release job places the diagnostics-<os> artifacts it downloaded in, one folder each (eng/ci-record.py
-        place)."""
+        folder the steps before it leave the diagnostics-<os> artifacts in, one folder each (eng/ci-record.py
+        download_folders: through the place step)."""
         refused = subprocess.run([sys.executable, "-IB", str(ROOT / "eng/work/release.py"), "record"],
                                  capture_output=True, text=True)
         self.assertEqual(refused.returncode, 2, refused.stderr)
@@ -1475,16 +1475,16 @@ class ReleaseWorkflow(unittest.TestCase):
             with self.subTest(option=option):
                 self.assertIn(option, given)
                 self.assertTrue(given[option] and not given[option].startswith("--"), f"{option} has no value")
-        downloads = [(step["with"]["pattern"], step["with"]["path"].replace("${{ runner.temp }}", "$RUNNER_TEMP"))
-                     for step in self.steps.values()
-                     if str(step.get("uses", "")).startswith("actions/download-artifact@")
-                     and str((step.get("with") or {}).get("pattern", "")).startswith("diagnostics-")]
-        self.assertEqual(len(downloads), 1, downloads)
-        placing = [step["run"] for step in self.steps.values() if "eng/ci-record.py place" in str(step.get("run", ""))]
-        self.assertEqual(len(placing), 1, placing)
-        words = shlex.split(placing[0])
-        placed = [tuple(words[at + 1:at + 4]) for at, word in enumerate(words) if word == "--download"]
-        self.assertIn((*downloads[0], given["--diagnostics"]), placed)
+        job = load_yaml(str(ROOT / ".github/workflows/ci.yml"))["jobs"]["release"]
+        before = job["steps"][:next(at for at, step in enumerate(job["steps"])
+                                    if step.get("name") == "Write and sign the release record")]
+        spec = importlib.util.spec_from_file_location("ci_record", ROOT / "eng/ci-record.py")
+        record = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(record)
+        diagnostics = [pattern for pattern in record.download_folders(before, job.get("env"))
+                       if str(pattern).startswith("diagnostics-")]
+        self.assertEqual(len(diagnostics), 1, diagnostics)
+        self.assertEqual(record.download_folders(before, job.get("env"))[diagnostics[0]], given["--diagnostics"])
 
 
 class PrePublicationInstall(unittest.TestCase):

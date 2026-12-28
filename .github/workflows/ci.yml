@@ -2189,6 +2189,7 @@ jobs:
           name: ledger-history
           path: ${{ runner.temp }}/ledger-history
       - name: Download this attempt's test catalogs and results (a proven leg's as restored, with its origin.json)
+        id: evidence-download
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: evidence-*
@@ -2199,6 +2200,7 @@ jobs:
       # (.github/actions/ci-proof-read), never restored for this job. A proof whose results cannot be pinned is no proof:
       # the plan runs that unit here. A pinned read that fails its checks here is a problem the ledger names (a gap).
       - name: Download gpu-linux's own hardware results (it ran here)
+        id: linux-hardware-download
         if: ${{ fromJSON(needs.plan.outputs.units || '{}')['gpu-linux'].scheduled }}
         continue-on-error: true    # none uploaded (the run failed first) is named by the build step
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -2206,6 +2208,7 @@ jobs:
           pattern: hardware-tests-linux-x64-*
           path: ${{ runner.temp }}/ledger-downloads/hardware-tests-linux-x64
       - name: Download gpu-windows's own hardware results (it ran here)
+        id: windows-hardware-download
         if: ${{ fromJSON(needs.plan.outputs.units || '{}')['gpu-windows'].scheduled }}
         continue-on-error: true    # none uploaded (the run failed first) is named by the build step
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -2213,15 +2216,19 @@ jobs:
           pattern: hardware-tests-win-x64-*
           path: ${{ runner.temp }}/ledger-downloads/hardware-tests-win-x64
       - name: Put each downloaded artifact in a folder of its name (download-artifact extracts a lone match into its path)
-        # The build step reads one folder per artifact under ledger-inputs, by name (eng/ci-record.py place). A download
-        # that did not run, matched nothing or failed places nothing, and one that cannot be placed stays out: the build
-        # step names what is missing, as for a failed download.
+        # The build step reads one folder per artifact under ledger-inputs, by name (eng/ci-record.py place). Only a
+        # download that succeeded is placed: one that did not run or matched nothing places nothing, and one that failed
+        # (download-artifact extracts before it checks the digest) or cannot be placed stays out, so the build step names
+        # what is missing.
         continue-on-error: true
         run: >-
           python3 -IB eng/ci-record.py place --run "$GITHUB_RUN_ID"
           --download 'evidence-*' "$RUNNER_TEMP/ledger-downloads/evidence" "$RUNNER_TEMP/ledger-inputs"
+          '${{ steps.evidence-download.outcome }}'
           --download 'hardware-tests-linux-x64-*' "$RUNNER_TEMP/ledger-downloads/hardware-tests-linux-x64" "$RUNNER_TEMP/ledger-inputs"
+          '${{ steps.linux-hardware-download.outcome }}'
           --download 'hardware-tests-win-x64-*' "$RUNNER_TEMP/ledger-downloads/hardware-tests-win-x64" "$RUNNER_TEMP/ledger-inputs"
+          '${{ steps.windows-hardware-download.outcome }}'
       - name: Read gpu-linux's proof's pinned hardware results (it was reused)
         if: ${{ fromJSON(needs.plan.outputs.hardware || '{}')['gpu-linux'].artifact_id }}
         continue-on-error: true    # a pinned artifact that cannot be read or verified is named by the build step
@@ -2891,6 +2898,7 @@ jobs:
           path: verify
           merge-multiple: true
       - name: Download the per-OS build evidence (for evidence.zip)
+        id: evidence-download
         # No merge-multiple: each artifact ends in its own subdir (evidence-artifacts/evidence-<build>-<attempt>: each
         # attempt that made it, or restored it, uploads its own, .github/ci-units.yml `attempt: true`), which the
         # packaging step reorganizes into evidence.zip's one-subdirectory-per-OS-build layout (release-zip-layout), each
@@ -2901,6 +2909,7 @@ jobs:
           pattern: evidence-*
           path: ${{ runner.temp }}/release-downloads/evidence
       - name: Download the GPU hardware runs' test results (each attempt's, and a reused GPU proof's as restored)
+        id: hardware-download
         # Each hardware-tests-<rid>-<attempt> artifact ends in its own subdir of evidence-artifacts: this run's, one per
         # attempt that ran the hardware fixtures, and a reused GPU unit's, restored from its proof's run and attempt (the
         # plan's pinned artifact, with origin.json) and uploaded under the attempt of this run that restored it.
@@ -2912,6 +2921,7 @@ jobs:
           pattern: hardware-tests-*
           path: ${{ runner.temp }}/release-downloads/hardware-tests
       - name: Download the plan (which GPU units this attempt ran or reused)
+        id: plan-download
         # One ci-plan-<attempt> folder per attempt that planned; release.py record reads the newest, at most this attempt.
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -2923,6 +2933,7 @@ jobs:
           name: test-ledger-${{ github.run_attempt }}
           path: evidence-artifacts/test-ledger
       - name: Download the six .NET coverage records (for the release record)
+        id: coverage-download
         # No merge-multiple: each coverage-json-<rid> artifact ends in its own subdir, so a restored one keeps the
         # origin.json at its root that names the run which produced it.
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -2934,6 +2945,7 @@ jobs:
       # build the build log and visual notice of what we have done."): diagnostics-<os>.mp4, diagnostics-<os>.txt and the
       # recording's identity sidecar diagnostics-<os>.json (eng/write-diagnostics-sidecar.sh).
       - name: Download the diagnostics recordings and results
+        id: diagnostics-download
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: diagnostics-{macos,linux,windows}
@@ -2948,10 +2960,15 @@ jobs:
         run: >-
           python3 -IB eng/ci-record.py place --run "$GITHUB_RUN_ID"
           --download 'evidence-*' "$RUNNER_TEMP/release-downloads/evidence" evidence-artifacts
+          '${{ steps.evidence-download.outcome }}'
           --download 'hardware-tests-*' "$RUNNER_TEMP/release-downloads/hardware-tests" evidence-artifacts
+          '${{ steps.hardware-download.outcome }}'
           --download 'ci-plan-*' "$RUNNER_TEMP/release-downloads/ci-plan" plan-artifacts
+          '${{ steps.plan-download.outcome }}'
           --download 'coverage-json-*' "$RUNNER_TEMP/release-downloads/coverage-json" coverage-artifacts
+          '${{ steps.coverage-download.outcome }}'
           --download 'diagnostics-{macos,linux,windows}' "$RUNNER_TEMP/release-downloads/diagnostics" diagnostics-artifacts
+          '${{ steps.diagnostics-download.outcome }}'
       - name: Put each system's diagnostics recording and result in the release
         # macOS runs on every releasing stage (fast, dev, main); Linux and Windows on the stages whose plan holds their GPU unit (run here or restored
         # from its proof). Each one expected must be present, and is taken by its sidecar (docs/feature-release-tracking-spec.html:

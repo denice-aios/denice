@@ -291,8 +291,8 @@ class Attempts(unittest.TestCase):
                 (several / name / "hardware-tests-win-x64.json").write_text(name)
             into = root / "inputs"
             (into / "evidence-linux-1").mkdir(parents=True)
-            self.assertEqual(record.place(run, "hardware-tests-linux-x64-*", lone, into), [])
-            self.assertEqual(record.place(run, "hardware-tests-win-x64-*", several, into), [])
+            self.assertEqual(record.place_download(run, "hardware-tests-linux-x64-*", lone, into, "success"), [])
+            self.assertEqual(record.place_download(run, "hardware-tests-win-x64-*", several, into, "success"), [])
             self.assertEqual(sorted(path.relative_to(into).as_posix() for path in into.rglob("*.json")),
                              ["hardware-tests-linux-x64-1/hardware-tests-linux-x64.json",
                               "hardware-tests-win-x64-1/hardware-tests-win-x64.json",
@@ -305,14 +305,14 @@ class Attempts(unittest.TestCase):
             alone = root / "downloads/hardware-tests"
             alone.mkdir(parents=True)
             (alone / "hardware-tests-linux-x64.json").write_text("{}")
-            self.assertEqual(record.place({"hardware-tests-linux-x64-1", "ci-plan-1"}, "hardware-tests-*", alone,
-                                          root / "evidence"), [])
+            self.assertEqual(record.place_download({"hardware-tests-linux-x64-1", "ci-plan-1"}, "hardware-tests-*", alone,
+                                          root / "evidence", "success"), [])
             self.assertTrue((root / "evidence/hardware-tests-linux-x64-1/hardware-tests-linux-x64.json").is_file())
             # A brace pattern matches its choices only: diagnostics-probe is not one of them.
             diagnostics = root / "downloads/diagnostics"
             for name in ("diagnostics-macos", "diagnostics-linux"):
                 (diagnostics / name).mkdir(parents=True)
-            self.assertEqual(record.place(run, "diagnostics-{macos,linux,windows}", diagnostics, root / "d"), [])
+            self.assertEqual(record.place_download(run, "diagnostics-{macos,linux,windows}", diagnostics, root / "d", "success"), [])
             self.assertEqual(sorted(path.name for path in (root / "d").iterdir()), ["diagnostics-linux", "diagnostics-macos"])
 
     def test_place_moves_nothing_when_nothing_was_downloaded(self):
@@ -322,9 +322,66 @@ class Attempts(unittest.TestCase):
             root = Path(root)
             (root / "empty").mkdir()
             for download in (root / "missing", root / "empty"):
-                self.assertEqual(record.place({"ci-plan-1"}, "ci-plan-*", download, root / "into"), [])
-                self.assertEqual(record.place(set(), "ci-plan-*", download, root / "into"), [])
+                self.assertEqual(record.place_download({"ci-plan-1"}, "ci-plan-*", download, root / "into", "success"), [])
+                self.assertEqual(record.place_download(set(), "ci-plan-*", download, root / "into", "success"), [])
             self.assertFalse((root / "into").exists())
+
+    def test_place_takes_only_a_download_whose_step_succeeded(self):
+        """A download step that failed or was cancelled can leave files (download-artifact extracts before it checks the
+        digest): they stay where they are, named, and nothing reaches <into>. A step that did not run must have left
+        nothing; with nothing downloaded, neither is a problem."""
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            download = root / "download"
+            download.mkdir()
+            (download / "hardware-tests-linux-x64.json").write_text("{}")
+            for outcome in ("failure", "cancelled"):
+                problems = record.place_download({"hardware-tests-linux-x64-1"}, "hardware-tests-linux-x64-*", download,
+                                                 root / "into", outcome)
+                self.assertEqual(problems, [f"{download} holds hardware-tests-linux-x64.json, but its download step "
+                                            f"ended {outcome}, so none of it is placed"])
+            for outcome in ("skipped", ""):
+                problems = record.place_download({"hardware-tests-linux-x64-1"}, "hardware-tests-linux-x64-*", download,
+                                                 root / "into", outcome)
+                self.assertEqual(problems, [f"{download} holds hardware-tests-linux-x64.json, but its download step did "
+                                            "not run"])
+            self.assertFalse((root / "into").exists())
+            self.assertTrue((download / "hardware-tests-linux-x64.json").is_file())
+            for outcome in ("failure", "cancelled", "skipped", ""):
+                self.assertEqual(record.place_download({"x-1"}, "x-*", root / "none", root / "into", outcome), [])
+
+    def test_the_ledger_and_release_jobs_place_each_pattern_download_where_their_readers_look(self):
+        """ci.yml as it is: the ledger job's evidence and hardware downloads end in $RUNNER_TEMP/ledger-inputs, the
+        folder its build step reads (--artifacts "$inputs"), and the release job's in the folders its later steps read,
+        each through a place step after the download, given the download's pattern, path and outcome, with GH_TOKEN.
+        Each broken handoff leaves the download in its own path: the place step moved above the downloads, its token
+        removed, a path changed or another step's outcome given."""
+        jobs = record.load_yaml(record.ROOT / record.WORKFLOW)["jobs"]
+        ledger, release = jobs["ledger"], jobs["release"]
+        ledger_folders = record.download_folders(ledger["steps"], ledger.get("env"))
+        for pattern in ("evidence-*", "hardware-tests-linux-x64-*", "hardware-tests-win-x64-*"):
+            self.assertEqual(ledger_folders[pattern], "$RUNNER_TEMP/ledger-inputs", pattern)
+        build = next(step["run"] for step in ledger["steps"] if "eng/test-ledger.py build" in str(step.get("run", "")))
+        self.assertIn('inputs="$RUNNER_TEMP/ledger-inputs"', build)
+        self.assertIn('--artifacts "$inputs"', build)
+        release_folders = record.download_folders(release["steps"], release.get("env"))
+        self.assertEqual({pattern: release_folders[pattern] for pattern in
+                          ("evidence-*", "hardware-tests-*", "ci-plan-*", "coverage-json-*", "diagnostics-{macos,linux,windows}")},
+                         {"evidence-*": "evidence-artifacts", "hardware-tests-*": "evidence-artifacts",
+                          "ci-plan-*": "plan-artifacts", "coverage-json-*": "coverage-artifacts",
+                          "diagnostics-{macos,linux,windows}": "diagnostics-artifacts"})
+        steps = release["steps"]
+        at = next(index for index, step in enumerate(steps) if record.PLACE in str(step.get("run", "")))
+        broken = {
+            "moved above the downloads": [steps[at]] + steps[:at] + steps[at + 1:],
+            "without its token": steps[:at] + [{key: value for key, value in steps[at].items() if key != "env"}] + steps[at + 1:],
+            "given another path": steps[:at] + [{**steps[at], "run": steps[at]["run"].replace("release-downloads/ci-plan", "release-downloads/other")}] + steps[at + 1:],
+            "given another step's outcome": steps[:at] + [{**steps[at], "run": steps[at]["run"].replace("steps.plan-download.outcome", "steps.coverage-download.outcome")}] + steps[at + 1:],
+        }
+        for how, changed in broken.items():
+            with self.subTest(how):
+                self.assertEqual(record.download_folders(changed, release.get("env"))["ci-plan-*"],
+                                 "$RUNNER_TEMP/release-downloads/ci-plan")
 
     def test_place_names_a_download_that_does_not_fit_the_run_s_artifacts(self):
         """A download whose contents do not fit the artifacts the pattern matches stays where it is, named: files with no
@@ -334,18 +391,18 @@ class Attempts(unittest.TestCase):
             root = Path(root)
             download = root / "download"
             (download / "ci-plan-1").mkdir(parents=True)
-            problems = record.place(set(), "ci-plan-*", download, root / "into")
+            problems = record.place_download(set(), "ci-plan-*", download, root / "into", "success")
             self.assertEqual(len(problems), 1)
             self.assertIn("the run holds no artifact matching ci-plan-*", problems[0])
-            problems = record.place({"ci-plan-2"}, "ci-plan-*", download, root / "into")
+            problems = record.place_download({"ci-plan-2"}, "ci-plan-*", download, root / "into", "success")
             self.assertIn("not the contents of ci-plan-2, the one artifact matching ci-plan-*", problems[0])
             (download / "plan.json").write_text("{}")
-            problems = record.place({"ci-plan-1", "ci-plan-2"}, "ci-plan-*", download, root / "into")
+            problems = record.place_download({"ci-plan-1", "ci-plan-2"}, "ci-plan-*", download, root / "into", "success")
             self.assertIn("not one folder for each artifact matching ci-plan-*: ci-plan-1, ci-plan-2", problems[0])
             (download / "plan.json").unlink()
             (root / "into/ci-plan-1").mkdir(parents=True)
             (download / "ci-plan-2").mkdir()
-            problems = record.place({"ci-plan-1", "ci-plan-2"}, "ci-plan-*", download, root / "into")
+            problems = record.place_download({"ci-plan-1", "ci-plan-2"}, "ci-plan-*", download, root / "into", "success")
             self.assertIn("already exists", problems[0])
             self.assertEqual(sorted(path.name for path in download.iterdir()), ["ci-plan-1", "ci-plan-2"])
             self.assertEqual(list((root / "into/ci-plan-1").iterdir()), [])
@@ -365,17 +422,21 @@ class Attempts(unittest.TestCase):
             return [{"artifacts": [{"name": "ci-plan-1", "expired": False}, {"name": "ci-plan-0", "expired": True}]}]
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)
-            self.assertEqual(place(api, "--download", "ci-plan-*", str(root / "none"), str(root / "plans")), (0, ""))
+            self.assertEqual(place(api, "--download", "ci-plan-*", str(root / "none"), str(root / "plans"), "success"), (0, ""))
             self.assertEqual(asked, [])
             (root / "plan").mkdir()
             (root / "plan/plan.json").write_text("{}")
-            self.assertEqual(place(api, "--download", "ci-plan-*", str(root / "plan"), str(root / "plans"),
-                                   "--download", "coverage-json-*", str(root / "none"), str(root / "coverage")), (0, ""))
+            self.assertEqual(place(api, "--download", "ci-plan-*", str(root / "plan"), str(root / "plans"), "success",
+                                   "--download", "coverage-json-*", str(root / "none"), str(root / "coverage"), "skipped"),
+                             (0, ""))
             self.assertEqual(asked, ["repos/o/r/actions/runs/7/artifacts?per_page=100"])
             self.assertTrue((root / "plans/ci-plan-1/plan.json").is_file())
             (root / "again").mkdir()
             (root / "again/plan.json").write_text("{}")
-            code, err = place(lambda path: None, "--download", "ci-plan-*", str(root / "again"), str(root / "plans2"))
+            self.assertEqual(place(api, "--download", "ci-plan-*", str(root / "again"), str(root / "plans2"), "failure")[0], 1)
+            self.assertEqual(len(asked), 1)
+            code, err = place(lambda path: None, "--download", "ci-plan-*", str(root / "again"), str(root / "plans2"),
+                              "success")
             self.assertEqual(code, 1)
             self.assertIn("the artifacts of run 7 could not be read", err)
             self.assertTrue((root / "again/plan.json").is_file())
