@@ -34,6 +34,7 @@ public sealed class OrbStageTests : IDisposable
     private readonly List<Played> _played = [];
     private OrbStage? _stage;
     private OrbShowing? _boot;
+    private Action<string>? _onLine;
     private long _frame;
     private bool _down;
 
@@ -41,7 +42,7 @@ public sealed class OrbStageTests : IDisposable
     {
         var time = new FakeTimeProvider();
         _layer = TestLookup.Begin(Unfaked.Production)
-            .Use(_console.Console)
+            .Use<IConsole>(new HookedConsole(_console.Console, () => _onLine))
             .Use(TestRunClock.Create(time))
             .Shared(_ => new OrbStack())
             .Use<IOrbDisplay>(new OrbDisplay())
@@ -467,7 +468,187 @@ public sealed class OrbStageTests : IDisposable
         OrbFigureTests.Released(onTheOrb).Should().BeTrue("the stage disposes what it still shows after its last frame");
         OrbFigureTests.Released(waiting).Should().BeTrue("a showing still waiting is the stack's");
         OrbFigureTests.Released(boot).Should().BeTrue("a boot showing set but never taken is the stack's");
-        shown.IsCompleted.Should().BeFalse("nothing played it to its end");
+        shown.IsCompleted.Should().BeFalse("nothing played it to its end: its caller hears back through its own stop, as a script step does (OrbActions.Show)");
+    }
+
+    [Fact]
+    public async Task ACutInCancelledAsTheShowingItCutsBeginsToLeave_IsTakenFirst_SoTheFramesGoOn_AndItEndsCancelled()
+    {
+        await Boot();
+        Task<OrbShowingResult> normal = Show(new OrbLogo("logo.json"), 10, OrbPriority.Normal);
+        PlayUntil(() => Clip(_played[^1]) == OrbClip.Gather);
+        using var cancel = new CancellationTokenSource();
+        Task<OrbShowingResult> alert = Show(new OrbLogo(null), 1, OrbPriority.Alert, cancel.Token);
+
+        // Its caller cancels the cut-in on the frames thread as the showing it cuts writes that it is leaving: before the
+        // stage took the cut-in first, that came between seeing a higher priority waiting and taking it, and nothing was left to take.
+        _onLine = line =>
+        {
+            if (line.Contains("priority=normal state=releasing", StringComparison.Ordinal))
+            {
+                cancel.Cancel();
+            }
+        };
+        PlayFor(6);
+
+        (await normal).End.Should().Be(OrbShowingEnd.Interrupted, "the cut-in was taken before it left");
+        (await alert).End.Should().Be(OrbShowingEnd.Cancelled, "cancelled on the orb, it ends at its next shared keyframe");
+        After(_played.Count - 30).Should().OnlyContain(played => Clip(played) == OrbClip.Idle, "the frames went on, back to the idle ring");
+    }
+
+    [Fact]
+    public async Task AShowingACutInInterrupts_HasItsFigureDisposedOnceTheChangeIsDone_AndTheCutInKeepsItsOwn()
+    {
+        await Boot();
+        Task<OrbShowingResult> normal = Show(new OrbLogo("logo.json"), 10, OrbPriority.Normal);
+        PlayUntil(() => Clip(_played[^1]) == OrbClip.Hold);
+        OrbFigure cut = _played[^1].Pose.Figure!;
+        Task<OrbShowingResult> alert = Show(new OrbLogo(null), 1, OrbPriority.Alert);
+
+        PlayUntil(() =>
+        {
+            OrbPose pose = _played[^1].Pose;
+            bool shows = pose.Figure == cut || (pose.Previous is { } before && before.Figure == cut);
+            OrbFigureTests.Released(cut).Should().Be(!shows, "a figure is released exactly when no pose shows it");
+            return !shows;
+        });
+
+        (await normal).End.Should().Be(OrbShowingEnd.Interrupted);
+        OrbFigure cutIn = _played[^1].Pose.Figure!;
+        OrbFigureTests.Released(cutIn).Should().BeFalse("the showing on the orb keeps its figure");
+        PlayFor(4);
+        (await alert).End.Should().Be(OrbShowingEnd.Shown);
+        OrbFigureTests.Released(cutIn).Should().BeTrue("released once its release has reached the ring");
+    }
+
+    [Fact]
+    public async Task AShowingCancelledWhileShown_HasItsFigureDisposedOnceItsReleaseHasReachedTheRing()
+    {
+        using var cancel = new CancellationTokenSource();
+        await Boot();
+        Task<OrbShowingResult> shown = Show(new OrbLogo("logo.json"), 30, OrbPriority.Normal, cancel.Token);
+        PlayUntil(() => Clip(_played[^1]) == OrbClip.Hold);
+        OrbFigure figure = _played[^1].Pose.Figure!;
+
+        await cancel.CancelAsync();
+        PlayUntil(() => _played[^1].Pose.Figure == null);
+
+        (await shown).End.Should().Be(OrbShowingEnd.Cancelled);
+        _played.Where(played => Clip(played) == OrbClip.Release).Should().OnlyContain(played => played.Pose.Figure == figure, "it releases from its figure");
+        OrbFigureTests.Released(figure).Should().BeTrue("the first frame that no longer shows it disposes it");
+    }
+
+    [Fact]
+    public async Task AtTheJittersHandOff_TheBootShowsFigureIsDisposedOnTheHandOffFrame_NeverBefore()
+    {
+        Task<OrbShowingResult> waiting = Show(new OrbLogo("logo.json"), 1, OrbPriority.Normal);
+        _ = Start();
+        OrbFigure boot = _boot!.Figure!;
+
+        PlayUntil(() =>
+        {
+            bool handed = Clip(_played[^1]) == OrbClip.JitterToFigure;
+            OrbFigureTests.Released(boot).Should().Be(handed, "the boot show's figure is shown up to the hand-off and released on its frame");
+            return handed;
+        });
+
+        _played[^1].Pose.Figure.Should().NotBe(boot);
+        _played[^1].Pose.Previous.Should().BeNull("the jitter turns straight into the showing, the boot figure no longer shown");
+        PlayFor(4);
+        (await waiting).End.Should().Be(OrbShowingEnd.Shown);
+    }
+
+    [Fact]
+    public void ABootShowingReplaced_HasItsFigureDisposed_AndTheNewOneIsTheStacksUntilTaken()
+    {
+        using var stack = new OrbStack();
+        OrbFigure first = OrbFigures.Of(BootLogo.Content(null, null));
+        OrbFigure second = OrbFigures.Of(BootLogo.Content("logo.json", null));
+
+        stack.Boot(first, BootLogo.Content(null, null));
+        stack.Boot(second, BootLogo.Content("logo.json", null));
+
+        OrbFigureTests.Released(first).Should().BeTrue("the stack owned it, and nothing will take it now");
+        OrbFigureTests.Released(second).Should().BeFalse();
+        OrbShowing taken = stack.TakeBoot();
+        using OrbFigure kept = taken.Figure!;
+        kept.Should().BeSameAs(second);
+    }
+
+    [Fact]
+    public void AShowingAddedOnceTheStackIsDisposed_HasItsFigureDisposedAtOnce()
+    {
+        var stack = new OrbStack();
+        stack.Dispose();
+        OrbFigure figure = OrbFigures.Of(new OrbLogo(null));
+
+        stack.Add(OrbShowing.Create(stack.Ask(), new OrbShowRequest(new OrbLogo(null), TimeSpan.FromSeconds(1), OrbPriority.Normal), figure), CancellationToken.None);
+
+        OrbFigureTests.Released(figure).Should().BeTrue("nothing will play it once the run has shut down");
+        stack.Take().Should().BeNull();
+    }
+
+    [Fact]
+    public void AFigureWhoseHandOverFails_IsDisposedAsItFails()
+    {
+        // Each is also the test's own, so it is released even should the hand-over not release it.
+        using OrbFigure toShowing = OrbFigure.CreateAaie();
+        try
+        {
+            _ = OrbShowing.Create(1, null!, toShowing);
+        }
+        catch (ArgumentNullException)
+        {
+            OrbFigureTests.Released(toShowing).Should().BeTrue("no showing holds it");
+        }
+
+        using var stack = new OrbStack();
+        using OrbFigure toBoot = OrbFigure.CreateAaie();
+        try
+        {
+            stack.Boot(toBoot, null!);
+        }
+        catch (ArgumentNullException)
+        {
+            OrbFigureTests.Released(toBoot).Should().BeTrue("it never went on the stack");
+        }
+
+        OrbFigure toStage = OrbFigure.CreateAaie();
+        OrbShowing boot = OrbShowing.Create(2, new OrbShowRequest(BootLogo.Content(null, null), TimeSpan.Zero, OrbPriority.Boot), toStage);
+        try
+        {
+            using OrbStage never = OrbStage.Create(null!, boot);
+        }
+        catch (ArgumentNullException)
+        {
+            OrbFigureTests.Released(toStage).Should().BeTrue("no stage was made to own it");
+        }
+
+        _console.Output.Should().NotContain("state=forming", "the stage refused before the boot showing formed");
+        OrbFigureTests.Released(toShowing).Should().BeTrue("each hand-over above failed, and released its figure as it did");
+        OrbFigureTests.Released(toBoot).Should().BeTrue();
+        OrbFigureTests.Released(toStage).Should().BeTrue();
+    }
+
+    [Fact]
+    public void DisposingTheDesktopsRegisteredServices_DisposesItsOrbStack_AndEveryFigureStillOnIt()
+    {
+        OrbFigure boot = OrbFigures.Of(BootLogo.Content(null, null));
+        OrbFigure waiting = OrbFigures.Of(new OrbLogo(null));
+        TestLayer desktop = TestLookup.Begin(Unfaked.Production).Register(Denice.Desktop.Registration.Register);
+        try
+        {
+            OrbStack stack = ServiceLookup.Get<OrbStack>();
+            stack.Boot(boot, BootLogo.Content(null, null));
+            stack.Add(OrbShowing.Create(stack.Ask(), new OrbShowRequest(new OrbLogo(null), TimeSpan.FromSeconds(1), OrbPriority.Normal), waiting), CancellationToken.None);
+        }
+        finally
+        {
+            desktop.Dispose();
+        }
+
+        OrbFigureTests.Released(boot).Should().BeTrue("the lookup disposes the registered stack at shutdown, and the stack its boot showing's figure");
+        OrbFigureTests.Released(waiting).Should().BeTrue("and every showing's figure still waiting");
     }
 
     [Fact]
@@ -572,6 +753,24 @@ public sealed class OrbStageTests : IDisposable
     ];
 
     private sealed record Played(double Seconds, OrbPose Pose);
+
+    /// <summary>The test's console, each line it writes also handed to the test's hook, when it has set one, as it is written.</summary>
+    private sealed class HookedConsole(IConsole console, Func<Action<string>?> hook) : IConsole
+    {
+        public void Write(string text) => console.Write(text);
+
+        public void WriteLine(string text)
+        {
+            console.WriteLine(text);
+            hook()?.Invoke(text);
+        }
+
+        public void ErrorWrite(string text) => console.ErrorWrite(text);
+
+        public void ErrorWriteLine(string text) => console.ErrorWriteLine(text);
+
+        public Task<string> ReadToEndAsync(CancellationToken ct) => console.ReadToEndAsync(ct);
+    }
 
     private sealed record Steps(double Farthest, double Morph, double Change);
 }

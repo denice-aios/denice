@@ -133,11 +133,20 @@ internal sealed class OrbStage : IDisposable
     /// <returns>The stage, before its first frame.</returns>
     internal static OrbStage Create(BootShow show, OrbShowing boot, OrbMotion motion)
     {
-        ArgumentNullException.ThrowIfNull(show);
         ArgumentNullException.ThrowIfNull(boot);
-        ArgumentNullException.ThrowIfNull(motion);
-        boot.Note("forming");
-        return new OrbStage(show, boot, motion);
+        try
+        {
+            ArgumentNullException.ThrowIfNull(show);
+            ArgumentNullException.ThrowIfNull(motion);
+            boot.Note("forming");
+            return new OrbStage(show, boot, motion);
+        }
+        catch
+        {
+            // No stage was made to own it, so the boot showing's figure is disposed here.
+            boot.Figure?.Dispose();
+            throw;
+        }
     }
 
     /// <summary>Follows the OS Reduce Motion setting once the boot show has finished: off plays the faster mode.</summary>
@@ -365,10 +374,9 @@ internal sealed class OrbStage : IDisposable
         if (_graph.TryFindEdge(OrbClip.Gather, at, out int edge))
         {
             _edge = edge;
-            if (shared && !changing && stack.NextPriority() > _current!.Priority)
+            if (shared && !changing)
             {
-                Leave(OrbShowingEnd.Interrupted, "a higher priority cut in");
-                ChangeTo(stack.Take()!);
+                _ = CutIn(stack);
             }
 
             return;
@@ -413,9 +421,9 @@ internal sealed class OrbStage : IDisposable
         {
             End(at, OrbShowingEnd.Cancelled, "cancelled by its caller", stack);
         }
-        else if (stack.NextPriority() > current.Priority)
+        else if (CutIn(stack))
         {
-            End(at, OrbShowingEnd.Interrupted, "a higher priority cut in", stack);
+            return;
         }
         else if (flips && double.IsNaN(_flipFrom) && held >= ((current.Request.Hold.TotalSeconds - OrbShowingBeats.FlipSeconds) / 2) - Tick)
         {
@@ -478,6 +486,24 @@ internal sealed class OrbStage : IDisposable
         StartClip();
         _current = null;
         _figure = null;
+    }
+
+    /// <summary>
+    /// A higher priority waiting cuts in: taken first (<see cref="OrbStack.TakeAbove"/>), so the showing on the orb leaves,
+    /// Interrupted, only for a showing actually taken, and one changes straight into the other. A cut-in cancelled before it
+    /// is taken cuts nothing.
+    /// </summary>
+    /// <returns><see langword="true"/> when one cut in.</returns>
+    private bool CutIn(OrbStack stack)
+    {
+        if (stack.TakeAbove(_current!.Priority) is not { } next)
+        {
+            return false;
+        }
+
+        Leave(OrbShowingEnd.Interrupted, "a higher priority cut in");
+        ChangeTo(next);
+        return true;
     }
 
     /// <summary>The showing on the orb is leaving: its hold is over, and it is let go once the orb no longer shows it.</summary>

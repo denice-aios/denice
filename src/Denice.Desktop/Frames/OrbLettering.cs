@@ -42,9 +42,12 @@ internal static class OrbLettering
         using var reading = new SKFont(OrbFonts.Face(font, weight), ReadSize);
         Check(text, font, reading);
         var letters = new List<(Rune Letter, SKPath Outline)>();
+        var shapes = new List<ShapeObject>();
         try
         {
-            return Written(text, reading, letters, light);
+            Written(text, reading, letters);
+            Fitted(letters, light, shapes);
+            return shapes;
         }
         finally
         {
@@ -56,8 +59,43 @@ internal static class OrbLettering
         }
     }
 
-    /// <summary>Reads each letter's outline into the list, which its caller releases, and returns the letters' shapes.</summary>
-    private static ShapeObject[] Written(string text, SKFont reading, List<(Rune Letter, SKPath Outline)> letters, SKColor light)
+    /// <summary>
+    /// Fits the letters across the figure, its longer side -1..1, y up, each a shape given its depth, adding each shape to
+    /// the list as it is made. Should one fail, every shape in the list is disposed before the failure goes on, so none
+    /// made before it is left undisposed.
+    /// </summary>
+    /// <param name="letters">Each letter and its outline, centred; the outlines are transformed into the figure's units.</param>
+    /// <param name="light">The letters' light in the orb.</param>
+    /// <param name="shapes">Where each letter's shape is added, which its caller owns once this returns.</param>
+    internal static void Fitted(List<(Rune Letter, SKPath Outline)> letters, SKColor light, List<ShapeObject> shapes)
+    {
+        ArgumentNullException.ThrowIfNull(letters);
+        ArgumentNullException.ThrowIfNull(shapes);
+        SKRect all = letters.Select(letter => letter.Outline.Bounds).Aggregate(SKRect.Union);
+        float scale = 2 / Math.Max(all.Width, all.Height);
+        SKMatrix fit = SKMatrix.CreateTranslation(-all.MidX, -all.MidY).PostConcat(SKMatrix.CreateScale(scale, -scale));
+        var material = new ShapeMaterial(ShapeMaterialKind.Solid, light, 1);
+        try
+        {
+            foreach ((Rune letter, SKPath outline) in letters)
+            {
+                outline.Transform(fit);
+                shapes.Add(new ShapeObject(letter.ToString(), ShapeBase.Symbol(outline), ShapeDepth.Extrude(Depth), material, ShapePlacement.Centred(1), ShapeFacing.Space, ShapeMoves.None));
+            }
+        }
+        catch
+        {
+            foreach (ShapeObject shape in shapes)
+            {
+                shape.Dispose();
+            }
+
+            throw;
+        }
+    }
+
+    /// <summary>Reads each letter's outline into the list, which its caller releases, each line centred.</summary>
+    private static void Written(string text, SKFont reading, List<(Rune Letter, SKPath Outline)> letters)
     {
         string[] lines = text.Split('\n');
         for (int line = 0; line < lines.Length; line++)
@@ -82,8 +120,6 @@ internal static class OrbLettering
 
             Centre(letters, first);
         }
-
-        return Fitted(letters, light);
     }
 
     /// <summary>Checks that the text can be written in the font, refusing it with the reason otherwise.</summary>
@@ -159,22 +195,5 @@ internal static class OrbLettering
         {
             outline.Transform(SKMatrix.CreateTranslation(-line.MidX, 0));
         }
-    }
-
-    /// <summary>The letters fitted across the figure, its longer side -1..1, y up, each a shape given its depth.</summary>
-    private static ShapeObject[] Fitted(List<(Rune Letter, SKPath Outline)> letters, SKColor light)
-    {
-        SKRect all = letters.Select(letter => letter.Outline.Bounds).Aggregate(SKRect.Union);
-        float scale = 2 / Math.Max(all.Width, all.Height);
-        SKMatrix fit = SKMatrix.CreateTranslation(-all.MidX, -all.MidY).PostConcat(SKMatrix.CreateScale(scale, -scale));
-        var material = new ShapeMaterial(ShapeMaterialKind.Solid, light, 1);
-        return
-        [
-            .. letters.Select(letter =>
-            {
-                letter.Outline.Transform(fit);
-                return new ShapeObject(letter.Letter.ToString(), ShapeBase.Symbol(letter.Outline), ShapeDepth.Extrude(Depth), material, ShapePlacement.Centred(1), ShapeFacing.Space, ShapeMoves.None);
-            }),
-        ];
     }
 }

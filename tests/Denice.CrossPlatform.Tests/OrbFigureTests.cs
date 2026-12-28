@@ -271,6 +271,47 @@ public sealed class OrbFigureTests
         Released(back).Should().BeFalse("the logo flipped into keeps its own coin");
     }
 
+    [Fact]
+    public void AFlip_ReadsEachLogosFileOnce_ForBothItsPointsAndItsMarkOnTheCoin()
+    {
+        var reads = new Dictionary<string, int>(StringComparer.Ordinal);
+        byte[] coin = BootAssets.Read(BootAssets.Coin);
+        using TestLayer t = TestLookup.Begin(Unfaked.Production).Use(FigureFiles.Counting(reads, ("front.json", coin), ("back.json", coin)));
+
+        using OrbFigure flip = OrbFigures.Of(new OrbLogoFlip(new OrbLogo("front.json"), new OrbLogo("back.json")));
+
+        flip.Back.Should().NotBeNull();
+        reads.Should().BeEquivalentTo(new Dictionary<string, int>(StringComparer.Ordinal) { ["front.json"] = 1, ["back.json"] = 1 });
+    }
+
+    [Fact]
+    public void ALetterThatCannotBeMade_DisposesEveryLetterMadeBeforeIt_AsTheFailureGoesOn()
+    {
+        using var font = new SKFont(OrbFonts.Face(OrbFont.NotoSans, OrbWeight.Regular), 100);
+        var letters = new List<(Rune Letter, SKPath Outline)>
+        {
+            (new Rune('A'), font.GetGlyphPath(font.GetGlyph('A'))!),
+            (new Rune('B'), font.GetGlyphPath(font.GetGlyph('B'))!),
+            (new Rune('C'), new SKPath()),
+        };
+        var shapes = new List<ShapeObject>();
+        try
+        {
+            Action fit = () => OrbLettering.Fitted(letters, SKColors.White, shapes);
+
+            fit.Should().ThrowExactly<InvalidDataException>().WithMessage("A shape's curves have no contour.", "ShapeBase's constructor refuses an empty outline for the third letter");
+            shapes.Should().HaveCount(2, "the letters before it were made");
+            shapes.Select(shape => shape.Base.Curves!.Handle).Should().OnlyContain(handle => handle == IntPtr.Zero, "each was disposed as the failure went on");
+        }
+        finally
+        {
+            foreach ((_, SKPath outline) in letters)
+            {
+                outline.Dispose();
+            }
+        }
+    }
+
     /// <summary>Gets a value indicating whether every curve of a figure's coin has been released: its coin disposed.</summary>
     /// <param name="figure">A figure with a coin.</param>
     /// <returns><see langword="true"/> once its coin's every part's curves are released.</returns>
@@ -291,11 +332,7 @@ public sealed class OrbFigureTests
 
     /// <summary>Gets the traced AAIE mark's points, which every AAIE figure shares.</summary>
     /// <returns>The points.</returns>
-    internal static OrbFigure.Side AaieFront()
-    {
-        using OrbFigure aaie = OrbFigure.CreateAaie();
-        return aaie.Front;
-    }
+    internal static OrbFigure.Side AaieFront() => OrbFigure.Aaie;
 
     private static float Stem(SKFont font)
     {

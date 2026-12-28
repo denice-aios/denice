@@ -164,44 +164,52 @@ internal sealed class OrbScene : IDisposable
 
     private OrbScene([Owned] SKImage sprite, [Owned] OrbFigure mark, OrbMotion motion, int workers)
     {
-        _sprite = sprite;
-        _mark = mark;
-        _motion = motion;
-        _map = OrbCrustMap.Create(Blue);
-        _fogField = OrbRigField.Create(motion.Core, OrbParticles.CrustRadius + 2);
-        _shellField = OrbRigField.Create(motion.Shell, OrbParticles.CrustRadius + 2);
-        _shellDisplacement = new double[motion.Shell.ControlRest.Length];
-        _heart = new ShapeObject("feeding-heart", ShapeBase.Point(), ShapeDepth.None, new ShapeMaterial(ShapeMaterialKind.Glow, CoreLight, HeartGlow), ShapePlacement.Centred((float)HeartReach), ShapeFacing.Viewer, ShapeMoves.None);
-        _particles = OrbParticles.Create();
-        _crust = OrbCrust.Create(_particles);
-        _fog = OrbFog.Create(motion);
-        _graph = motion.Graph;
-        _opening = motion.Opening;
-        _body = OrbBody.Create(_particles, motion);
+        try
+        {
+            _sprite = sprite;
+            _mark = mark;
+            _motion = motion;
+            _map = OrbCrustMap.Create(Blue);
+            _fogField = OrbRigField.Create(motion.Core, OrbParticles.CrustRadius + 2);
+            _shellField = OrbRigField.Create(motion.Shell, OrbParticles.CrustRadius + 2);
+            _shellDisplacement = new double[motion.Shell.ControlRest.Length];
+            _heart = new ShapeObject("feeding-heart", ShapeBase.Point(), ShapeDepth.None, new ShapeMaterial(ShapeMaterialKind.Glow, CoreLight, HeartGlow), ShapePlacement.Centred((float)HeartReach), ShapeFacing.Viewer, ShapeMoves.None);
+            _particles = OrbParticles.Create();
+            _crust = OrbCrust.Create(_particles);
+            _fog = OrbFog.Create(motion);
+            _graph = motion.Graph;
+            _opening = motion.Opening;
+            _body = OrbBody.Create(_particles, motion);
 
-        // Room for each line and ribbon broken into pieces by a Degraded jerk's slices.
-        _lines = OrbLines.Create(_particles.CrustLinks.Length / 2 * Broken);
-        _ribbons = OrbLines.Create(_fog.MostAlive * Broken, OrbFog.Places);
-        _shapeLines = OrbLines.Create(ShapeStrips, ShapePlaces);
-        _painter = new ShapePainter(_shapeLines);
-        int places = ((_fog.MostAlive * OrbFog.Places) + Vector<float>.Count - 1) / Vector<float>.Count * Vector<float>.Count;
-        _fogX = new float[places];
-        _fogY = new float[places];
-        _fogZ = new float[places];
-        _fogWidth = new float[places];
-        _fogPlaceX = new float[places];
-        _fogPlaceY = new float[places];
-        _fogFront = new float[places];
-        _fogNear = new float[places];
-        _fogPlaces = new FogPlaces(_fogX, _fogY, _fogZ, _fogWidth, _fogPlaceX, _fogPlaceY, _fogFront, _fogNear);
-        _workers = OrbWorkers.Create(workers);
-        int linksEach = ((_particles.CrustLinks.Length / 2) + workers - 1) / workers;
-        _shares = [.. Enumerable.Range(0, workers).Select(_ => workers > 1
-            ? new WorkShare(OrbStrips.Create(OrbFog.Places, (_fog.MostAlive / workers) + Vector<float>.Count), OrbStrips.Create(2, linksEach * Broken))
-            : new WorkShare(null, null))];
-        _sharedPart = SharedPart;
-        Array.Fill(_crustRects, SKRect.Create(DotAt, 0, DotSize, DotSize));
-        Array.Fill(_coreRects, SKRect.Create(SpriteSize, SpriteSize));
+            // Room for each line and ribbon broken into pieces by a Degraded jerk's slices.
+            _lines = OrbLines.Create(_particles.CrustLinks.Length / 2 * Broken);
+            _ribbons = OrbLines.Create(_fog.MostAlive * Broken, OrbFog.Places);
+            _shapeLines = OrbLines.Create(ShapeStrips, ShapePlaces);
+            _painter = new ShapePainter(_shapeLines);
+            int places = ((_fog.MostAlive * OrbFog.Places) + Vector<float>.Count - 1) / Vector<float>.Count * Vector<float>.Count;
+            _fogX = new float[places];
+            _fogY = new float[places];
+            _fogZ = new float[places];
+            _fogWidth = new float[places];
+            _fogPlaceX = new float[places];
+            _fogPlaceY = new float[places];
+            _fogFront = new float[places];
+            _fogNear = new float[places];
+            _fogPlaces = new FogPlaces(_fogX, _fogY, _fogZ, _fogWidth, _fogPlaceX, _fogPlaceY, _fogFront, _fogNear);
+            _workers = OrbWorkers.Create(workers);
+            int linksEach = ((_particles.CrustLinks.Length / 2) + workers - 1) / workers;
+            _shares = [.. Enumerable.Range(0, workers).Select(_ => workers > 1
+                ? new WorkShare(OrbStrips.Create(OrbFog.Places, (_fog.MostAlive / workers) + Vector<float>.Count), OrbStrips.Create(2, linksEach * Broken))
+                : new WorkShare(null, null))];
+            _sharedPart = SharedPart;
+            Array.Fill(_crustRects, SKRect.Create(DotAt, 0, DotSize, DotSize));
+            Array.Fill(_coreRects, SKRect.Create(SpriteSize, SpriteSize));
+        }
+        catch
+        {
+            Unmade(sprite, mark);
+            throw;
+        }
     }
 
     /// <summary>Gets the sine of the half angle the fitted sphere fills.</summary>
@@ -579,6 +587,19 @@ internal sealed class OrbScene : IDisposable
         core.BlendMode = SKBlendMode.SrcOver;
         core.Color = Lit(CoreLight, light);
         canvas.DrawCircle(centre.Point, radius, core);
+    }
+
+    /// <summary>
+    /// The constructor failed, so no scene owns what it took or had made: each is released here, the last made first.
+    /// </summary>
+    private void Unmade([Owned] SKImage sprite, [Owned] OrbFigure mark)
+    {
+        _workers?.Dispose();
+        _painter?.Dispose();
+        _heart?.Dispose();
+        _map?.Dispose();
+        mark.Dispose();
+        sprite.Dispose();
     }
 
     /// <summary>

@@ -11,15 +11,31 @@ namespace Denice.CrossPlatform.Tests;
 public sealed class FigureFiles : IFileReader
 {
     private readonly Dictionary<string, byte[]> _files;
+    private readonly Dictionary<string, int>? _reads;
 
-    private FigureFiles(Dictionary<string, byte[]> files) => _files = files;
+    private FigureFiles(Dictionary<string, byte[]> files, Dictionary<string, int>? reads)
+    {
+        _files = files;
+        _reads = reads;
+    }
 
     /// <inheritdoc />
     public bool Exists(string path) => _files.ContainsKey(Path.GetFileName(path));
 
     /// <inheritdoc />
-    public byte[] ReadAllBytes(string path) =>
-        _files.TryGetValue(Path.GetFileName(path), out byte[]? bytes) ? bytes : throw new FileNotFoundException($"No test file {path}.", path);
+    public byte[] ReadAllBytes(string path)
+    {
+        string name = Path.GetFileName(path);
+        if (_reads is not null)
+        {
+            lock (_reads)
+            {
+                _reads[name] = _reads.GetValueOrDefault(name) + 1;
+            }
+        }
+
+        return _files.TryGetValue(name, out byte[]? bytes) ? bytes : throw new FileNotFoundException($"No test file {path}.", path);
+    }
 
     /// <inheritdoc />
     public Task<byte[]> ReadAllBytesAsync(string path, CancellationToken ct) => Task.FromResult(ReadAllBytes(path));
@@ -39,7 +55,15 @@ public sealed class FigureFiles : IFileReader
     /// <summary>Creates the files, each its name and bytes.</summary>
     /// <param name="files">The files.</param>
     /// <returns>The reader.</returns>
-    internal static IFileReader Of(params (string Name, byte[] Bytes)[] files)
+    internal static IFileReader Of(params (string Name, byte[] Bytes)[] files) => new FigureFiles(Named(files), reads: null);
+
+    /// <summary>Creates the files, each its name and bytes, counting each read of a file by its name.</summary>
+    /// <param name="reads">Where each file's reads are counted, by its name.</param>
+    /// <param name="files">The files.</param>
+    /// <returns>The reader.</returns>
+    internal static IFileReader Counting(Dictionary<string, int> reads, params (string Name, byte[] Bytes)[] files) => new FigureFiles(Named(files), reads);
+
+    private static Dictionary<string, byte[]> Named((string Name, byte[] Bytes)[] files)
     {
         var named = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         foreach ((string name, byte[] bytes) in files)
@@ -47,6 +71,6 @@ public sealed class FigureFiles : IFileReader
             named[name] = bytes;
         }
 
-        return new FigureFiles(named);
+        return named;
     }
 }

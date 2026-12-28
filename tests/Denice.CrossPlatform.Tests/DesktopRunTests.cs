@@ -648,6 +648,21 @@ public sealed class DesktopRunTests : IDisposable
     }
 
     [Fact]
+    public void WhenDrawingEnds_TheFramesDisposeTheOrbsStage_AndWithItTheBootShowsFigure()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        OrbFigure boot = OrbFigures.Of(BootLogo.Content(null, null));
+        ServiceLookup.Get<OrbStack>().Boot(boot, BootLogo.Content(null, null));
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        frames.Start(encoders: null);
+        OrbFigureTests.Released(boot).Should().BeFalse("the stage owns the boot show's figure while it plays");
+
+        frames.EndDrawing();
+
+        OrbFigureTests.Released(boot).Should().BeTrue("the frames dispose the stage after their last frame, and the stage what it holds");
+    }
+
+    [Fact]
     public void EachRenderedFrameIsSubmittedToTheEncoderAtItsSlotAndTheStatisticsKeepTheCounts()
     {
         using var host = FakeDesktopHost.Begin(_clock);

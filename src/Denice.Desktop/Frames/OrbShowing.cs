@@ -56,7 +56,13 @@ internal sealed class OrbShowing
     /// <returns>The showing.</returns>
     internal static OrbShowing Create(long id, OrbShowRequest request, [Owned] OrbFigure? figure)
     {
-        ArgumentNullException.ThrowIfNull(request);
+        if (request == null)
+        {
+            // No showing will hold it, so it is disposed here.
+            figure?.Dispose();
+            throw new ArgumentNullException(nameof(request));
+        }
+
         return new OrbShowing(id, request, figure);
     }
 

@@ -113,6 +113,29 @@ public sealed class OrbScriptTests : IDisposable
     }
 
     [Fact]
+    public async Task AStepWaitingOnAShowing_HearsBackWhenTheRunStops_AndItsShowingIsCancelled()
+    {
+        using var stop = new CancellationTokenSource();
+        CancellationToken showing = default;
+        var never = new TaskCompletionSource<OrbShowingResult>();
+        using TestLayer t = Layer(TestOrbDisplay.Answering(_asked, async (_, cancel) =>
+        {
+            showing = cancel;
+            await stop.CancelAsync().ConfigureAwait(false);
+            return await never.Task.ConfigureAwait(false);
+        }));
+        ScriptProgram program = ScriptEngine.Create().Load(TestScripts.Script("- call: { action: orb.logo, with: { seconds: 2 } }", "- end:"));
+
+        Task<RunSnapshot> run = Task.Run(() => program.Run(_log.Changed, stop.Token));
+        await ApplicationEndpointTests.Within(run);
+        RunSnapshot end = await run;
+
+        end.State.Should().Be(StepState.Stopped, "the step waits on the run's stop as well as the showing, as every script wait does");
+        showing.IsCancellationRequested.Should().BeTrue("the run's stop cancels the showing, which the orb then ends");
+        never.Task.IsCompleted.Should().BeFalse("the orb never answered");
+    }
+
+    [Fact]
     public void OrbClear_CancelsEveryShowingTheScriptAskedForThatHasNotEnded()
     {
         using TestLayer t = Layer(TestOrbDisplay.Showing(_asked));

@@ -107,13 +107,35 @@ internal sealed class OrbStack : IDisposable
         }
     }
 
+    /// <summary>
+    /// Makes the showing of a figure and puts it on the stack (<see cref="Add(OrbShowing, CancellationToken)"/>): the figure
+    /// goes with its showing, which the stack owns while it waits.
+    /// </summary>
+    /// <param name="id">The showing's number (<see cref="Ask"/>).</param>
+    /// <param name="request">What was asked.</param>
+    /// <param name="figure">The figure it shows, which the stack owns from the call.</param>
+    /// <param name="cancel">Cancels it: a waiting showing leaves the stack, one on the orb ends at the next shared keyframe.</param>
+    /// <returns>How the showing ends.</returns>
+    internal Task<OrbShowingResult> Add(long id, OrbShowRequest request, [Owned] OrbFigure figure, CancellationToken cancel)
+    {
+        OrbShowing showing = OrbShowing.Create(id, request, figure);
+        Add(showing, cancel);
+        return showing.Ended;
+    }
+
     /// <summary>Sets the boot show's logo: the first showing, which the run's frames take first. Called before the window opens.</summary>
     /// <param name="figure">The boot logo's figure: its logo flipping into the logo it flips to; the stack owns it until it is taken.</param>
     /// <param name="content">What the boot logo is, as asked.</param>
     internal void Boot([Owned] OrbFigure figure, OrbContent content)
     {
         ArgumentNullException.ThrowIfNull(figure);
-        ArgumentNullException.ThrowIfNull(content);
+        if (content == null)
+        {
+            // Never on the stack, so it is disposed here.
+            figure.Dispose();
+            throw new ArgumentNullException(nameof(content));
+        }
+
         OrbShowing boot = OrbShowing.Create(Ask(), new OrbShowRequest(content, TimeSpan.Zero, OrbPriority.Boot), figure);
         OrbShowing? replaced;
         lock (_gate)
@@ -140,28 +162,38 @@ internal sealed class OrbStack : IDisposable
         }
 
         OrbShowing boot = set ?? OrbShowing.Create(Ask(), new OrbShowRequest(BootLogo.Content(null, null), TimeSpan.Zero, OrbPriority.Boot), OrbFigures.Of(BootLogo.Content(null, null)));
-
-        boot.Note("queued");
-        return boot;
-    }
-
-    /// <summary>Gets the priority of the first showing waiting, without taking it.</summary>
-    /// <returns>The priority, or <see langword="null"/> when none waits.</returns>
-    internal OrbPriority? NextPriority()
-    {
-        lock (_gate)
+        try
         {
-            return _waiting.Count > 0 ? _waiting[0].Priority : null;
+            boot.Note("queued");
         }
+        catch
+        {
+            // Off the stack and never handed over, so its figure is disposed here.
+            boot.Figure?.Dispose();
+            throw;
+        }
+
+        return boot;
     }
 
     /// <summary>Takes the first showing waiting: the highest priority's oldest. Its figure is the taker's.</summary>
     /// <returns>The showing, or <see langword="null"/> when none waits.</returns>
-    internal OrbShowing? Take()
+    internal OrbShowing? Take() => TakeFirst(above: null);
+
+    /// <summary>
+    /// Takes the first showing waiting when its priority is higher than a showing's on the orb, so it cuts in: looked at and
+    /// taken under one lock, so a cut-in cancelled meanwhile is never half taken. Its figure is the taker's.
+    /// </summary>
+    /// <param name="priority">The priority of the showing on the orb.</param>
+    /// <returns>The showing, or <see langword="null"/> when none higher waits.</returns>
+    internal OrbShowing? TakeAbove(OrbPriority priority) => TakeFirst(priority);
+
+    // The first showing waiting, taken when there is one above the priority given (any, when none is given).
+    private OrbShowing? TakeFirst(OrbPriority? above)
     {
         lock (_gate)
         {
-            if (_waiting.Count == 0)
+            if (_waiting.Count == 0 || _waiting[0].Priority <= above)
             {
                 return null;
             }

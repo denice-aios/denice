@@ -39,16 +39,7 @@ internal sealed class OrbDisplay : IOrbDisplay
         stack.Making();
         try
         {
-            OrbFigure? figure = Made(request.Content, out string? why);
-            if (figure == null)
-            {
-                return Refuse(id, request, why!);
-            }
-
-            // The figure goes with its showing to the stack, which owns it while it waits.
-            OrbShowing showing = OrbShowing.Create(id, request, figure);
-            stack.Add(showing, cancel);
-            return showing.Ended;
+            return Made(stack, id, request, cancel);
         }
         finally
         {
@@ -56,19 +47,12 @@ internal sealed class OrbDisplay : IOrbDisplay
         }
     }
 
-    // The showing's figure, its caller's; or null and why when it cannot be made.
-    private static OrbFigure? Made(OrbContent content, out string? why)
+    // Makes the showing's figure and puts it, with its showing, on the stack, which owns it from the call; or refuses the
+    // showing with why its figure cannot be made.
+    private static Task<OrbShowingResult> Made(OrbStack stack, long id, OrbShowRequest request, CancellationToken cancel)
     {
-        try
-        {
-            why = null;
-            return OrbFigures.Of(content);
-        }
-        catch (Exception error) when (error is ArgumentException or InvalidDataException or IOException or UnauthorizedAccessException)
-        {
-            why = error.Message;
-            return null;
-        }
+        OrbFigure? figure = OrbFigures.TryOf(request.Content, out string? why);
+        return figure == null ? Refuse(id, request, why!) : stack.Add(id, request, figure, cancel);
     }
 
     private static Task<OrbShowingResult> Refuse(long id, OrbShowRequest request, string reason) =>

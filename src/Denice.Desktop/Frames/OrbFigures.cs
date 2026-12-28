@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Globalization;
+using System.Numerics;
 using System.Text.Json;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
@@ -39,6 +40,27 @@ internal static class OrbFigures
         _ => throw new ArgumentException("The orb has no figure for this content.", nameof(content)),
     };
 
+    /// <summary>
+    /// Makes the figure for a showing's content, or says why it cannot be made: the content cannot be shown, or a file is not
+    /// what it should be, cannot be read or may not be read (<see cref="Of"/>).
+    /// </summary>
+    /// <param name="content">What the showing shows.</param>
+    /// <param name="why">Why it cannot be made, or <see langword="null"/> when it was.</param>
+    /// <returns>The figure, which its caller owns, or <see langword="null"/> when it cannot be made.</returns>
+    internal static OrbFigure? TryOf(OrbContent content, out string? why)
+    {
+        try
+        {
+            why = null;
+            return Of(content);
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            why = error.Message;
+            return null;
+        }
+    }
+
     /// <summary>Gets the word a showing's content is named by in the run's output: logo, flip, text or image.</summary>
     /// <param name="content">The content.</param>
     /// <returns>The word.</returns>
@@ -51,15 +73,13 @@ internal static class OrbFigures
         _ => "unknown",
     };
 
-    // A logo flipping into a second: each logo is made for its points alone and released, and the coin with both marks is
-    // read anew from both logos' data, so it shares no part with either logo's own coin.
+    // A logo flipping into a second: each logo's data is read once, and both its points and its marks on the new coin come
+    // from that one read; the coin with both marks shares no part with any other figure's coin.
     private static OrbFigure Flip(OrbLogoFlip flip)
     {
         ArgumentNullException.ThrowIfNull(flip);
-        using OrbFigure front = Logo(flip.Front);
-        using OrbFigure back = Logo(flip.Back);
-        OrbCoin coin = CoinData(flip.Front, frontData => CoinData(flip.Back, backData => OrbCoin.Flip(frontData, backData)));
-        return front.FlippingTo(back, coin);
+        return CoinData(flip.Front, front => CoinData(flip.Back, back =>
+            OrbFigure.Flipping(Face(flip.Front, front), Face(flip.Back, back), OrbCoin.Flip(front, back), OrbMotion.Stored.Core)));
     }
 
     // Reads a logo's coin data, its file's or the embedded AAIE coin's, as what it holds.
@@ -74,6 +94,19 @@ internal static class OrbFigures
         return read(data.RootElement);
     }
 
+    // A logo's points from its coin data: the AAIE mark's shared points, or those spread over the parts of a coin read from
+    // the data for them alone and released once spread.
+    private static OrbFigure.Side Face(OrbLogo logo, JsonElement data)
+    {
+        if (logo.File is not { } file)
+        {
+            return OrbFigure.Aaie;
+        }
+
+        using OrbCoin coin = OrbCoin.Read(data);
+        return OrbFigure.Side.Of(Points(coin, file), Matrix4x4.Identity, OrbMotion.Stored.Core);
+    }
+
     private static OrbFigure Logo(OrbLogo logo)
     {
         ArgumentNullException.ThrowIfNull(logo);
@@ -86,12 +119,7 @@ internal static class OrbFigures
         FigurePoint[] points;
         try
         {
-            if (coin.Parts.Count < 2)
-            {
-                throw new InvalidDataException($"The logo {file} has no parts on its coin's body.");
-            }
-
-            points = OrbOutlines.Sample([.. coin.Parts.Skip(1)], OrbParticles.CoreCount, sides: false, SpreadSeed);
+            points = Points(coin, file);
         }
         catch
         {
@@ -101,6 +129,12 @@ internal static class OrbFigures
 
         return OrbFigure.Create(points, coin, sways: false, OrbMotion.Stored.Core);
     }
+
+    // A logo's points, spread over its coin's marks: every part but the coin's body.
+    private static FigurePoint[] Points(OrbCoin coin, string file) =>
+        coin.Parts.Count < 2
+            ? throw new InvalidDataException($"The logo {file} has no parts on its coin's body.")
+            : OrbOutlines.Sample([.. coin.Parts.Skip(1)], OrbParticles.CoreCount, sides: false, SpreadSeed);
 
     private static OrbFigure Text(OrbText text)
     {

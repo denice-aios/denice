@@ -76,12 +76,14 @@ internal sealed class DesktopFrames
         _recording = recording;
         _statistics = statistics;
         _show = show;
-        _stage = OrbStage.Create(show, ServiceLookup.Get<OrbStack>().TakeBoot());
         _layout = layout;
         _fixed = composition;
         _window = window.PixelSize;
         _pixels = composition ?? _window;
         _points = composition ?? window.PointSize;
+
+        // Last, so nothing in the constructor can fail once the stage owns the boot showing's figure.
+        _stage = OrbStage.Create(show, ServiceLookup.Get<OrbStack>().TakeBoot());
     }
 
     /// <summary>Gets a value indicating whether a page frame has been imported.</summary>
