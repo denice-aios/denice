@@ -21,6 +21,7 @@ from pathlib import Path
 import tempfile
 import types
 import unittest
+import unittest.mock
 
 _spec = importlib.util.spec_from_file_location("ci_record", Path(__file__).resolve().parent / "ci-record.py")
 record = importlib.util.module_from_spec(_spec)
@@ -271,6 +272,113 @@ class Attempts(unittest.TestCase):
             code, out, err = newest(folder, "evidence-linux", 2, "--this-attempt")
             self.assertEqual((code, out), (1, ""))
             self.assertIn("holds no evidence-linux-2 uploaded by attempt 2", err)
+
+    def test_place_puts_a_lone_match_and_several_matches_each_in_a_folder_of_its_name(self):
+        """`ci-record.py place` after a pattern download: download-artifact extracts a lone match straight into its path
+        (as run 52233824026's ledger job got hardware-tests-linux-x64-1: hardware-tests-linux-x64.json at the root), and
+        several into one folder each; both end as <into>/<artifact>/. Other artifacts of the run that the pattern does
+        not match do not count."""
+        run = {"hardware-tests-linux-x64-1", "hardware-tests-win-x64-1", "hardware-tests-win-x64-2", "ci-plan-1",
+               "diagnostics-macos", "diagnostics-linux", "diagnostics-probe"}
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            lone = root / "downloads/hardware-tests-linux-x64"
+            lone.mkdir(parents=True)
+            (lone / "hardware-tests-linux-x64.json").write_text("{}")
+            several = root / "downloads/hardware-tests-win-x64"
+            for name in ("hardware-tests-win-x64-1", "hardware-tests-win-x64-2"):
+                (several / name).mkdir(parents=True)
+                (several / name / "hardware-tests-win-x64.json").write_text(name)
+            into = root / "inputs"
+            (into / "evidence-linux-1").mkdir(parents=True)
+            self.assertEqual(record.place(run, "hardware-tests-linux-x64-*", lone, into), [])
+            self.assertEqual(record.place(run, "hardware-tests-win-x64-*", several, into), [])
+            self.assertEqual(sorted(path.relative_to(into).as_posix() for path in into.rglob("*.json")),
+                             ["hardware-tests-linux-x64-1/hardware-tests-linux-x64.json",
+                              "hardware-tests-win-x64-1/hardware-tests-win-x64.json",
+                              "hardware-tests-win-x64-2/hardware-tests-win-x64.json"])
+            self.assertEqual((into / "hardware-tests-win-x64-2/hardware-tests-win-x64.json").read_text(),
+                             "hardware-tests-win-x64-2")
+            self.assertTrue((into / "evidence-linux-1").is_dir())
+            # A lone match whose own file the pattern matches (as the release job's hardware-tests-* matches
+            # hardware-tests-linux-x64-1's hardware-tests-linux-x64.json) is still that artifact's contents.
+            alone = root / "downloads/hardware-tests"
+            alone.mkdir(parents=True)
+            (alone / "hardware-tests-linux-x64.json").write_text("{}")
+            self.assertEqual(record.place({"hardware-tests-linux-x64-1", "ci-plan-1"}, "hardware-tests-*", alone,
+                                          root / "evidence"), [])
+            self.assertTrue((root / "evidence/hardware-tests-linux-x64-1/hardware-tests-linux-x64.json").is_file())
+            # A brace pattern matches its choices only: diagnostics-probe is not one of them.
+            diagnostics = root / "downloads/diagnostics"
+            for name in ("diagnostics-macos", "diagnostics-linux"):
+                (diagnostics / name).mkdir(parents=True)
+            self.assertEqual(record.place(run, "diagnostics-{macos,linux,windows}", diagnostics, root / "d"), [])
+            self.assertEqual(sorted(path.name for path in (root / "d").iterdir()), ["diagnostics-linux", "diagnostics-macos"])
+
+    def test_place_moves_nothing_when_nothing_was_downloaded(self):
+        """A missing or empty download (the step did not run, matched nothing or failed) is nothing to place, even when
+        the run holds artifacts the pattern matches: the reader of <into> names what it lacks."""
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            (root / "empty").mkdir()
+            for download in (root / "missing", root / "empty"):
+                self.assertEqual(record.place({"ci-plan-1"}, "ci-plan-*", download, root / "into"), [])
+                self.assertEqual(record.place(set(), "ci-plan-*", download, root / "into"), [])
+            self.assertFalse((root / "into").exists())
+
+    def test_place_names_a_download_that_does_not_fit_the_run_s_artifacts(self):
+        """A download whose contents do not fit the artifacts the pattern matches stays where it is, named: files with no
+        matching artifact; one artifact matched but the download holds a folder the pattern matches; several matched
+        but not one folder each; a folder already in <into>."""
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            download = root / "download"
+            (download / "ci-plan-1").mkdir(parents=True)
+            problems = record.place(set(), "ci-plan-*", download, root / "into")
+            self.assertEqual(len(problems), 1)
+            self.assertIn("the run holds no artifact matching ci-plan-*", problems[0])
+            problems = record.place({"ci-plan-2"}, "ci-plan-*", download, root / "into")
+            self.assertIn("not the contents of ci-plan-2, the one artifact matching ci-plan-*", problems[0])
+            (download / "plan.json").write_text("{}")
+            problems = record.place({"ci-plan-1", "ci-plan-2"}, "ci-plan-*", download, root / "into")
+            self.assertIn("not one folder for each artifact matching ci-plan-*: ci-plan-1, ci-plan-2", problems[0])
+            (download / "plan.json").unlink()
+            (root / "into/ci-plan-1").mkdir(parents=True)
+            (download / "ci-plan-2").mkdir()
+            problems = record.place({"ci-plan-1", "ci-plan-2"}, "ci-plan-*", download, root / "into")
+            self.assertIn("already exists", problems[0])
+            self.assertEqual(sorted(path.name for path in download.iterdir()), ["ci-plan-1", "ci-plan-2"])
+            self.assertEqual(list((root / "into/ci-plan-1").iterdir()), [])
+
+    def test_the_place_command_reads_the_run_s_artifacts_once_and_only_when_something_was_downloaded(self):
+        """`ci-record.py place`: run <id>'s live artifacts are read once for every download given, and not at all when
+        no download holds anything; GitHub not answering places nothing and exits 1."""
+        def place(api, *argv):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), unittest.mock.patch.dict(record.os.environ, {"GITHUB_REPOSITORY": "o/r"}), \
+                    unittest.mock.patch.object(record, "gh_api", api):
+                code = record.main(["place", "--run", "7", *argv])
+            return code, err.getvalue()
+        asked = []
+        def api(path):
+            asked.append(path)
+            return [{"artifacts": [{"name": "ci-plan-1", "expired": False}, {"name": "ci-plan-0", "expired": True}]}]
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            self.assertEqual(place(api, "--download", "ci-plan-*", str(root / "none"), str(root / "plans")), (0, ""))
+            self.assertEqual(asked, [])
+            (root / "plan").mkdir()
+            (root / "plan/plan.json").write_text("{}")
+            self.assertEqual(place(api, "--download", "ci-plan-*", str(root / "plan"), str(root / "plans"),
+                                   "--download", "coverage-json-*", str(root / "none"), str(root / "coverage")), (0, ""))
+            self.assertEqual(asked, ["repos/o/r/actions/runs/7/artifacts?per_page=100"])
+            self.assertTrue((root / "plans/ci-plan-1/plan.json").is_file())
+            (root / "again").mkdir()
+            (root / "again/plan.json").write_text("{}")
+            code, err = place(lambda path: None, "--download", "ci-plan-*", str(root / "again"), str(root / "plans2"))
+            self.assertEqual(code, 1)
+            self.assertIn("the artifacts of run 7 could not be read", err)
+            self.assertTrue((root / "again/plan.json").is_file())
 
     def test_a_rerun_reads_the_plan_of_the_attempt_that_planned(self):
         github = FakeGitHub({"ci-source", "ci-plan-1", "gate-1"})

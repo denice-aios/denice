@@ -1013,6 +1013,28 @@ class GatherTests(ArchiveTests):
         self.assertIn("differs from another tests-linux-x64.json already gathered", output)
         self.assertEqual(self.calls(), [])
 
+    def test_gather_takes_a_lone_match_loose_in_its_download_as_it_takes_it_in_its_own_folder(self):
+        """download-artifact extracts a pattern's lone match straight into the download path (the record job's
+        diagnostics-{macos,linux,windows} on a run with only Linux's recording, as run 52233824026), and several into
+        one folder each. gather names files by their own name, and only an attempt's <name>-<n> folder can be left
+        out, so a lone loose match gathers the same files as the same artifact in its folder."""
+        gathered = {}
+        for layout in ("loose", "folder"):
+            downloads = self.root / layout
+            diagnostics = downloads / "diagnostics" / ("diagnostics-linux" if layout == "folder" else "")
+            write_json(diagnostics / "diagnostics-linux.json", {"os": "linux"})
+            (diagnostics / "diagnostics-linux.mp4").write_bytes(b"video")
+            write_json(diagnostics / "001" / "diagnostics-linux.json", {"os": "linux", "script": 1})
+            write_json(downloads / "coverage" / "coverage-json-linux-x64" / "coverage-linux-x64.json", {"target": "linux-x64"})
+            target = self.root / f"results-{layout}"
+            code, output = self.archive("gather", "--from", str(downloads), "--to", str(target), "--attempt", "1")
+            self.assertEqual(code, 0, output)
+            gathered[layout] = {path.relative_to(target).as_posix(): path.read_bytes()
+                                for path in target.rglob("*") if path.is_file()}
+        self.assertEqual(sorted(gathered["loose"]), ["001/diagnostics-linux.json", "coverage-linux-x64.json",
+                                                    "diagnostics-linux.json"])
+        self.assertEqual(gathered["loose"], gathered["folder"])
+
     def test_gather_takes_each_per_attempt_artifacts_newest_upload_up_to_its_attempt(self):
         """Each attempt uploads a leg's evidence as <name>-<attempt> and the record job downloads every attempt's:
         gather takes a rerun leg's from the newest attempt up to its own, a leg not rerun from its earlier attempt, none

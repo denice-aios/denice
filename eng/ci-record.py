@@ -19,6 +19,7 @@ only when its job reports one. It publishes job and step names, results and time
     python3 -IB eng/ci-record.py --output <ci-record.json> [--results <folder>] [--hardware <folder>]
     python3 -IB eng/ci-record.py --output <ci-record-source.json> --parts run,source
     python3 -IB eng/ci-record.py newest (--folder <dir> | --run <id>) --prefix <name> --attempt <n> [--this-attempt]
+    python3 -IB eng/ci-record.py place --run <id> --download <pattern> <download folder> <into folder> [--download ...]
 
 --results names a folder holding this run's tests-<rid>.json, rust-tests-<rid>.json, coverage-<rid>.json,
 diagnostics-<os>.json and test-ledger.json files; each one present is listed in the record by file name.
@@ -39,9 +40,17 @@ artifact; it exits 1, saying so, when there is none. With --run it reads run <id
 $GITHUB_REPOSITORY (proofs.live_artifacts) in place of a folder, and exits 1 when GitHub does not answer: a proof save
 names the upload it records so (.github/actions/ci-proof-save attempt-artifacts). --this-attempt takes attempt <n>'s
 own <name>-<n> only, never an earlier attempt's.
+
+place puts each artifact a workflow step downloaded by pattern (actions/download-artifact) into a folder of its name
+under <into folder>, the one-folder-per-artifact layout that newest, entries_read, the ledger and the release record read
+by name. download-artifact gives that layout itself only when several artifacts match: it extracts a lone match straight
+into its path (src/download-artifact.ts at the pinned v8.0.2: `artifacts.length === 1`). Which of the two a download
+holds is read from run <id>'s live artifacts that the same pattern matches. It exits 1, naming each, when a download
+holds something else or GitHub does not answer; a download folder that is missing or empty is nothing to place.
 """
 import argparse
 from dataclasses import dataclass
+import fnmatch
 import functools
 import importlib
 import itertools
@@ -49,6 +58,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1052,10 +1062,77 @@ def newest_command(argv):
     return 0
 
 
+def pattern_globs(pattern):
+    """The fnmatch patterns a download-artifact pattern spells: each {a,b} choice written out (the one minimatch form
+    beside * that the workflow's patterns use), so the artifact names it matches can be read from the run's list."""
+    choice = re.search(r"\{([^{}]*)\}", pattern)
+    if choice is None:
+        return [pattern]
+    return [glob for option in choice[1].split(",")
+            for glob in pattern_globs(pattern[:choice.start()] + option + pattern[choice.end():])]
+
+
+def place(names, pattern, download, into):
+    """The problems with moving the pattern download in the folder `download` into `into`, one folder per artifact named
+    for it, moving it when there are none (the place command, the module's docstring). `names` are the run's artifacts:
+    those `pattern` matches say which layout download-artifact gave. One matched: the download is that artifact's
+    contents, unless it holds a folder the pattern matches (a file may: hardware-tests-* matches the one artifact's own
+    hardware-tests-linux-x64.json; a folder would be an artifact of the other layout). Several: the
+    download holds exactly one folder for each. A missing or empty download (the step did not run, matched nothing or
+    failed) places nothing: the step that reads `into` names what it lacks, as it does for a failed download."""
+    download, into = Path(download), Path(into)
+    entries = sorted(download.iterdir()) if download.is_dir() else []
+    if not entries:
+        return []
+    globs = pattern_globs(pattern)
+    matched = sorted(name for name in names if any(fnmatch.fnmatchcase(name, glob) for glob in globs))
+    held = ", ".join(entry.name for entry in entries)
+    if not matched:
+        return [f"{download} holds {held}, but the run holds no artifact matching {pattern}"]
+    if len(matched) == 1:
+        if any(entry.is_dir() and any(fnmatch.fnmatchcase(entry.name, glob) for glob in globs) for entry in entries):
+            return [f"{download} holds {held}, not the contents of {matched[0]}, the one artifact matching {pattern}"]
+        moves = [(download, into / matched[0])]
+    elif all(entry.is_dir() for entry in entries) and [entry.name for entry in entries] == matched:
+        moves = [(download / name, into / name) for name in matched]
+    else:
+        return [f"{download} holds {held}, not one folder for each artifact matching {pattern}: {', '.join(matched)}"]
+    taken = [str(target) for _, target in moves if target.exists()]
+    if taken:
+        return [f"{', '.join(taken)} already exists, so {download} was not placed"]
+    into.mkdir(parents=True, exist_ok=True)
+    for source, target in moves:
+        shutil.move(source, target)
+    return []
+
+
+def place_command(argv):
+    """The place command (the module's docstring): 0 when every download is placed, 1 naming each problem."""
+    parser = argparse.ArgumentParser(prog="ci-record.py place", description="put each artifact a step downloaded by "
+                                     "pattern into a folder of its name")
+    parser.add_argument("--run", required=True, help="the run of $GITHUB_REPOSITORY the downloads came from")
+    parser.add_argument("--download", nargs=3, action="append", required=True, metavar=("PATTERN", "FOLDER", "INTO"),
+                        help="the step's pattern, the path it downloaded into, and the folder to place each artifact in")
+    args = parser.parse_args(argv)
+    if not any(Path(folder).is_dir() and any(Path(folder).iterdir()) for _, folder, _ in args.download):
+        return 0
+    names = live_artifacts(os.environ["GITHUB_REPOSITORY"], args.run, gh_api)
+    if names is None:
+        print(f"ci-record: the artifacts of run {args.run} could not be read, so no download was placed",
+              file=sys.stderr)
+        return 1
+    problems = [problem for pattern, folder, into in args.download for problem in place(names, pattern, folder, into)]
+    for problem in problems:
+        print(f"ci-record: {problem}", file=sys.stderr)
+    return 1 if problems else 0
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
     if argv[:1] == ["newest"]:
         return newest_command(argv[1:])
+    if argv[:1] == ["place"]:
+        return place_command(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--output", required=True)
     parser.add_argument("--results")
