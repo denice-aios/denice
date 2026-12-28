@@ -88,7 +88,9 @@ class ReleaseGitHub(test_validate.FakeGitHub):
         key = (int(match[1]), int(match[2]))
         if key not in self.attempts:
             raise validate.Unreadable(f"could not read {what} from GitHub: gh: Not Found (HTTP 404)")
-        return {"id": key[0], "run_attempt": key[1], "head_sha": self.attempts[key], "status": "completed"}
+        return {"id": key[0], "run_attempt": key[1], "head_sha": self.attempts[key], "status": "completed",
+                "event": "push", "head_branch": "working", "repository": {"full_name": "denice-aios/denice"},
+                "path": ".github/workflows/ci.yml"}
 
     def artifact_members(self, artifact, wanted=lambda member: member.endswith((".json", ".txt"))):
         self.downloaded.append(artifact)

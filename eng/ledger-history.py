@@ -723,7 +723,8 @@ def gaps_of(walk, history):
 
 def provenance(run, repository, branch, workflow=CI_WORKFLOW, event="push"):
     """None when a run, as GitHub describes it (a run of its API, or an archived attempt.json), is a run of `workflow`
-    for `event` on `branch` in `repository`; otherwise why it is refused. A field missing is refused, never trusted. The
+    for `event` on `branch` in `repository`; otherwise why it is refused. `event` may instead be a tuple of the events
+    accepted, and `branch` None accepts any branch GitHub names. A field missing is refused, never trusted. The
     repository is GitHub's repository.full_name: a string in attempt.json, the repository object in the API's run."""
     if not isinstance(run, dict):
         return "it is not GitHub's description of a run"
@@ -732,10 +733,13 @@ def provenance(run, repository, branch, workflow=CI_WORKFLOW, event="push"):
         return f"it does not say its {', '.join(missing)}"
     owner = run["repository"]
     owner = owner.get("full_name") if isinstance(owner, dict) else owner
-    for name, have, want in (("event", run["event"], event), ("head_branch", run["head_branch"], branch),
-                             ("path", run["path"], workflow), ("repository", owner, repository)):
-        if have != want:
-            return f"its {name} is {have!r}, not {want!r}"
+    events = event if isinstance(event, tuple) else (event,)
+    for name, have, want in (("event", run["event"], events), ("head_branch", run["head_branch"], (branch,)),
+                             ("path", run["path"], (workflow,)), ("repository", owner, (repository,))):
+        if name == "head_branch" and branch is None:
+            continue
+        if have not in want:
+            return f"its {name} is {have!r}, not " + (repr(want[0]) if len(want) == 1 else f"one of {', '.join(want)}")
     return None
 
 

@@ -331,16 +331,28 @@ def certificate_entries(dist, findings):
     return found
 
 
+# The events whose runs of .github/workflows/ci.yml make the evidence a release reads: ci.yml's `on:` (a test holds the
+# two together), and this repository as GitHub names it.
+CI_EVENTS = ("push", "pull_request", "merge_group", "workflow_dispatch")
+REPOSITORY = "/".join(validate.REPOSITORY)
+
+
 class Provenance:
     """Who produced each artifact the release reads, checked before it is published ("Refuse unverifiable provenance";
     "require exact source build ... for reused evidence"): this run, or the run, attempt and commit the artifact's root
     origin.json names when it was restored from an earlier run (.github/actions/ci-proof-restore; read by
     eng/ledger-history.py read_origin). Each must name its run, attempt and full commit (verified_origin), and a
-    restored artifact's attempt must exist on GitHub and have run on that commit (its head_sha): one read of
-    actions/runs/<run>/attempts/<attempt> per distinct run and attempt. A refusal is a problem naming the file."""
+    restored artifact's attempt must exist on GitHub and have run on that commit: one read of
+    actions/runs/<run>/attempts/<attempt> per distinct run and attempt. A push (or any other event) ran on its head_sha.
+    A pull_request attempt runs on the merge GitHub made of its head into the base, which its origin names; GitHub's
+    head_sha is the pull request's head. That origin is accepted only as the merge that attempt tested (tested_merge):
+    the one commit GitHub resolved this repository's reusable workflows at for refs/pull/<n>/merge in that attempt, a
+    merge of exactly two parents whose second is the attempt's head_sha. A refusal is a problem naming the file. The
+    attempt's head (`heads`) is what a recording made by it names as its build (standalone_problems)."""
 
     def __init__(self, github, this_run, findings):
         self.github, self.this_run, self.findings, self.answers, self.uploaded = github, this_run, findings, {}, {}
+        self.commits, self.heads = {}, {}
 
     def newest(self, folder, artifact):
         """The folder under `folder` this attempt reads of an artifact each attempt uploads as <artifact>-<n> (the CI
@@ -369,6 +381,8 @@ class Provenance:
             raise validate.Unreadable(f"{folder}: {error}") from error
         if found is not None:
             self.check(verified, what)
+        else:
+            self.heads[(verified["run"], verified["attempt"], verified["sha"])] = verified["sha"]
         return verified, found is not None
 
     def check(self, found, what):
@@ -386,8 +400,91 @@ class Provenance:
                                           "producer cannot be verified.")
         elif not isinstance(answer, dict) or (answer.get("id"), answer.get("run_attempt")) != key:
             self.findings.problems.append(f"{named}, but GitHub's answer is for another run or attempt.")
+        elif (why := self.producer_refusal(answer)) is not None:
+            self.findings.problems.append(f"{named}, but {why}. Never publish evidence whose producer cannot be "
+                                          "verified.")
+        elif answer.get("event") == "pull_request":
+            if (why := self.tested_merge(answer, found["sha"])) is not None:
+                self.findings.problems.append(f"{named}, but that pull_request attempt of {answer.get('head_sha')} "
+                                              f"{why}. Never publish evidence whose producer cannot be verified.")
+            else:
+                self.heads[(*key, found["sha"])] = answer["head_sha"]
         elif answer.get("head_sha") != found["sha"]:
             self.findings.problems.append(f"{named}, but that attempt ran on {answer.get('head_sha')}.")
+        else:
+            self.heads[(*key, found["sha"])] = found["sha"]
+
+    @staticmethod
+    def producer_refusal(answer):
+        """None when GitHub's attempt `answer` is a run of this repository's CI workflow for one of the events CI runs on
+        (ledger-history provenance, any branch), with its head a full commit id; or why not."""
+        if (why := test_ledger.history.provenance(answer, REPOSITORY, None, event=CI_EVENTS)) is not None:
+            return f"GitHub's answer for that attempt is refused: {why}"
+        if not isinstance(answer.get("head_sha"), str) or not test_ledger.history.COMMIT.fullmatch(answer["head_sha"]):
+            return f"GitHub names its head {answer.get('head_sha')!r}, not a commit"
+        return None
+
+    def tested_merge(self, answer, sha):
+        """None when `sha` is the merge the pull_request attempt `answer` (GitHub's actions/runs/<run>/attempts/<n>)
+        tested, or why not. The origin of a pull_request attempt's results names the checkout, so it must be that merge
+        even when it names the pull request's head. GitHub's referenced_workflows says which: every entry from
+        refs/pull/<n>/merge must be a workflow of this repository resolved at one commit, the same pull request <n>
+        throughout, its path's @<commit> that commit, and that commit `sha` (an entry from another ref, such as
+        ci-prepare.yml@working, says nothing of the checkout). GitHub's git/commits/<sha> must be that commit, with
+        exactly two parents, each a commit, the second the attempt's head_sha. A different merge of the same head is
+        another commit, which the attempt does not name. A pull request from another repository (head_repository) is
+        refused."""
+        forked = answer.get("head_repository")
+        forked = forked.get("full_name") if isinstance(forked, dict) else None
+        if forked != REPOSITORY:
+            return f"comes from the repository {forked!r}, not {REPOSITORY}"
+        workflows = answer.get("referenced_workflows")
+        if workflows is not None and not isinstance(workflows, list):
+            return f"names its reusable workflows as {workflows!r}, not a list"
+        merges = []
+        for entry in workflows or []:
+            if not isinstance(entry, dict) or not isinstance(entry.get("ref"), str):
+                return f"names a reusable workflow without its ref: {entry!r}"
+            ref = entry["ref"]
+            match = re.fullmatch(r"refs/pull/([0-9]+)/merge", ref)
+            if match is None:
+                continue
+            path, named = entry.get("path"), entry.get("sha")
+            if not (isinstance(path, str) and isinstance(named, str) and test_ledger.history.COMMIT.fullmatch(named)
+                    and path.startswith(f"{REPOSITORY}/.github/workflows/") and path.endswith(f"@{named}")):
+                return f"names a workflow from {ref} that is not this repository's at one commit: {entry}"
+            merges.append((match[1], named))
+        if not merges:
+            return "names no merge it tested (no workflow of this repository from refs/pull/<n>/merge)"
+        if len(set(merges)) != 1:
+            return f"names more than one merge or pull request as tested: {sorted(set(merges))}"
+        merge = merges[0][1]
+        if merge != sha:
+            return f"tested {merge}, not {sha}"
+        if sha not in self.commits:
+            try:
+                self.commits[sha] = self.github.rest(f"git/commits/{sha}", f"commit {sha}")
+            except validate.Unreadable as error:
+                self.commits[sha] = error
+        commit = self.commits[sha]
+        if isinstance(commit, validate.Unreadable):
+            return f"tested {sha}, which cannot be read: {commit}"
+        if not isinstance(commit, dict) or commit.get("sha") != sha:
+            return f"tested {sha}, but GitHub's answer for it is for another commit"
+        parents = commit.get("parents")
+        listed = [parent.get("sha") if isinstance(parent, dict) else None for parent in parents] \
+            if isinstance(parents, list) else None
+        if (listed is None or len(listed) != 2
+                or not all(isinstance(parent, str) and test_ledger.history.COMMIT.fullmatch(parent) for parent in listed)
+                or listed[1] != answer["head_sha"]):
+            return f"tested {sha}, whose parents {parents!r} are not a base and the pull request's head"
+        return None
+
+    def head(self, source):
+        """The commit the build that made `source`'s artifacts was of: this run's commit for this run's own artifacts
+        (of, with no origin.json), the verified head_sha of the attempt a restored artifact's origin names, keyed by that
+        whole origin (check), or None when that origin was not verified."""
+        return self.heads.get((source["run"], source["attempt"], source["sha"]))
 
     def same_run(self, document, source, path):
         """Whether a results file or ledger names, in its own run block ({id, attempt}), the run and attempt its origin
@@ -674,7 +771,7 @@ def build_log(dist, diagnostics, plan, provenance, commit, findings):
         uid = required.get(os_name, (None, None))[0]
         source, why = recording_origin(diagnostics, f"diagnostics-{os_name}", uid, units.get(uid) or {}, plan, data,
                                        sidecar, provenance, findings)
-        why = why or standalone_problems(data, video, expected, commit, source)
+        why = why or standalone_problems(data, video, expected, commit, source, provenance.head(source))
         if why:
             findings.notes.append(f"{sidecar.name}: not published as this build's diagnostic, because {why}.")
             continue
@@ -728,12 +825,13 @@ def this_build_script(commit):
     return path, validate.git("rev-parse", f"{commit}:{path}", what=f"read the blob of {path} at {commit}").strip()
 
 
-def standalone_problems(sidecar, video, expected, commit, source):
+def standalone_problems(sidecar, video, expected, commit, source, built):
     """Why a recording is not a standalone diagnostic of the build that made it, or None when it is: its script names no
     Feature (features is []; a script that names one makes a pending Feature recording, never published by packaging),
     it is the script diagnostics/this-build names, as that script's blob at the release commit, its build is the commit
-    its origin names (`source`, recording_origin: the release commit, or the proof's for a restored copy), and the .mp4
-    beside the sidecar is the recording it names by SHA-256."""
+    its origin names (`source`, recording_origin: the release commit, or the proof's for a restored copy) was of
+    (`built`, Provenance.head: the attempt's verified head, which for a pull_request attempt is the pull request's head,
+    not the merge it tested), and the .mp4 beside the sidecar is the recording it names by SHA-256."""
     path, blob = expected
     if not isinstance(sidecar, dict):
         return "its sidecar is not a JSON object"
@@ -744,10 +842,14 @@ def standalone_problems(sidecar, video, expected, commit, source):
         return f"its script {sidecar.get('script')!r} is not {path}, the script {THIS_BUILD} names"
     if sidecar.get("script_blob") != blob:
         return f"its script's blob {sidecar.get('script_blob')!r} is not {path}'s at {commit} ({blob})"
-    if sidecar.get("head_sha") != source["sha"]:
+    if sidecar.get("checkout_sha") != source["sha"]:
+        return (f"its build checked out {sidecar.get('checkout_sha')!r}, not {source['sha']}, the commit its origin "
+                f"names")
+    if built is None or sidecar.get("head_sha") != built:
         made = ("this build's commit" if source["sha"] == commit
                 else f"the commit of run {source['run']} attempt {source['attempt']}, which it was restored from,")
-        return f"it is a recording of {sidecar.get('head_sha')!r}, not of {made} {source['sha']}"
+        return (f"it is a recording of {sidecar.get('head_sha')!r}, not of {made} "
+                f"{built if built is not None else source['sha'] + ' (an attempt GitHub did not verify)'}")
     if not video.is_file():
         return f"{video.name} is missing"
     if sidecar.get("recording_sha256") != file_sha256(video):
