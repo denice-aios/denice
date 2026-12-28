@@ -760,7 +760,7 @@ def linked_check_problems(present, work, sources):
 
 
 # Step 8's linked-check result, written beside test-ledger.json into the ledger job's test-ledger artifact whenever the
-# ledger is written (PROVISIONAL name and fields), so the gate lists it with the run's other failures (linked_status)
+# ledger is written (its name and fields approved with the linked-check gate reporting), so the gate lists it with the run's other failures (linked_status)
 # without running the check again and without changing the ledger's own format, which the release publishes:
 #   {"notes": [each REPORT ONLY line before enforcement starts],
 #    "problems": [each linked-check problem, as the ledger job fails on it] | null: no work-check record was read,
