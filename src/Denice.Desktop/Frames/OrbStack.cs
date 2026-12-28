@@ -40,8 +40,8 @@ internal sealed class OrbStack : IDisposable
     /// <inheritdoc />
     /// <remarks>
     /// At shutdown, once the run's frames have ended: every showing still waiting, and a boot showing set but never taken,
-    /// has its figure disposed; nothing plays them, as before. A showing put on the stack after this has its figure disposed
-    /// at once. Nothing is written: the run's output has ended.
+    /// has its figure disposed; nothing plays them, as before, and nothing is written. A showing put on the stack after this
+    /// has its figure disposed at once and ends Cancelled, as a showing cancelled while it waits does, so its caller hears back.
     /// </remarks>
     public void Dispose()
     {
@@ -94,8 +94,8 @@ internal sealed class OrbStack : IDisposable
 
         if (disposed)
         {
-            // Asked once the run has shut down: nothing will play it, as nothing played a showing left waiting.
-            showing.Figure?.Dispose();
+            // Asked once the run has shut down: nothing will play it, so it ends at once.
+            Drop(showing, "asked once the orb had shut down");
             return;
         }
 
@@ -188,6 +188,13 @@ internal sealed class OrbStack : IDisposable
     /// <returns>The showing, or <see langword="null"/> when none higher waits.</returns>
     internal OrbShowing? TakeAbove(OrbPriority priority) => TakeFirst(priority);
 
+    // A showing that leaves without being taken, so never drawn: its figure, the stack's, is released, and it ends Cancelled.
+    private static void Drop(OrbShowing showing, string reason)
+    {
+        showing.Figure?.Dispose();
+        showing.Finish(OrbShowingEnd.Cancelled, TimeSpan.Zero, reason);
+    }
+
     // The first showing waiting, taken when there is one above the priority given (any, when none is given).
     private OrbShowing? TakeFirst(OrbPriority? above)
     {
@@ -216,9 +223,7 @@ internal sealed class OrbStack : IDisposable
 
         if (waiting)
         {
-            // Never taken, so never drawn: its figure is the stack's, released as it leaves.
-            showing.Figure?.Dispose();
-            showing.Finish(OrbShowingEnd.Cancelled, TimeSpan.Zero, "cancelled while it waited");
+            Drop(showing, "cancelled while it waited");
         }
     }
 }

@@ -207,7 +207,8 @@ internal sealed class OrbScene : IDisposable
         }
         catch
         {
-            Unmade(sprite, mark);
+            // No scene owns what the constructor took or had made: it is released here.
+            Dispose();
             throw;
         }
     }
@@ -249,14 +250,18 @@ internal sealed class OrbScene : IDisposable
     internal OrbFrameCost? Cost { get; set; }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// The one list of what the scene owns. It passes over what is not made yet, as its constructor calls it too when it
+    /// fails part way, so what it took and made so far is released.
+    /// </remarks>
     public void Dispose()
     {
-        _workers.Dispose();
-        _sprite.Dispose();
-        _painter.Dispose();
-        _mark.Dispose();
-        _map.Dispose();
-        _heart.Dispose();
+        _workers?.Dispose();
+        _sprite?.Dispose();
+        _painter?.Dispose();
+        _mark?.Dispose();
+        _map?.Dispose();
+        _heart?.Dispose();
     }
 
     /// <summary>
@@ -287,7 +292,20 @@ internal sealed class OrbScene : IDisposable
         }
 
         DrawSprites(sprite.Canvas);
-        OrbScene? scene = new(sprite.Snapshot(), OrbFigure.CreateAaie(), OrbMotion.Stored, workers);
+        OrbFigure mark = OrbFigure.CreateAaie();
+        SKImage image;
+        try
+        {
+            image = sprite.Snapshot();
+        }
+        catch
+        {
+            // The scene was never made to own the mark.
+            mark.Dispose();
+            throw;
+        }
+
+        OrbScene? scene = new(image, mark, OrbMotion.Stored, workers);
         try
         {
             scene.Draw(sprite.Canvas, 0, SKRect.Create(SpriteSize, SpriteSize), OrbPose.AtRest(OrbLook.Tight with { Morph = 0.5, Jitter = 0.5 }));
@@ -587,19 +605,6 @@ internal sealed class OrbScene : IDisposable
         core.BlendMode = SKBlendMode.SrcOver;
         core.Color = Lit(CoreLight, light);
         canvas.DrawCircle(centre.Point, radius, core);
-    }
-
-    /// <summary>
-    /// The constructor failed, so no scene owns what it took or had made: each is released here, the last made first.
-    /// </summary>
-    private void Unmade([Owned] SKImage sprite, [Owned] OrbFigure mark)
-    {
-        _workers?.Dispose();
-        _painter?.Dispose();
-        _heart?.Dispose();
-        _map?.Dispose();
-        mark.Dispose();
-        sprite.Dispose();
     }
 
     /// <summary>

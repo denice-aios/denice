@@ -576,15 +576,18 @@ public sealed class OrbStageTests : IDisposable
     }
 
     [Fact]
-    public void AShowingAddedOnceTheStackIsDisposed_HasItsFigureDisposedAtOnce()
+    public async Task AShowingAddedOnceTheStackIsDisposed_HasItsFigureDisposedAtOnce_AndEndsCancelled()
     {
         var stack = new OrbStack();
         stack.Dispose();
         OrbFigure figure = OrbFigures.Of(new OrbLogo(null));
+        OrbShowing showing = OrbShowing.Create(stack.Ask(), new OrbShowRequest(new OrbLogo(null), TimeSpan.FromSeconds(1), OrbPriority.Normal), figure);
 
-        stack.Add(OrbShowing.Create(stack.Ask(), new OrbShowRequest(new OrbLogo(null), TimeSpan.FromSeconds(1), OrbPriority.Normal), figure), CancellationToken.None);
+        stack.Add(showing, CancellationToken.None);
 
         OrbFigureTests.Released(figure).Should().BeTrue("nothing will play it once the run has shut down");
+        showing.Ended.IsCompleted.Should().BeTrue("its caller hears back at once, not at its own stop");
+        (await showing.Ended).Should().Be(new OrbShowingResult(OrbShowingEnd.Cancelled, TimeSpan.Zero, "asked once the orb had shut down"));
         stack.Take().Should().BeNull();
     }
 
@@ -662,7 +665,7 @@ public sealed class OrbStageTests : IDisposable
 
         await cancel.CancelAsync();
 
-        (await showing.Ended).End.Should().Be(OrbShowingEnd.Cancelled);
+        (await showing.Ended).Should().Be(new OrbShowingResult(OrbShowingEnd.Cancelled, TimeSpan.Zero, "cancelled while it waited"));
         OrbFigureTests.Released(figure).Should().BeTrue("never taken, never drawn: the stack releases it as it leaves");
         stack.Take().Should().BeNull();
     }

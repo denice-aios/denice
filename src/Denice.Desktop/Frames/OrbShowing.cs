@@ -86,9 +86,17 @@ internal sealed class OrbShowing
             return result;
         }
 
-        string why = reason is null ? string.Empty : $" reason=\"{reason.Replace('"', '\'')}\"";
-        Write("ended", string.Create(CultureInfo.InvariantCulture, $" end={Word(end)} held-ms={(long)held.TotalMilliseconds}{why}"));
-        _ended.TrySetResult(result);
+        try
+        {
+            string why = reason is null ? string.Empty : $" reason=\"{reason.Replace('"', '\'')}\"";
+            Write("ended", string.Create(CultureInfo.InvariantCulture, $" end={Word(end)} held-ms={(long)held.TotalMilliseconds}{why}"));
+        }
+        finally
+        {
+            // Its line is written before its caller is told, and the caller is told even should the line fail.
+            _ended.TrySetResult(result);
+        }
+
         return result;
     }
 
