@@ -39,7 +39,8 @@ newest prints the entry of <dir> that attempt <n> reads of an artifact each atte
 artifact; it exits 1, saying so, when there is none. With --run it reads run <id>'s live artifacts in
 $GITHUB_REPOSITORY (proofs.live_artifacts) in place of a folder, and exits 1 when GitHub does not answer: a proof save
 names the upload it records so (.github/actions/ci-proof-save attempt-artifacts). --this-attempt takes attempt <n>'s
-own <name>-<n> only, never an earlier attempt's.
+own <name>-<n> only, never an earlier attempt's; with --run it reads the list again while it lacks that upload, at most
+THIS_ATTEMPT_READS times, THIS_ATTEMPT_PAUSE seconds apart, as GitHub can list an upload a moment after it finished.
 
 place puts each artifact a workflow step downloaded by pattern (actions/download-artifact) into a folder of its name
 under <into folder>, the one-folder-per-artifact layout that newest, entries_read, the ledger and the release record read
@@ -65,6 +66,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 # Python started with -I searches no script folder; the planning modules this record shares sit in ci-proof-plan.
@@ -76,6 +78,10 @@ validate = importlib.import_module("validate")
 SYSTEMS, WORKFLOW = probe.SYSTEMS, probe.WORKFLOW
 gh_api, load_yaml, newest_attempt, origin = proofs.gh_api, proofs.load_yaml, proofs.newest_attempt, proofs.origin
 live_artifacts = proofs.live_artifacts
+# GitHub can list a run's artifacts a moment before an upload that just finished shows in the list (run 52322807547:
+# evidence-linux-1 finalized 0.8 s before the proof save read the list without it). newest --run --this-attempt reads
+# the list again, this many times at most and this many seconds apart, while it lacks that one expected upload.
+THIS_ATTEMPT_READS, THIS_ATTEMPT_PAUSE = 6, 5
 COMMIT = proofs.ledger_history.COMMIT
 # A proof key (proofs.sha: a SHA-256 in hex), as the plan computes it and a proof's manifest records it.
 PROOF_KEY = re.compile(r"[0-9a-f]{64}")
@@ -1049,13 +1055,20 @@ def newest_command(argv):
         folder = Path(args.folder)
         names, held = [path.name for path in folder.iterdir()] if folder.is_dir() else [], str(folder)
     else:
-        names, held = live_artifacts(os.environ["GITHUB_REPOSITORY"], args.run, gh_api), f"run {args.run}"
-        if names is None:
-            print(f"ci-record: the artifacts of run {args.run} could not be read", file=sys.stderr)
-            return 1
+        held = f"run {args.run}"
+        for read in range(1, (THIS_ATTEMPT_READS if args.this_attempt else 1) + 1):
+            if read > 1:
+                time.sleep(THIS_ATTEMPT_PAUSE)
+            names = live_artifacts(os.environ["GITHUB_REPOSITORY"], args.run, gh_api)
+            if names is None:
+                print(f"ci-record: the artifacts of run {args.run} could not be read", file=sys.stderr)
+                return 1
+            if not args.this_attempt or f"{args.prefix}-{args.attempt}" in names:
+                break
     name = newest_attempt(names, args.prefix, args.attempt)
     if args.this_attempt and name != f"{args.prefix}-{args.attempt}":
-        print(f"ci-record: {held} holds no {args.prefix}-{args.attempt} uploaded by attempt {args.attempt}",
+        reads = f" (its artifacts read {THIS_ATTEMPT_READS} times, {THIS_ATTEMPT_PAUSE} s apart)" if args.run else ""
+        print(f"ci-record: {held} holds no {args.prefix}-{args.attempt} uploaded by attempt {args.attempt}{reads}",
               file=sys.stderr)
         return 1
     if name is None:
