@@ -697,10 +697,15 @@ class History:
         for branch in validate.PROTECTED_BRANCHES[1:]:
             self.git("branch", branch)
 
-    def git(self, *args):
+    def git(self, *args, answers=(0,)):
+        """Runs git in the repository as the test's own author and committer, failing on an exit code outside
+        `answers` (a merge expected to conflict passes (0, 1))."""
         env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t",
                    GIT_COMMITTER_EMAIL="t@example.com")
-        return subprocess.run(["git", "-C", self.root, *args], check=True, capture_output=True, text=True, env=env).stdout.strip()
+        done = subprocess.run(["git", "-C", self.root, *args], capture_output=True, text=True, env=env)
+        if done.returncode not in answers:
+            raise subprocess.CalledProcessError(done.returncode, done.args, done.stdout, done.stderr)
+        return done.stdout.strip()
 
     def commit(self, message):
         self.git("commit", "-q", "--allow-empty", "-m", message)
@@ -1181,7 +1186,7 @@ class Promotions(unittest.TestCase):
                 history.git("commit", "-q", "-am", f"change on {branch}")
             # The conflict, resolved by a person inside the back-merge's merge commit, with new content.
             history.git("checkout", "-q", "--detach", history.tip("working"))
-            subprocess.run(["git", "-C", history.root, "merge", "-q", "--no-ff", history.tip("fast")], capture_output=True)
+            history.git("merge", "-q", "--no-ff", history.tip("fast"), answers=(0, 1))
             Path(history.root, "file.txt").write_text("resolved, with a new line\n")
             history.git("add", "file.txt")
             history.git("commit", "-q", "-m", "Back-merge fast into working")

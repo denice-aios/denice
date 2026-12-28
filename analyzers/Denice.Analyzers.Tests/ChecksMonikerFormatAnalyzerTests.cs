@@ -146,7 +146,8 @@ public class ChecksMonikerFormatAnalyzerTests
     {
         string workItem = File.ReadAllText(Path.Combine(RepositoryFiles.FindRepositoryRoot(), "eng", "work", "workitem.py"));
 
-        Match moniker = Regex.Match(workItem, "^MONIKER = re\\.compile\\(r\"(?<pattern>[^\"]+)\"\\)$", RegexOptions.Multiline, TimeSpan.FromSeconds(1));
+        // A Windows checkout ends the file's lines with \r\n, and $ in multiline mode matches only before \n.
+        Match moniker = Regex.Match(workItem, "^MONIKER = re\\.compile\\(r\"(?<pattern>[^\"]+)\"\\)\\r?$", RegexOptions.Multiline, TimeSpan.FromSeconds(1));
 
         Assert.True(moniker.Success, "eng/work/workitem.py no longer defines MONIKER = re.compile(r\"...\")");
         Assert.Equal(ChecksMonikerFormatAnalyzer.MonikerPattern, moniker.Groups["pattern"].Value);
