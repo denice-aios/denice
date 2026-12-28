@@ -4,6 +4,8 @@ GitHub replaced by eng/work/test_validate.py's FakeGitHub, and the record's chec
 key (nothing is uploaded to a transparency log).
 Run: python3 -IB eng/work/test_release.py (needs the pinned yq, eng/devsetup.sh install probe, cosign and bash on
 PATH, and, for eng/check-release.sh's record check, unzip and a POSIX system)."""
+import argparse
+import contextlib
 import hashlib
 import importlib
 import io
@@ -11,11 +13,13 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 # Python started with -I does not search the script's folder.
@@ -909,6 +913,175 @@ class PublishedFiles(unittest.TestCase):
             elif not arg.startswith("--"):
                 uploaded.append(arg)
         return uploaded
+
+
+CHECK_RELEASE = workitem.ROOT / "eng" / "check-release.sh"
+# A command line that runs eng/work/release.py: python3 with its flags, the script's path (quoted or not), the
+# subcommand, and the rest of the command through each continued line.
+RELEASE_CALL = re.compile(r'python3(?:\s+-\S+)*\s+"?[^\s"]*eng/work/release\.py"?[ \t]+(\w+)((?:[^\n]*\\\n)*[^\n]*)')
+SHELL_OPERATORS = "|&;()<>"
+# A shell variable a release.py command line names: $NAME or ${NAME...}, never an escaped \$.
+SHELL_VARIABLE = re.compile(r"(?<!\\)\$(?:\{([^}]*)\}|(\w+))")
+# A sample value for each shell variable a release.py command line names, of the kind the release job and
+# eng/check-release.sh give it: a release.py call naming any other variable fails until it has one here.
+CALL_VARIABLES = {
+    "GITHUB_REF_NAME": "fast", "TAG": "0.2.104-internal", "DENICE_ASSET_VERSION": ALPHA_VERSION, "GITHUB_SHA": "a" * 40,
+    "GITHUB_RUN_ID": str(RUN), "GITHUB_RUN_ATTEMPT": str(ATTEMPT), "COMMIT": "a" * 40, "WORK": "/check",
+    "IDENTITY": "https://github.com/owner/repo/.github/workflows/ci.yml@refs/heads/fast", "BRANCH": "fast",
+    "WORKFLOW_START": r"^https://github\.com/owner/repo/\.github/workflows/ci\.yml@refs/heads/",
+    "ISSUER": "https://token.actions.githubusercontent.com", "build% *": str(RUN), "build#* ": str(ATTEMPT),
+}
+
+
+def release_calls(workflow):
+    """Each command line that runs eng/work/release.py in a step of .github/workflows/ci.yml (`workflow`) or in
+    eng/check-release.sh, as {where, command, words, variables, defined}: its subcommand; the words after it up to the
+    first shell operator (redirections dropped), each variable replaced by its CALL_VARIABLES value; the variables it
+    names; and the variables its step, job or workflow sets (None in a script, whose variables are its own)."""
+    scripts = [(f"{CI.name} job {job_id} step {step.get('name')!r}", step["run"],
+                set(workflow.get("env") or {}) | set(job.get("env") or {}) | set(step.get("env") or {}))
+               for job_id, job in workflow["jobs"].items() for step in job.get("steps") or [] if "run" in step]
+    scripts.append((str(CHECK_RELEASE.relative_to(workitem.ROOT)), CHECK_RELEASE.read_text(encoding="utf-8"), None))
+    calls = []
+    for label, script, defined in scripts:
+        for match in RELEASE_CALL.finditer(script):
+            where = f"{label} line {script.count(chr(10), 0, match.start()) + 1}"
+            lexer = shlex.shlex(re.sub(r"\s\d*>&\d+", " ", match.group(2).replace("\\\n", " ")), posix=True,
+                                punctuation_chars=SHELL_OPERATORS)
+            lexer.whitespace_split = True
+            words, variables = [], []
+            for word in iter(lexer.get_token, None):
+                if word and set(word) <= set(SHELL_OPERATORS):
+                    break
+                named = [braced or bare for braced, bare in SHELL_VARIABLE.findall(word)]
+                missing = [name for name in named if name not in CALL_VARIABLES]
+                if missing:
+                    raise AssertionError(f"{where}: no sample value in CALL_VARIABLES for ${missing[0]}")
+                variables += named
+                words.append(SHELL_VARIABLE.sub(lambda found: CALL_VARIABLES[found.group(1) or found.group(2)], word))
+            calls.append({"where": where, "command": match.group(1), "words": words, "variables": variables,
+                          "defined": defined})
+    return calls
+
+
+class WorkflowCalls(unittest.TestCase):
+    """Every command line that runs eng/work/release.py in .github/workflows/ci.yml and eng/check-release.sh is one
+    release.py's own parser (main) accepts: an option it does not take, a missing required option or positional, or a
+    value of the wrong type fails here, as does a call naming an option by an abbreviation. The release job's calls use
+    only variables their step sets, and pass the record release.py writes and the folders the job downloads."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.workflow = workitem.yaml_tool.read_yaml(CI.read_text(encoding="utf-8"), str(CI), validate.Unreadable)
+        cls.calls = release_calls(cls.workflow)
+
+    def parse(self, call):
+        """release.main on the call's words with the record and verify commands, and the record the files command
+        reads, replaced (nothing is read from git, GitHub or disk, and nothing is signed or written): (exit code, the
+        command that ran, the parsed arguments, the identity arguments after --). A refusal by the parser fails,
+        naming the call and the parser's message."""
+        parsed, ran = [], {}
+        real_parse = argparse.ArgumentParser.parse_args
+
+        def parse_args(parser, *rest, **named):
+            parsed.append(real_parse(parser, *rest, **named))
+            return parsed[-1]
+
+        def stand_in(command):
+            def run(args, second, out):
+                ran.update(command=command, identity=second if command == "verify" else None)
+                return release.Findings()
+            return run
+
+        def read_record(path):
+            ran.update(command="files", identity=None)
+            return {}
+        refusal = io.StringIO()
+        with mock.patch.object(argparse.ArgumentParser, "parse_args", parse_args), \
+                mock.patch.object(release, "record", stand_in("record")), \
+                mock.patch.object(release, "verify", stand_in("verify")), \
+                mock.patch.object(release, "read_json", read_record), contextlib.redirect_stderr(refusal):
+            try:
+                code = release.main([call["command"], *call["words"]], github=object(), out=io.StringIO())
+            except SystemExit as stop:
+                self.fail(f"{call['where']}: release.py refuses `{shlex.join([call['command'], *call['words']])}` "
+                          f"(exit {stop.code}): {refusal.getvalue().strip()}")
+        return code, ran.get("command"), parsed[-1], ran.get("identity")
+
+    def ci_calls(self):
+        """{subcommand: parsed arguments} of the release.py calls in .github/workflows/ci.yml, each subcommand once."""
+        parsed = {}
+        for call in self.calls:
+            if call["defined"] is not None:
+                self.assertNotIn(call["command"], parsed, f"{CI.name} runs release.py {call['command']} once")
+                parsed[call["command"]] = self.parse(call)[2]
+        return parsed
+
+    def test_every_call_is_one_release_py_accepts(self):
+        """Each call reaches its subcommand with exit 0 (branch runs as it is; the others stop before reading
+        anything), every option it gives is one release.py names exactly, and only verify passes identity arguments
+        after --, which release.py hands to cosign rather than its parser."""
+        found = {(call["where"].split()[0], call["command"]) for call in self.calls}
+        self.assertLessEqual({(CI.name, "record"), (CI.name, "verify"), (CI.name, "files"),
+                              ("eng/check-release.sh", "branch"), ("eng/check-release.sh", "verify")}, found)
+        for call in self.calls:
+            with self.subTest(call["where"]):
+                code, ran, args, identity = self.parse(call)
+                self.assertEqual(code, 0, call["where"])
+                self.assertEqual((args.command, ran), (call["command"], None if call["command"] == "branch" else
+                                                       call["command"]))
+                words = call["words"][:call["words"].index("--")] if "--" in call["words"] else call["words"]
+                for word in words:
+                    if word.startswith("--"):
+                        self.assertIn(word.split("=", 1)[0][2:].replace("-", "_"), vars(args),
+                                      f"{call['where']}: {word} is not an option of release.py {call['command']}")
+                if call["command"] == "verify":
+                    self.assertTrue(identity and identity[0].startswith("--certificate-"),
+                                    f"{call['where']}: no cosign identity after --: {identity}")
+                else:
+                    self.assertNotIn("--", call["words"], f"{call['where']}: release.py {call['command']} would drop "
+                                                          "the arguments after --")
+
+    def test_the_release_job_s_calls_name_only_variables_their_step_sets(self):
+        """A variable the release job's release.py calls name is GitHub's own (GITHUB_*, RUNNER_*) or set in the
+        step's, the job's or the workflow's env."""
+        for call in self.calls:
+            if call["defined"] is None:
+                continue
+            for name in call["variables"]:
+                with self.subTest(call["where"], variable=name):
+                    self.assertTrue(name.startswith(("GITHUB_", "RUNNER_")) or name in call["defined"],
+                                    f"{call['where']}: ${name} is not set for the step")
+
+    def test_the_release_job_checks_and_publishes_the_record_it_writes_from_the_folders_it_downloads(self):
+        """record writes <dist>/release-record.json (no --out); the job signs it into <dist>/release-record.json.
+        cosign.bundle, and verify and files read those, verify against the same dist folder, commit, run and attempt.
+        Each folder record reads is one the release job downloads artifacts into."""
+        ci = self.ci_calls()
+        record, verify, files = ci["record"], ci["verify"], ci["files"]
+        self.assertIsNone(record.out)
+        written, bundle = str(Path(record.dist) / release.RECORD), str(Path(record.dist) / release.BUNDLE)
+        self.assertEqual((verify.record, verify.bundle, verify.dist, files.record),
+                         (written, bundle, record.dist, written))
+        self.assertEqual((verify.commit, verify.run, verify.attempt), (record.commit, record.run, record.attempt))
+        steps = self.workflow["jobs"]["release"]["steps"]
+        signing = [step["run"] for step in steps if "release.py record" in step.get("run", "")]
+        self.assertEqual(len(signing), 1)
+        self.assertRegex(signing[0], rf"cosign sign-blob\b[^\n]*--bundle {re.escape(bundle)} {re.escape(written)}\n")
+        downloads = {step["with"]["path"] for step in steps
+                     if str(step.get("uses", "")).startswith("actions/download-artifact@")}
+        for option in ("dist", "coverage", "evidence", "plan", "diagnostics"):
+            with self.subTest(option=option):
+                self.assertIn(getattr(record, option), downloads, f"--{option} is no folder the release job downloads")
+
+    def test_check_release_verifies_the_record_and_bundle_it_downloads(self):
+        """eng/check-release.sh's verify reads the published release-record.json and its bundle (release.py RECORD,
+        BUNDLE) from the folder it downloads the release into, $WORK/assets."""
+        verify = [self.parse(call)[2] for call in self.calls
+                  if call["defined"] is None and call["command"] == "verify"]
+        self.assertEqual(len(verify), 1)
+        self.assertEqual((verify[0].record, verify[0].bundle, verify[0].dist),
+                         (release.RECORD, release.BUNDLE, f"{CALL_VARIABLES['WORK']}/assets"))
 
 
 LINUX_ONLY = TABS.replace("systems: [macOS, Windows, Linux]", "systems: [Linux]")
