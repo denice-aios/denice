@@ -369,6 +369,23 @@ class Candidates(unittest.TestCase):
         self.assertEqual(history.provenance({"event": "push"}, REPO, "working"),
                          "it does not say its head_branch, path, repository")
 
+    def test_provenance_can_accept_several_events_and_any_branch(self):
+        """#328: the release accepts evidence from a run of ci.yml for any event CI runs on, on whatever branch GitHub
+        names (a pull request's own branch, a merge queue branch); the repository and workflow still must match, and the
+        branch must still be named."""
+        events = ("push", "pull_request", "merge_group")
+        good = {"event": "pull_request", "head_branch": "promote/fast-a004310", "path": history.CI_WORKFLOW,
+                "repository": {"full_name": REPO}}
+        self.assertIsNone(history.provenance(good, REPO, None, event=events))
+        for change, why in (({"event": "schedule"}, "its event is 'schedule', not one of push, pull_request, merge_group"),
+                            ({"path": ".github/workflows/x.yml"}, "its path is '.github/workflows/x.yml', not "
+                                                                  "'.github/workflows/ci.yml'"),
+                            ({"repository": {"full_name": "fork/r"}}, f"its repository is 'fork/r', not '{REPO}'"),
+                            ({"head_branch": ""}, "it does not say its head_branch")):
+            self.assertEqual(history.provenance(dict(good, **change), REPO, None, event=events), why, change)
+        self.assertEqual(history.provenance(good, None, None, event=events), f"its repository is '{REPO}', not None",
+                         "only the branch may be left open")
+
     def test_the_branch_is_the_pull_requests_base_or_the_merge_queues_target(self):
         event = self.root / "event.json"
         event.write_text(json.dumps({"merge_group": {"base_ref": "refs/heads/dev",
