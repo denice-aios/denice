@@ -381,6 +381,9 @@ class Attempts(unittest.TestCase):
             steps, env = job["steps"], job.get("env") or {}
             place, reader = at(steps, record.PLACE), at(steps, readers[name])
             self.assertLess(place, reader, name)
+            if name == "ledger":
+                self.assertIn('inputs="$RUNNER_TEMP/ledger-inputs"', steps[reader]["run"])
+                self.assertIn('--artifacts "$inputs"', steps[reader]["run"])
             self.assertEqual({pattern: handed(name, steps, env)[pattern] for pattern in expected[name]}, expected[name])
             self.assertNotIn("continue-on-error", steps[reader], name)
             self.assertNotIn("if", steps[reader], name)
