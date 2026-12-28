@@ -11,12 +11,14 @@ namespace Denice.Desktop;
 
 /// <summary>
 /// Registers the shared desktop core's services: the one desktop run, which is also the browser's frame and audio sink,
-/// its frames thread and that thread's wait, the browser mixer and its core, the one CEF browser with its runtime, view and contained audio sink, its application page's readiness, the Diagnostics module's calls into its page and the browser's Diagnostics over both,
+/// its frames thread and that thread's wait, the browser mixer and its core, where every OS's audio redirection records its
+/// failures, the one CEF browser with its runtime, cache folder, view and contained audio sink, its application page's
+/// readiness, the Diagnostics module's calls into its page and the browser's Diagnostics over both,
 /// the crash of Chromium's graphics a diagnostics script asks of it and its matching wait (the graphics' Diagnostics), the orb's display stack (IOrbDisplay) and its waiting showings, the orb's cameras (IOrbCameras) and the main camera they play, and the announcements and reporter of Chromium's
 /// graphics process (the OS's exit signal, IProcessExits, is the OS's own), the one reader of the OS's Reduce Motion
 /// setting (the setting and its change signal, IReduceMotionSetting, are the OS's own),
 /// the CEF library loader, the hold that keeps what a run whose browser did not close still retains undisposed at
-/// shutdown, the page speech of a desktop with none, and the redirection's trace probe. The desktop's settings are a plain
+/// shutdown, the page speech of a desktop with none, and the redirection's trace and its probe. The desktop's settings are a plain
 /// list (<see cref="DesktopSettings.Declarations"/>) that Runtime declares; they are not registered. Each per-OS
 /// PlatformServices.Register calls it, beside the OS's own window (IDesktopWindow), frames thread priority
 /// (IDisplayThreadPriority), encoder (IVideoEncoder), mixer output
@@ -41,12 +43,14 @@ public static class Registration
         r.Shared<IThreadWait>(_ => new KernelThreadWait());
         r.Shared<MixerCore>(_ => new MixerCore());
         r.Shared<IMixer>(l => l.Get<MixerCore>());
+        r.Shared<IRedirectionFailures>(_ => new RedirectionFailures());
         r.Shared<BrowserMixer>(_ => new BrowserMixer());
         r.Shared<IPlatformBrowser>(_ => new CefPlatformBrowser());
         r.Shared<ApplicationPageWatch>(_ => new ApplicationPageWatch());
         r.Shared<PageModuleCalls>(_ => new PageModuleCalls());
         r.Shared<IBrowserDiagnostics>(_ => new BrowserDiagnostics());
         r.Shared<IChromiumRuntime>(_ => new CefChromiumRuntime());
+        r.Shared<IBrowserCachePath>(_ => new BrowserCachePath());
         r.Shared<IBrowserView>(_ => new CefBrowserView());
         r.Shared<GraphicsCrashRequests>(_ => new GraphicsCrashRequests());
         r.Shared<GraphicsLosses>(_ => new GraphicsLosses());
@@ -62,6 +66,7 @@ public static class Registration
         r.Shared<MainCamera>(_ => new MainCamera());
         r.Shared<IOrbCameras>(_ => new OrbCameras());
         r.Shared<IRedirectionProbe>(_ => new NoRedirectionProbe());
+        r.Shared<IAudioTrace>(_ => new AudioTrace());
         r.Add<IShutdownHold>(new DesktopShutdownHold());
     }
 }

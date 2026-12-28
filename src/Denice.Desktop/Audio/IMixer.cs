@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.CrossPlatform.Failures;
+
 namespace Denice.Desktop.Audio;
 
 /// <summary>
@@ -42,6 +44,12 @@ public interface IMixer : IMixerRender
     /// </summary>
     /// <param name="source">The source, the same one passed to <see cref="Register"/>; one that is not registered changes nothing.</param>
     void Unregister(IMixerSource source);
+
+    /// <summary>Records a failure at one of the mixer's callback sites on the mixer's own recorder, for the main thread.</summary>
+    /// <param name="site">The callback site.</param>
+    /// <param name="failure">The exception.</param>
+    /// <returns><see langword="false"/> for a fatal runtime failure, which is not recorded; otherwise <see langword="true"/>.</returns>
+    bool RecordFailure(CallbackSite site, Exception failure);
 
     /// <summary>Queues speech already converted to the mixer rate, as one mono block.</summary>
     /// <param name="samples">The 48 kHz mono samples.</param>

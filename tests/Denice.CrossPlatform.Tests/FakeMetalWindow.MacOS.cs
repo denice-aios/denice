@@ -266,7 +266,8 @@ internal sealed class FakeMetalWindow : IMetalWindow, IDisposable
             .Use<IMetalWindow>(this)
             .Use<IAppKitApplication>(cocoa)
             .Use(FakePlatformSystem.Create("Macmini9,1"))
-            .Use<IMetalRendererProbe>(new FakeMetalRendererProbe());
+            .Use<IMetalRendererProbe>(new FakeMetalRendererProbe())
+            .Shared<IBrowserGraphicsCheck>(_ => new BrowserGraphicsCheck());
         var window = new MacGpuWindow();
         window.Open(MacGpuWindow.Width, MacGpuWindow.Height, new CallbackFailures());
         return window;

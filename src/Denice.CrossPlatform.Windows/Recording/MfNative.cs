@@ -7,16 +7,20 @@ using Denice.CrossPlatform.Windows.Native.Hardware.Recording;
 namespace Denice.CrossPlatform.Windows.Recording;
 
 /// <summary>
-/// Balances COM initialization on the recording owner thread; the registered <see cref="MediaSessionMaker"/> opens its
-/// session. The thread's apartment comes from the lookup (<see cref="IComApartment"/>).
+/// The <see cref="IMfNative"/>: the thread's apartment comes from the lookup (<see cref="IComApartment"/>). Made only in the
+/// assembly's Register method and handed out only as its interface.
 /// </summary>
-internal static class MfNative
+internal sealed class MfNative : IMfNative
 {
-    /// <summary>Begins a balanced COM and Media Foundation lifetime on the calling thread.</summary>
-    /// <returns>The thread-affine lifetime owner.</returns>
-    /// <exception cref="InvalidOperationException">The thread could not join the multithreaded apartment (such as
-    /// <c>RPC_E_CHANGED_MODE</c>); the message names the HRESULT.</exception>
-    internal static Session OpenSession()
+    /// <summary>
+    /// Initializes a new instance of the <see cref="MfNative"/> class. Made only in the assembly's Register method.
+    /// </summary>
+    internal MfNative()
+    {
+    }
+
+    /// <inheritdoc />
+    public Session OpenSession()
     {
         // S_OK and S_FALSE both join; RPC_E_CHANGED_MODE fails before either runtime is acquired and is never silently
         // accepted.

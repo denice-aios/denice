@@ -27,7 +27,7 @@ internal sealed class ClientHistory(string device, RedirectedRing ring)
     /// <summary>Chromium stopped the client: writes its accounting and GetPosition history to the proof log.</summary>
     internal void Stopped()
     {
-        AudioTrace.Note($"IAudioClient.Stop on {device} at {HostNow():F1} ms: {Accounting()}, underruns {ring.Underruns}");
+        ServiceLookup.Get<IAudioTrace>().Note($"IAudioClient.Stop on {device} at {HostNow():F1} ms: {Accounting()}, underruns {ring.Underruns}");
         long calls = Interlocked.Read(ref _positionCalls);
         long first = Math.Max(0, calls - PositionHistory);
         var lines = new StringBuilder();
@@ -37,12 +37,12 @@ internal sealed class ClientHistory(string device, RedirectedRing ring)
             _ = lines.Append(CultureInfo.InvariantCulture, $"\n  GetPosition #{call} at {answer.HostMilliseconds:F1} ms: position {answer.Position}, counter {answer.CounterMilliseconds:F1} ms, written {answer.Written}, queued {answer.Queued}");
         }
 
-        AudioTrace.Note($"IAudioClient.GetPosition history on {device} ({calls} calls, last {calls - first}):{lines}");
+        ServiceLookup.Get<IAudioTrace>().Note($"IAudioClient.GetPosition history on {device} ({calls} calls, last {calls - first}):{lines}");
     }
 
     /// <summary>Chromium reset the client: writes what it discarded to the proof log.</summary>
     internal void Reset() =>
-        AudioTrace.Note($"IAudioClient.Reset on {device} at {HostNow():F1} ms: discarded {ring.Pending} queued frames ({ring.PendingSounding} sounding); {Accounting()}");
+        ServiceLookup.Get<IAudioTrace>().Note($"IAudioClient.Reset on {device} at {HostNow():F1} ms: discarded {ring.Pending} queued frames ({ring.PendingSounding} sounding); {Accounting()}");
 
     /// <summary>Counts one buffer Chromium released, and its sounding frames.</summary>
     /// <param name="left">The left channel.</param>

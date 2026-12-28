@@ -2,11 +2,12 @@
 
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using Denice.Composition;
 
 namespace Denice.Desktop.Audio;
 
 /// <summary>
-/// An interpolated <see cref="AudioTrace"/> message: formatted, with the invariant culture, only while the registered probe is on,
+/// An interpolated <see cref="IAudioTrace"/> message: formatted, with the invariant culture, only while the registered probe is on,
 /// so a normal build never formats a trace message or evaluates its holes' formatting.
 /// </summary>
 [InterpolatedStringHandler]
@@ -21,7 +22,7 @@ public ref struct TraceText
     /// <param name="on">Whether the probe is on, and so whether the message is formatted.</param>
     public TraceText(int literalLength, int formattedCount, out bool on)
     {
-        _on = on = AudioTrace.IsOn;
+        _on = on = ServiceLookup.Get<IAudioTrace>().IsOn;
         _text = on ? new DefaultInterpolatedStringHandler(literalLength, formattedCount, CultureInfo.InvariantCulture) : default;
     }
 

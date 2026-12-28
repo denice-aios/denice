@@ -22,7 +22,7 @@ public sealed class BrowserSettingsTests
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
 
-        BrowserSettings.CachePath().Should().Be(Path.Combine(ServiceLookup.Get<IUserDataFolder>().Path, "Browser", "default"));
+        ServiceLookup.Get<IBrowserCachePath>().CachePath().Should().Be(Path.Combine(ServiceLookup.Get<IUserDataFolder>().Path, "Browser", "default"));
         ServiceLookup.Get<ISettings>().Find("browser.profile").Should().BeNull();
     }
 

@@ -15,6 +15,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 RIDS="osx-arm64 win-x64 linux-x64"
+CATEGORIES="$HERE/../obj/binary-categories.yaml"
 
 passed=0
 die() { printf '  FAIL %s\n' "$*" >&2; exit 1; }
@@ -76,4 +77,12 @@ expect fail:0.1.600-pre-release "each platform on its own: a later release for o
   0.1.500-pre-release "$RIDS" 0.1.400-pre-release 0.1.600-pre-release@win-x64
 expect usage "a working build is on no release channel" 0.1.300-working "$RIDS" 0.1.100
 
+# The tool's build (check.sh) is a build of Denice.Updates and what it references like any other: it writes the binary
+# categories file, restoring what the located-types pass needs, so the rules that read the file (DN0107, DN0108, DN0111,
+# DN0113, DN0116) judge it. No file, or one the pass could not read wholly, fails (on a fresh checkout, as in CI, the
+# file is the one this build wrote).
+[ -f "$CATEGORIES" ] || die "the release check's build wrote no $CATEGORIES"
+unread="$(grep -c 'locatedComplete: false' "$CATEGORIES" || true)"
+[ "$unread" = 0 ] || die "the release check's build could not read every registration ($unread binaries locatedComplete: false)"
+echo "release-check: the tool was built with the binary categories file ($(grep -c '^  - name:' "$CATEGORIES") binaries, every one read), so the rules that read it judged Denice.Updates"
 echo "release-check: $passed cases passed"

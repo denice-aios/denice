@@ -114,7 +114,7 @@ public sealed class WindowsNativeOwnersTests
             ServiceLookup.Get<IComRuntime>().FreeTaskMemory(memory);
         }
 
-        nint text = ComNative.TaskString("{endpoint}");
+        nint text = ServiceLookup.Get<IComShapes>().TaskString("{endpoint}");
         Assert.Equal("{endpoint}", ServiceLookup.Get<IComRuntime>().ReadString(text));
         ServiceLookup.Get<IComRuntime>().FreeTaskMemory(text);
         Assert.Equal(string.Empty, ServiceLookup.Get<IComRuntime>().ReadString(0));
