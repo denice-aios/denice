@@ -47,7 +47,7 @@ class FakeGitHub:
         self.attempt_info = load("run.json") if attempt is SAVED else attempt
         self.job_list = load("jobs.json") if jobs is SAVED else jobs
         self.pulls, self.commit_tree = pulls or {}, tree
-        self.downloads = []
+        self.downloads, self.trees_read = [], []
 
     def attempt(self, run_id, attempt):
         return self.attempt_info
@@ -63,9 +63,10 @@ class FakeGitHub:
         folder = self.folder / name
         return folder if folder.is_dir() else None
 
-
     def tree(self, commit):
-        return self.commit_tree
+        """The tree GitHub gives for a commit: `tree` for every commit, or, given {commit: tree}, only for those."""
+        self.trees_read.append(commit)
+        return self.commit_tree.get(commit) if isinstance(self.commit_tree, dict) else self.commit_tree
 
 
 def environment(**changes):
@@ -125,10 +126,13 @@ class Replay(unittest.TestCase):
         self.assertNotIn("failure", job(self.result, "gpu-linux / prepare"))
 
     def test_each_matrix_unit_takes_its_own_legs_result(self):
-        # Run 1657's plan predates the units' system and target, so each unit stays unidentified (null).
-        self.assertEqual(self.result["units"]["macos/osx-x64"], {"result": "success", "system": None, "target": None, "gate": {
-            "result": "PASS", "status": "success", "from": "ran here"}})
-        self.assertEqual(self.result["units"]["linux-media/linux-arm64"], {"result": "success", "system": None, "target": None})
+        # Run 1657's plan predates the units' system and target, so each unit stays unidentified (null). Each unit run
+        # here names GitHub's own id and conclusion of the one job that ran it.
+        self.assertEqual(self.result["units"]["macos/osx-x64"], {
+            "result": "success", "system": None, "target": None, "job_id": 157775178230, "job_conclusion": "success",
+            "gate": {"result": "PASS", "status": "success", "from": "ran here"}})
+        self.assertEqual(self.result["units"]["linux-media/linux-arm64"], {
+            "result": "success", "system": None, "target": None, "job_id": 157775178242, "job_conclusion": "success"})
         self.assertEqual(self.result["units"]["coverage/win-arm64"]["result"], "success")
         mac = job(self.result, "macos (osx-arm64, \"macos-latest\", Arm64, Category!=SoftwareGraphics)")
         self.assertEqual((mac["job"], mac["system"], mac["target"], mac["needs"]),
@@ -466,6 +470,184 @@ class HardwareResults(unittest.TestCase):
     def test_a_unit_run_here_that_uploaded_nothing_is_unavailable_and_a_record_without_a_plan_has_none(self):
         self.assertEqual(self.record_of({})["hardware_tests"], {"linux-x64": UNAVAILABLE, "win-x64": UNAVAILABLE})
         self.assertEqual(build(FakeGitHub(set()))["hardware_tests"], UNAVAILABLE)
+
+
+class ReuseEvidence(unittest.TestCase):
+    """Beside a reused unit's origin (`from`, unchanged), only what is known: the proof key the plan compared (`key`),
+    the tree GitHub gives for the proof's own commit (`from_tree`), each artifact restored from the proof with the
+    plan's pin (`restored`) and a GPU unit's hardware results read in place with theirs (`hardware_pin`); a unit run
+    here names the one job that ran it (`job_id`, `job_conclusion`). Each is absent when its source lacks it, and none
+    is ever taken from another run, job or commit."""
+    UID = "rust-gate/Linux"
+    KEY, OTHER_KEY = "c" * 64, "d" * 64
+    PROOF_TREE = "7" * 40
+    PIN = {"name": "evidence-rust-Linux", "run_id": str(PROOF_RUN), "unit": UID,
+           "from": {"run": PROOF_RUN, "attempt": 1, "sha": PROOF_SHA}, "artifact_id": 901,
+           "digest": "sha256:" + "a" * 64, "expires_at": "2099-12-31T00:00:00Z"}
+
+    @staticmethod
+    def plan_needs(plan, keys):
+        """needs.json with the plan job's outputs as toJSON(needs) carries them: `keys` and `units`, each a JSON string,
+        `units` the hits of `plan`'s units."""
+        needs = load("needs.json")
+        units = {uid: {"job": unit["job"], "gate": unit["gate"], "scheduled": unit["scheduled"], "hit": unit["hit"]}
+                 for uid, unit in plan["units"].items()}
+        needs["plan"] = {"result": "success", "outputs": {"keys": json.dumps(keys), "units": json.dumps(units)}}
+        return needs
+
+    def record_of(self, *, trees=None, needs=None, env=None, **plan):
+        """The record of run 1657 with its plan changed as given; trees: {commit: tree} GitHub gives (default: the
+        proof's commit and this run's checkout)."""
+        if trees is None:
+            trees = {PROOF_SHA: self.PROOF_TREE, "e70729f2f4f900527a8cdbdd178b6b0c769f3216": TREE}
+        with tempfile.TemporaryDirectory() as folder:
+            Plans.plan_folder(self, folder, **plan)
+            github = FakeGitHub(ALL, folder=folder, tree=trees)
+            return build(github, env, needs=needs), github
+
+    def test_a_reused_unit_keeps_its_key_tree_and_pinned_artifacts_beside_its_origin(self):
+        plan = load("artifacts/ci-plan-1/plan.json")
+        result, github = self.record_of(needs=self.plan_needs(plan, {self.UID: self.KEY}), restore=[self.PIN])
+        unit = result["units"][self.UID]
+        self.assertEqual(unit["from"], {"run": PROOF_RUN, "attempt": 1, "sha": PROOF_SHA})
+        self.assertEqual((unit["key"], unit["from_tree"]), (self.KEY, self.PROOF_TREE))
+        self.assertEqual(unit["restored"], [{"name": "evidence-rust-Linux", "artifact_id": 901,
+                                             "digest": "sha256:" + "a" * 64, "from": self.PIN["from"]}])
+        self.assertNotIn("hardware_pin", unit)
+        for absent in ("job_id", "job_conclusion"):
+            self.assertNotIn(absent, unit, "the consuming run's skipped rust-gate job is never the proof's")
+        self.assertNotIn("restored", result["units"]["rust-gate/Windows"], "another unit's restore is not its own")
+        self.assertEqual(github.trees_read.count(PROOF_SHA), 1, "one read per commit, whatever the units sharing it")
+
+    def test_what_the_sources_lack_is_absent(self):
+        plan = load("artifacts/ci-plan-1/plan.json")
+        def without(*fields):
+            return {key: value for key, value in self.PIN.items() if key not in fields}
+
+        older = copy.deepcopy(plan["units"])
+        older[self.UID]["hit"] = {key: value for key, value in older[self.UID]["hit"].items() if key != "sha"}
+        # Each case but run 1657's own (its plan restored nothing) gives the unit a restore entry the record must leave
+        # out: one without a digest, without an artifact id, without either (a plan from before the pins), without its
+        # origin, or another unit's pinned one.
+        windows = dict(self.PIN, unit="rust-gate/Windows", name="evidence-rust-Windows")
+        cases = {
+            "the needs carry no plan outputs (run 1657's)": dict(),
+            "the needs are unavailable": dict(needs=UNAVAILABLE, restore=[without("digest")]),
+            "the plan output is not JSON": dict(needs=dict(load("needs.json"), plan={"outputs": {"keys": "{x"}}),
+                                                restore=[without("artifact_id")]),
+            "a plan from before the pins": dict(restore=[without("artifact_id", "digest")]),
+            "GitHub gives no tree for the proof's commit": dict(trees={}, restore=[without("from"), windows]),
+        }
+        for case, changes in cases.items():
+            with self.subTest(case=case):
+                unit = self.record_of(**changes)[0]["units"][self.UID]
+                self.assertEqual(unit["from"], {"run": PROOF_RUN, "attempt": 1, "sha": PROOF_SHA})
+                self.assertNotIn("restored", unit)
+                self.assertNotIn("key", unit)
+                if case == "GitHub gives no tree for the proof's commit":
+                    self.assertNotIn("from_tree", unit)
+        result, github = self.record_of(units=older)
+        self.assertEqual(result["units"][self.UID]["from"], {"run": PROOF_RUN, "attempt": 1, "sha": None})
+        self.assertNotIn("from_tree", result["units"][self.UID], "a manifest that records no commit has no tree")
+        self.assertEqual(github.trees_read.count(None), 0)
+
+    def test_a_key_from_a_plan_that_did_not_find_this_hit_is_never_taken(self):
+        """A rerun whose plan job planned again (its outputs) but whose ci-plan upload is the earlier attempt's: the
+        output plan found another proof, so its key is not the one compared for this hit."""
+        plan = load("artifacts/ci-plan-1/plan.json")
+        other = copy.deepcopy(plan)
+        other["units"][self.UID]["hit"] = dict(other["units"][self.UID]["hit"], run_id="50999999999")
+        result, _ = self.record_of(needs=self.plan_needs(other, {self.UID: self.OTHER_KEY}),
+                                   env=environment(GITHUB_RUN_ATTEMPT="2"))
+        self.assertNotIn("key", result["units"][self.UID])
+        result, _ = self.record_of(needs=self.plan_needs(plan, {self.UID: "not a key"}))
+        self.assertNotIn("key", result["units"][self.UID])
+
+    def test_a_rerun_reusing_a_proof_whose_artifacts_an_earlier_attempt_made(self):
+        """Attempt 2 of this run reads attempt 1's plan, whose plan job it did not rerun (its outputs are attempt 1's).
+        The GPU unit's proof was saved by attempt 3 of its run (gpu-proof-save rerun alone), its hardware results
+        uploaded by attempt 2: the record keeps the unit's origin as the proof's attempt and each pin's own maker."""
+        plan = load("artifacts/ci-plan-1/plan.json")
+        units = copy.deepcopy(plan["units"])
+        units["gpu-windows"] = dict(HardwareResults.REUSED, hit={"run_id": str(PROOF_RUN), "attempt": "3",
+                                                                 "sha": PROOF_SHA, "result": "success", "outputs": {},
+                                                                 "artifacts": []})
+        made = {"run": PROOF_RUN, "attempt": 2, "sha": PROOF_SHA}
+        restored = dict(self.PIN, unit="gpu-windows", name="hardware-tests-win-x64-2", base="hardware-tests-win-x64",
+                        **{"from": made})
+        changed = dict(plan, units=units)
+        result, _ = self.record_of(needs=self.plan_needs(changed, {"gpu-windows": self.KEY}),
+                                   env=environment(GITHUB_RUN_ATTEMPT="2"), units=units, restore=[restored],
+                                   hardware={"gpu-windows": HardwareResults.PIN})
+        unit = result["units"]["gpu-windows"]
+        self.assertEqual((unit["result"], unit["from"]), ("reused", {"run": PROOF_RUN, "attempt": 3, "sha": PROOF_SHA}))
+        self.assertEqual((unit["key"], unit["from_tree"]), (self.KEY, self.PROOF_TREE))
+        self.assertEqual(unit["restored"], [{"name": "hardware-tests-win-x64-2", "artifact_id": 901,
+                                             "digest": "sha256:" + "a" * 64, "from": made}])
+        self.assertEqual(unit["hardware_pin"], {"name": "hardware-tests-win-x64-2", "artifact_id": 7700001,
+                                                "digest": "sha256:" + "e" * 64, "from": made})
+        self.assertNotIn("job_id", unit, "the consuming run's gpu-windows jobs are never the proof's")
+
+    def test_a_pull_request_proof_s_merge_commit_tree_is_never_its_head_s(self):
+        """Run 1657 is a pull request run: its checkout is the merge commit GitHub made, its head another commit. A
+        proof saved by such a run records the merge commit; when GitHub gives no tree for it, there is none, never the
+        head's or this run's."""
+        head, checkout = "e7f7c0f0c46bcc84ea09c980ef19f05078e5b407", "e70729f2f4f900527a8cdbdd178b6b0c769f3216"
+        result, github = self.record_of(trees={head: "1" * 40, checkout: TREE})
+        self.assertEqual(result["source"]["tree"], TREE)
+        for uid in ("rust-gate/Linux", "rust-gate/Windows", "rust-gate/macOS"):
+            with self.subTest(unit=uid):
+                self.assertNotIn("from_tree", result["units"][uid])
+        self.assertEqual([commit for commit in github.trees_read if commit != checkout], [PROOF_SHA],
+                         "the proof's tree is asked for its own commit only")
+
+    def test_a_probe_s_key_is_its_plans_own(self):
+        """probe-1674's plan.json records each unit's key: a unit it reused keeps that key, whatever the needs say."""
+        probe = json.loads((PROBE_1674 / "plan.json").read_text(encoding="utf-8"))
+        uid = "target-tests/linux-x64"
+        probe["units"][uid].update(scheduled=False, hit={"run_id": str(PROOF_RUN), "attempt": "1", "sha": PROOF_SHA,
+                                                         "result": "success", "outputs": {}, "artifacts": []})
+        result, _ = self.record_of(needs=self.plan_needs(probe, {uid: self.OTHER_KEY}),
+                                   env=environment(GITHUB_EVENT_NAME="workflow_dispatch"), **probe)
+        self.assertEqual(result["units"][uid]["key"], probe["units"][uid]["key"])
+        self.assertEqual(result["units"][uid]["from_tree"], self.PROOF_TREE)
+
+    def test_a_signing_unit_with_a_proof_that_runs_on_a_push_carries_its_own_job_only(self):
+        """On a push a signing unit (windows, `signs: true`) is scheduled even with a proof hit (plan.py): it runs and
+        signs afresh here, restoring only its proven tests' artifacts. Its entry carries its own job's result, id and
+        conclusion, never the proof's key, tree or pins; `from` (unchanged) still names the hit's origin."""
+        plan, proof = load("artifacts/ci-plan-1/plan.json"), "f" * 40  # not the reused Rust gate's commit
+        units = copy.deepcopy(plan["units"])
+        units["windows"].update(scheduled=True, hit={"run_id": str(PROOF_RUN), "attempt": "1", "sha": proof,
+                                                     "result": "success", "outputs": {},
+                                                     "artifacts": ["evidence-windows-1"]})
+        restore = [dict(self.PIN, unit="windows", name="evidence-windows-1", base="evidence-windows",
+                        **{"from": {"run": PROOF_RUN, "attempt": 1, "sha": proof}})]
+        result, github = self.record_of(needs=self.plan_needs(dict(plan, units=units), {"windows": self.KEY}),
+                                        env=environment(GITHUB_EVENT_NAME="push"), units=units, restore=restore)
+        unit = result["units"]["windows"]
+        self.assertEqual((unit["result"], unit["job_id"], unit["job_conclusion"]), ("success", 157775178100, "success"))
+        self.assertEqual(unit["from"], {"run": PROOF_RUN, "attempt": 1, "sha": proof})
+        for absent in ("key", "from_tree", "restored", "hardware_pin"):
+            self.assertNotIn(absent, unit)
+        self.assertNotIn(proof, github.trees_read, "no proof's tree is read for a unit that ran here")
+
+    def test_a_unit_run_here_names_its_one_job_only(self):
+        """A unit whose job calls a workflow (run 1657's gpu-linux: gpu-linux / prepare, gpu-linux / linux, ...) has no
+        one job: none is named. Two jobs of one name map to neither, so the unit names none; a job still running has an
+        id and no conclusion yet."""
+        result = build(FakeGitHub(ALL))
+        self.assertEqual(result["units"]["gpu-linux"]["result"], "failure")
+        self.assertNotIn("job_id", result["units"]["gpu-linux"])
+        self.assertEqual((result["units"]["windows"]["job_id"], result["units"]["windows"]["job_conclusion"]),
+                         (157775178100, "success"))
+        jobs = copy.deepcopy(load("jobs.json"))
+        twice = dict(next(entry for entry in jobs if entry["name"] == "windows"), id=157775178999)
+        self.assertNotIn("job_id", build(FakeGitHub(ALL, jobs=jobs + [twice]))["units"]["windows"])
+        next(entry for entry in jobs if entry["name"] == "windows").update(status="in_progress", conclusion=None)
+        running = build(FakeGitHub(ALL, jobs=jobs))["units"]["windows"]
+        self.assertEqual(running["job_id"], 157775178100)
+        self.assertNotIn("job_conclusion", running)
 
 
 class PartialRecord(unittest.TestCase):

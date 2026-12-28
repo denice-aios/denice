@@ -6,7 +6,9 @@ It joins what the run already keeps: GitHub's run and its jobs and steps for thi
 matrix leg, needs (as job ids), system and target (from ci.yml, the workflows it calls, .github/ci-units.yml and the plan;
 GitHub's API returns none of them: see "the jobs" below), ci-source.json (the version job), plan.json (the plan job: the units this
 run considered, ran, reused or left out, each with the system and target the plan recorded for it, null when
-unknown) and gate.json (the gate's verdicts), and, for a probe, probe-outcome.json.
+unknown; a reused unit's proof key, its commit's tree, read from GitHub, and the artifacts the plan pinned from it, and
+a unit run here's own job, each only when known) and gate.json (the gate's verdicts), and, for a probe,
+probe-outcome.json.
 The source's work items and pull requests come from work-check's record (eng/work/validate.py --record): the pull
 request's Work: block, or every pull request a push or merge-queue group brings with the work each promotion or
 back-merge carries; a probe's come from its request.
@@ -61,6 +63,9 @@ validate = importlib.import_module("validate")
 SYSTEMS, WORKFLOW = probe.SYSTEMS, probe.WORKFLOW
 gh_api, load_yaml, newest_attempt, origin = proofs.gh_api, proofs.load_yaml, proofs.newest_attempt, proofs.origin
 live_artifacts = proofs.live_artifacts
+COMMIT = proofs.ledger_history.COMMIT
+# A proof key (proofs.sha: a SHA-256 in hex), as the plan computes it and a proof's manifest records it.
+PROOF_KEY = re.compile(r"[0-9a-f]{64}")
 
 SCHEMA = 1
 UNAVAILABLE = "unavailable"
@@ -624,25 +629,132 @@ def recorded_place(entry):
     return {"system": entry.get("system"), "target": entry.get("target")}
 
 
-def units_part(plan, gate, outcome, mapped, needs):
+def plan_output(needs, name):
+    """An output of the plan job as this run's needs carry it (ci.yml record job, NEEDS: toJSON(needs), each output a
+    JSON string), read; None when the needs, the output or its JSON cannot be read."""
+    plan_job = needs.get("plan") if isinstance(needs, dict) else None
+    outputs = plan_job.get("outputs") if isinstance(plan_job, dict) else None
+    try:
+        return json.loads(outputs.get(name)) if isinstance(outputs, dict) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def compared_key(uid, unit, needs):
+    """The proof key the plan compared for a unit it found a proof of: the key it looked up proof-<key> by
+    (probe-proof-<key> for a probe), which the proof's manifest must record (proofs.Lookup.find). A probe's plan.json
+    records it with the unit (plan.py `key`); an ordinary plan.json does not, so it is the plan job's `keys` output,
+    only when that output's plan holds this very hit for the unit (its `units` output), so a plan of another attempt
+    never lends its key. None when neither gives one."""
+    key = unit.get("key")
+    if not (isinstance(key, str) and PROOF_KEY.fullmatch(key)):
+        keys, planned = plan_output(needs, "keys"), plan_output(needs, "units")
+        mine = planned.get(uid) if isinstance(planned, dict) else None
+        same = isinstance(mine, dict) and mine.get("hit") == unit["hit"]
+        key = keys.get(uid) if same and isinstance(keys, dict) else None
+    return key if isinstance(key, str) and PROOF_KEY.fullmatch(key) else None
+
+
+def origin_tree(commit, github, trees):
+    """The Git tree of the commit a reused proof's manifest records (its `sha`: GitHub's head commit for a push, the
+    merge commit GitHub made for a pull request run), read from GitHub (GitHub.tree, as the source's own tree), once per
+    commit (`trees`). None when the manifest records no full commit or GitHub does not give its tree: never another
+    commit's, such as a pull request's head."""
+    if not (isinstance(commit, str) and COMMIT.fullmatch(commit)):
+        return None
+    if commit not in trees:
+        trees[commit] = github.tree(commit)
+    return trees[commit]
+
+
+def pinned(entry):
+    """Whether a plan.json entry holds the pin the plan made (Pins): GitHub's artifact id and the SHA-256 digest GitHub
+    recorded for the artifact at upload."""
+    return (isinstance(entry, dict) and isinstance(entry.get("name"), str) and type(entry.get("artifact_id")) is int
+            and isinstance(entry.get("digest"), str) and entry["digest"].startswith("sha256:"))
+
+
+def restored_pins(plan, uid):
+    """Each artifact the plan restored for a unit from its proof (plan.json `restore`, the unit's entries), with its pin
+    (pinned) and the run, attempt and commit that made it (`from`): [{name, artifact_id, digest, from}], an entry
+    without a pin left out (a plan from before it pinned them pinned none)."""
+    return [{key: entry[key] for key in ("name", "artifact_id", "digest", "from")}
+            for entry in plan.get("restore") or []
+            if pinned(entry) and entry.get("unit") == uid and isinstance(entry.get("from"), dict)]
+
+
+def pin_origin(pin):
+    """{run, attempt, sha} of the artifact a hardware pin names (plan.json `hardware`: origin_run, origin_attempt,
+    origin_sha), the attempt the one that uploaded it, which a proof saved by a later attempt keeps (plan.py made)."""
+    return {"run": pin["origin_run"], "attempt": pin["origin_attempt"], "sha": pin["origin_sha"]}
+
+
+def hardware_pin(plan, uid):
+    """The artifact of a reused GPU unit's proof that the plan pinned for the ledger and record jobs to read in place
+    (plan.json `hardware`, .github/actions/ci-proof-read): {name, artifact_id, digest, from}, or None when the plan
+    pinned none (a unit that ran here, a probe, or a plan from before it pinned them)."""
+    pins = plan.get("hardware")
+    pin = pins.get(uid) if isinstance(pins, dict) else None
+    if not pinned(pin) or not all(field in pin for field in ("origin_run", "origin_attempt", "origin_sha")):
+        return None
+    return {"name": pin["name"], "artifact_id": pin["artifact_id"], "digest": pin["digest"], "from": pin_origin(pin)}
+
+
+def reuse_evidence(uid, unit, commit, plan, needs, github, trees):
+    """What the record keeps beside a reused proof's origin, each only when it is known: the proof key the plan compared
+    (`key`, compared_key), the tree of the proof's commit (`from_tree`, origin_tree), the artifacts restored from it
+    with their pins (`restored`, restored_pins) and a GPU unit's hardware results read in place with theirs
+    (`hardware_pin`); `commit` is the proof's (its origin's sha). The job that made the result is not among them: the
+    manifest names none, and a job of the proof's run found by its name would be a guess; the record of the proof's
+    own run names it (producing_job) when it could."""
+    evidence = {"key": compared_key(uid, unit, needs), "from_tree": origin_tree(commit, github, trees),
+                "restored": restored_pins(plan, uid), "hardware_pin": hardware_pin(plan, uid)}
+    return {name: value for name, value in evidence.items() if value}
+
+
+def producing_job(unit, mapped):
+    """GitHub's own id and conclusion of the one job of this attempt that ran a unit (leg_of), for a later run that
+    reuses the unit's proof to look up in this record: {job_id, job_conclusion}, the conclusion only once the job
+    completed. Empty when no single job of this attempt is the unit's: a unit whose job calls a workflow runs as several
+    jobs (gpu-linux / prepare, gpu-linux / linux, ...), none of them the unit's alone, and a name two jobs share maps to
+    neither (map_jobs)."""
+    leg = leg_of(unit, mapped)
+    if leg is None:
+        return {}
+    found = {"job_id": leg["id"]}
+    if leg.get("status") == "completed" and isinstance(leg.get("conclusion"), str):
+        found["job_conclusion"] = leg["conclusion"]
+    return found
+
+
+def units_part(plan, gate, outcome, mapped, needs, github):
     """Each unit the plan considered, {result, system, target, from, gate}, and each entry it left out, {result:
-    omitted, reason, system, target}: a reused unit's result is "reused" with its proof's origin. The system (macos,
-    windows or linux) and target (RID) are the plan's (recorded_place): null when unknown."""
+    omitted, reason, system, target}: a reused unit's result is "reused" with its proof's origin, and with the proof's
+    key, commit tree and pinned artifacts where known (reuse_evidence); a unit run here (scheduled, a hit or not) has
+    the id and conclusion of the one job that ran it where there is one (producing_job). The system (macos, windows
+    or linux) and target (RID) are the plan's (recorded_place): null when unknown."""
     if not available(plan):
         return UNAVAILABLE
-    units = {}
+    units, trees = {}, {}
     for uid, unit in plan["units"].items():
         hit = unit.get("hit")
+        reused = bool(hit) and not unit["scheduled"]
         probe_status = outcome["units"].get(uid, {}).get("status") if available(outcome) else None
         if probe_status:
             entry = {"result": probe_status}
-        elif hit and not unit["scheduled"]:
+        elif reused:
             entry = {"result": "reused"}
         else:
             entry = {"result": ran(unit, mapped, needs)}
         entry.update(recorded_place(unit))
         if hit:
             entry["from"] = origin(hit)
+        # A unit the plan scheduled ran here, a signing unit with a proof hit on a push too (plan.py: it runs and signs
+        # afresh, its tests proven): it carries its own job, never the proof's reuse evidence.
+        if reused:
+            entry.update(reuse_evidence(uid, unit, entry["from"]["sha"], plan, needs, github, trees))
+        elif unit["scheduled"]:
+            entry.update(producing_job(unit, mapped))
         if available(gate) and uid in gate.get("units", {}):
             entry["gate"] = gate["units"][uid]
         units[uid] = entry
@@ -740,8 +852,7 @@ def hardware_sources(units, pins, attempt, names):
             if not isinstance(pin, dict) or not pin.get("artifact_id"):
                 found.append(HardwareSource(uid, rid, None, None, None, "the plan pinned no hardware results of its proof"))
             else:
-                found.append(HardwareSource(uid, rid, pin["name"], None, {"run": pin["origin_run"],
-                                            "attempt": pin["origin_attempt"], "sha": pin["origin_sha"]}, None))
+                found.append(HardwareSource(uid, rid, pin["name"], None, pin_origin(pin), None))
     return found
 
 
@@ -874,7 +985,7 @@ def build_record(env, github, workflow, needs, results=None, parts=None, hardwar
         "version": env.get("VERSION") or UNAVAILABLE,
         "targets": targets_part(plan),
         "jobs": jobs_part(mapped, workflow, run_id, record["source"]["stage"], plan),
-        "units": units_part(plan, gate, outcome, mapped, needs),
+        "units": units_part(plan, gate, outcome, mapped, needs, github),
         **results_part(results, github, run_id, names, attempt),
         "hardware_tests": hardware_part(plan, github, run_id, attempt, names, hardware, results, record["source"]["checkout"]),
     })
