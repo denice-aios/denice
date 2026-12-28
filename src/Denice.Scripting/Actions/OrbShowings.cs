@@ -41,22 +41,38 @@ internal sealed class OrbShowings
         }
     }
 
+    /// <summary>
+    /// Ends a showing whose step was interrupted before the orb answered: it is taken off the list and cancelled, so the
+    /// orb ends it even when the run's stop has not yet reached its linked cancellation, which is released with the step.
+    /// </summary>
+    /// <param name="showing">The cancellation the showing was opened with.</param>
+    internal void Cancel(CancellationTokenSource showing)
+    {
+        // Cancelled under the gate, as Clear cancels: the step releases the source only once this returns, so no
+        // cancellation reaches a released source.
+        lock (_gate)
+        {
+            _open.Remove(showing);
+            showing.Cancel();
+        }
+    }
+
     /// <summary>Ends every showing the script asked for that has not ended: each is cancelled.</summary>
     /// <returns>How many were cancelled.</returns>
     internal int Clear()
     {
-        CancellationTokenSource[] open;
+        // Each is cancelled under the gate: a step releases its source only after Close or Cancel, which wait on the gate,
+        // so a showing whose step ends meanwhile is never cancelled once released.
         lock (_gate)
         {
-            open = [.. _open];
+            CancellationTokenSource[] open = [.. _open];
             _open.Clear();
-        }
+            foreach (CancellationTokenSource showing in open)
+            {
+                showing.Cancel();
+            }
 
-        foreach (CancellationTokenSource showing in open)
-        {
-            showing.Cancel();
+            return open.Length;
         }
-
-        return open.Length;
     }
 }

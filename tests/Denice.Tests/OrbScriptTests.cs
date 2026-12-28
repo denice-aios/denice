@@ -136,6 +136,48 @@ public sealed class OrbScriptTests : IDisposable
     }
 
     [Fact]
+    public async Task AStepTheRunStops_CancelsItsShowingItself_BeforeTheStopHasReachedTheShowingsOwnCancellation()
+    {
+        using var stop = new CancellationTokenSource();
+        using var held = new ManualResetEventSlim();
+        CancellationToken showing = default;
+        CancellationTokenRegistration hold = default;
+        Task cancelling = Task.CompletedTask;
+        var never = new TaskCompletionSource<OrbShowingResult>();
+        using TestLayer t = Layer(TestOrbDisplay.Answering(_asked, (_, cancel) =>
+        {
+            showing = cancel;
+
+            // A stop's callbacks run newest first. This one is newer than the showing's own linked cancellation, so the
+            // stop is held here before it reaches that, while the step's wait, registered after the stop, ends at once.
+            hold = stop.Token.Register(() => held.Wait());
+            cancelling = stop.CancelAsync();
+            return never.Task;
+        }));
+        ScriptProgram program = ScriptEngine.Create().Load(TestScripts.Script("- call: { action: orb.logo, with: { seconds: 2 } }", "- end:"));
+
+        Task<RunSnapshot> run = Task.Run(() => program.Run(_log.Changed, stop.Token));
+        bool cancelledAtStepExit;
+        try
+        {
+            await ApplicationEndpointTests.Within(run);
+            cancelledAtStepExit = showing.IsCancellationRequested;
+        }
+        finally
+        {
+            // The held callback waits without a limit; it is always released here, before its cancellation is drained.
+            held.Set();
+            await ApplicationEndpointTests.Within(cancelling);
+            await hold.DisposeAsync();
+        }
+
+        RunSnapshot end = await run;
+        end.State.Should().Be(StepState.Stopped);
+        cancelledAtStepExit.Should().BeTrue("the step cancels its showing itself as it ends, before the stop reaches the showing");
+        never.Task.IsCompleted.Should().BeFalse("the orb never answered");
+    }
+
+    [Fact]
     public void OrbClear_CancelsEveryShowingTheScriptAskedForThatHasNotEnded()
     {
         using TestLayer t = Layer(TestOrbDisplay.Showing(_asked));
@@ -154,6 +196,24 @@ public sealed class OrbScriptTests : IDisposable
         second.IsCancellationRequested.Should().BeTrue();
         ended.IsCancellationRequested.Should().BeFalse("it had ended");
         open.Clear().Should().Be(0);
+    }
+
+    [Fact]
+    public void AShowingWhoseStepIsInterrupted_IsCancelledAndLeavesTheList_SoOrbClearPassesItBy()
+    {
+        using TestLayer t = Layer(TestOrbDisplay.Showing(_asked));
+        OrbShowings open = ServiceLookup.Get<OrbShowings>();
+        using var interrupted = new CancellationTokenSource();
+        using var waiting = new CancellationTokenSource();
+        open.Open(interrupted);
+        open.Open(waiting);
+
+        open.Cancel(interrupted);
+
+        interrupted.IsCancellationRequested.Should().BeTrue("its step was interrupted before the orb answered");
+        waiting.IsCancellationRequested.Should().BeFalse("only the interrupted showing is cancelled");
+        open.Clear().Should().Be(1, "the interrupted showing has left the list");
+        waiting.IsCancellationRequested.Should().BeTrue();
     }
 
     [Fact]

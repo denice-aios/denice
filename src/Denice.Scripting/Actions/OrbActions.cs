@@ -108,19 +108,32 @@ internal static class OrbActions
     private static void Show(OrbContent content, TimeSpan seconds, OrbPriority priority, CancellationToken stopping)
     {
         using var showing = CancellationTokenSource.CreateLinkedTokenSource(stopping);
-        ServiceLookup.Get<OrbShowings>().Open(showing);
+        OrbShowings showings = ServiceLookup.Get<OrbShowings>();
+        showings.Open(showing);
+        OrbShowingResult? result = null;
         try
         {
             Task<OrbShowingResult> shown = ServiceLookup.Get<IOrbDisplay>().ShowAsync(new OrbShowRequest(content, seconds, priority), showing.Token);
-            OrbShowingResult result = shown.WaitAsync(Timeout.InfiniteTimeSpan, ServiceLookup.Get<TimeProvider>(), stopping).GetAwaiter().GetResult();
-            if (result.End == OrbShowingEnd.Refused)
-            {
-                throw new ScriptStepException($"The orb refused it: {result.Reason}");
-            }
+            result = shown.WaitAsync(Timeout.InfiniteTimeSpan, ServiceLookup.Get<TimeProvider>(), stopping).GetAwaiter().GetResult();
         }
         finally
         {
-            ServiceLookup.Get<OrbShowings>().Close(showing);
+            // A step the run's stop interrupts cancels its showing itself before the source is released: the stop's
+            // callbacks run newest first, so the wait can end, and the step release the linked source, before the stop
+            // reaches it.
+            if (result is null)
+            {
+                showings.Cancel(showing);
+            }
+            else
+            {
+                showings.Close(showing);
+            }
+        }
+
+        if (result.End == OrbShowingEnd.Refused)
+        {
+            throw new ScriptStepException($"The orb refused it: {result.Reason}");
         }
     }
 }
