@@ -350,38 +350,80 @@ class Attempts(unittest.TestCase):
             for outcome in ("failure", "cancelled", "skipped", ""):
                 self.assertEqual(record.place_download({"x-1"}, "x-*", root / "none", root / "into", outcome), [])
 
-    def test_the_ledger_and_release_jobs_place_each_pattern_download_where_their_readers_look(self):
-        """ci.yml as it is: the ledger job's evidence and hardware downloads end in $RUNNER_TEMP/ledger-inputs, the
-        folder its build step reads (--artifacts "$inputs"), and the release job's in the folders its later steps read,
-        each through a place step after the download, given the download's pattern, path and outcome, with GH_TOKEN.
-        Each broken handoff leaves the download in its own path: the place step moved above the downloads, its token
-        removed, a path changed or another step's outcome given."""
+    def test_the_ledger_and_release_jobs_place_each_pattern_download_before_the_step_that_reads_it(self):
+        """ci.yml as it is: before the ledger job's build step (--artifacts "$RUNNER_TEMP/ledger-inputs") its evidence
+        and hardware downloads are in ledger-inputs, and before the release job's record step its pattern downloads are
+        in the folders that step reads, each through the job's one place step as written, with a non-empty GH_TOKEN.
+        A release that cannot place stops there (no continue-on-error); the ledger's place step continues, and the
+        build step, which runs and fails on what is missing, does too. Each broken handoff leaves the download in its
+        own path: the place step moved above its downloads or below its reader, its token removed or empty, run only
+        `if: failure()`, from another folder, after another command, with `|| true` or another run, or given another
+        path or another step's outcome."""
         jobs = record.load_yaml(record.ROOT / record.WORKFLOW)["jobs"]
-        ledger, release = jobs["ledger"], jobs["release"]
-        ledger_folders = record.download_folders(ledger["steps"], ledger.get("env"))
-        for pattern in ("evidence-*", "hardware-tests-linux-x64-*", "hardware-tests-win-x64-*"):
-            self.assertEqual(ledger_folders[pattern], "$RUNNER_TEMP/ledger-inputs", pattern)
-        build = next(step["run"] for step in ledger["steps"] if "eng/test-ledger.py build" in str(step.get("run", "")))
-        self.assertIn('inputs="$RUNNER_TEMP/ledger-inputs"', build)
-        self.assertIn('--artifacts "$inputs"', build)
-        release_folders = record.download_folders(release["steps"], release.get("env"))
-        self.assertEqual({pattern: release_folders[pattern] for pattern in
-                          ("evidence-*", "hardware-tests-*", "ci-plan-*", "coverage-json-*", "diagnostics-{macos,linux,windows}")},
-                         {"evidence-*": "evidence-artifacts", "hardware-tests-*": "evidence-artifacts",
-                          "ci-plan-*": "plan-artifacts", "coverage-json-*": "coverage-artifacts",
-                          "diagnostics-{macos,linux,windows}": "diagnostics-artifacts"})
-        steps = release["steps"]
-        at = next(index for index, step in enumerate(steps) if record.PLACE in str(step.get("run", "")))
-        broken = {
-            "moved above the downloads": [steps[at]] + steps[:at] + steps[at + 1:],
-            "without its token": steps[:at] + [{key: value for key, value in steps[at].items() if key != "env"}] + steps[at + 1:],
-            "given another path": steps[:at] + [{**steps[at], "run": steps[at]["run"].replace("release-downloads/ci-plan", "release-downloads/other")}] + steps[at + 1:],
-            "given another step's outcome": steps[:at] + [{**steps[at], "run": steps[at]["run"].replace("steps.plan-download.outcome", "steps.coverage-download.outcome")}] + steps[at + 1:],
+        readers = {"ledger": "eng/test-ledger.py build", "release": "eng/work/release.py record"}
+        expected = {
+            "ledger": {pattern: "$RUNNER_TEMP/ledger-inputs"
+                       for pattern in ("evidence-*", "hardware-tests-linux-x64-*", "hardware-tests-win-x64-*")},
+            "release": {"evidence-*": "evidence-artifacts", "hardware-tests-*": "evidence-artifacts",
+                        "ci-plan-*": "plan-artifacts", "coverage-json-*": "coverage-artifacts",
+                        "diagnostics-{macos,linux,windows}": "diagnostics-artifacts"},
         }
-        for how, changed in broken.items():
-            with self.subTest(how):
-                self.assertEqual(record.download_folders(changed, release.get("env"))["ci-plan-*"],
-                                 "$RUNNER_TEMP/release-downloads/ci-plan")
+        own = {"ledger": ("evidence-*", "$RUNNER_TEMP/ledger-downloads/evidence"),
+               "release": ("ci-plan-*", "$RUNNER_TEMP/release-downloads/ci-plan")}
+
+        def at(steps, text):
+            return next(index for index, step in enumerate(steps) if text in str(step.get("run", "")))
+
+        def handed(name, steps, env):
+            return record.download_folders(steps[:at(steps, readers[name])], env)
+
+        for name, job in ((name, jobs[name]) for name in readers):
+            steps, env = job["steps"], job.get("env") or {}
+            place, reader = at(steps, record.PLACE), at(steps, readers[name])
+            self.assertLess(place, reader, name)
+            self.assertEqual({pattern: handed(name, steps, env)[pattern] for pattern in expected[name]}, expected[name])
+            self.assertNotIn("continue-on-error", steps[reader], name)
+            self.assertNotIn("if", steps[reader], name)
+            self.assertEqual(steps[place].get("continue-on-error"), True if name == "ledger" else None, name)
+            step = steps[place]
+            run = step["run"]
+            token = "job" if "GH_TOKEN" in env else "step"
+            without_token = (({k: v for k, v in env.items() if k != "GH_TOKEN"}, step) if token == "job" else
+                             (env, {k: v for k, v in step.items() if k != "env"}))
+            empty_token = (({**env, "GH_TOKEN": ""}, step) if token == "job" else
+                           (env, {**step, "env": {**step["env"], "GH_TOKEN": ""}}))
+            pattern, folder = own[name]
+            first_download = min(index for index, other in enumerate(steps)
+                                 if str(other.get("uses", "")).startswith("actions/download-artifact@"))
+            moved_up = steps[:first_download] + [step] + [other for other in steps[first_download:] if other is not step]
+            rest = [other for other in steps if other is not step]
+            moved_down = rest[:at(rest, readers[name]) + 1] + [step] + rest[at(rest, readers[name]) + 1:]
+            ids = [other["id"] for other in steps[:place] if other.get("id")
+                   and str(other.get("uses", "")).startswith("actions/download-artifact@")]
+            own_id = next(other["id"] for other in steps[:place] if (other.get("with") or {}).get("pattern") == pattern)
+            other_id = next(each for each in ids if each != own_id)
+
+            def with_step(changed_step):
+                return [changed_step if other is step else other for other in steps]
+
+            broken = {
+                "moved above its downloads": (env, moved_up),
+                "moved below its reader": (env, moved_down),
+                "without its token": (without_token[0], with_step(without_token[1])),
+                "with an empty token": (empty_token[0], with_step(empty_token[1])),
+                "run only if: failure()": (env, with_step({**step, "if": "failure()"})),
+                "run from another folder": (env, with_step({**step, "working-directory": "sub"})),
+                "after another command": (env, with_step({**step, "run": "echo " + run})),
+                "with || true": (env, with_step({**step, "run": run + " || true"})),
+                "for another run": (env, with_step({**step, "run": run.replace('--run "$GITHUB_RUN_ID"', "--run 1")})),
+                "given another path": (env, with_step({**step, "run": run.replace(f'"{folder}"', '"$RUNNER_TEMP/other"')})),
+                "given another step's outcome": (env, with_step({**step, "run": run.replace(
+                    f"steps.{own_id}.outcome", f"steps.{other_id}.outcome")})),
+            }
+            for how, (changed_env, changed) in broken.items():
+                with self.subTest(job=name, broken=how):
+                    self.assertNotEqual((changed_env, changed), (env, steps))
+                    self.assertEqual(handed(name, changed, changed_env)[pattern], folder)
 
     def test_place_names_a_download_that_does_not_fit_the_run_s_artifacts(self):
         """A download whose contents do not fit the artifacts the pattern matches stays where it is, named: files with no

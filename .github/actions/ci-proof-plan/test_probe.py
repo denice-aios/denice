@@ -1481,10 +1481,10 @@ class ReleaseWorkflow(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("ci_record", ROOT / "eng/ci-record.py")
         record = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(record)
-        diagnostics = [pattern for pattern in record.download_folders(before, job.get("env"))
-                       if str(pattern).startswith("diagnostics-")]
+        folders = record.download_folders(before, job.get("env"))
+        diagnostics = [pattern for pattern in folders if str(pattern).startswith("diagnostics-")]
         self.assertEqual(len(diagnostics), 1, diagnostics)
-        self.assertEqual(record.download_folders(before, job.get("env"))[diagnostics[0]], given["--diagnostics"])
+        self.assertEqual(folders[diagnostics[0]], given["--diagnostics"])
 
 
 class PrePublicationInstall(unittest.TestCase):

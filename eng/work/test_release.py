@@ -1064,9 +1064,10 @@ class WorkflowCalls(unittest.TestCase):
     def test_the_release_job_checks_and_publishes_the_record_it_writes_from_the_folders_it_downloads(self):
         """record writes <dist>/release-record.json (no --out); the job signs it into <dist>/release-record.json.
         cosign.bundle, and verify and files read those, verify against the same dist folder, commit, run and attempt.
-        Each folder record reads is one the steps before the record step leave artifacts in (eng/ci-record.py
-        download_folders: a download's own path, or the folder the place step moves a pattern download into), and a
-        broken handoff is none: the place step left out, or a place --download whose path is not the download's."""
+        Each folder record reads holds exactly the downloads it needs when the record step runs (eng/ci-record.py
+        download_folders over the steps before it): dist the signed-* files, downloaded straight into it, and the others
+        what the place step moves there. Each option given another option's folder is a wrong handoff. Where the place
+        step is checked, moved or broken: test-ci-record."""
         ci = self.ci_calls()
         record, verify, files = ci["record"], ci["verify"], ci["files"]
         self.assertIsNone(record.out)
@@ -1080,18 +1081,20 @@ class WorkflowCalls(unittest.TestCase):
         self.assertEqual(len(signing), 1)
         self.assertRegex(signing[0], rf"cosign sign-blob\b[^\n]*--bundle {re.escape(bundle)} {re.escape(written)}\n")
         before = steps[:next(at for at, step in enumerate(steps) if "release.py record" in step.get("run", ""))]
-        handed = set(self.download_folders(before, job.get("env")).values())
-        for option in ("dist", "coverage", "evidence", "plan", "diagnostics"):
-            with self.subTest(option=option):
-                self.assertIn(getattr(record, option), handed, f"--{option} is no folder the release job hands record")
-        placing = [at for at, step in enumerate(before) if "eng/ci-record.py place" in step.get("run", "")]
-        self.assertEqual(len(placing), 1)
-        without = before[:placing[0]] + before[placing[0] + 1:]
-        self.assertFalse({record.coverage, record.evidence, record.plan, record.diagnostics}
-                         & set(self.download_folders(without, job.get("env")).values()))
-        moved = before[:placing[0]] + [{**before[placing[0]], "run": before[placing[0]]["run"].replace(
-            "release-downloads/ci-plan", "release-downloads/elsewhere")}] + before[placing[0] + 1:]
-        self.assertNotIn(record.plan, set(self.download_folders(moved, job.get("env")).values()))
+        folders = self.download_folders(before, job.get("env"))
+        sources = {"dist": {"signed-*"}, "coverage": {"coverage-json-*"}, "evidence": {"evidence-*", "hardware-tests-*"},
+                   "plan": {"ci-plan-*"}, "diagnostics": {"diagnostics-{macos,linux,windows}"}}
+
+        def given(args):
+            return {option: {pattern for pattern, folder in folders.items() if folder == getattr(args, option)}
+                    for option in sources}
+
+        self.assertEqual(given(record), sources)
+        for option in sources:
+            for other in sorted(set(sources) - {option}):
+                with self.subTest(option=option, given=other):
+                    wrong = argparse.Namespace(**{**vars(record), option: getattr(record, other)})
+                    self.assertNotEqual(given(wrong)[option], sources[option])
 
     download_folders = staticmethod(release.test_ledger.ci_record.download_folders)
 

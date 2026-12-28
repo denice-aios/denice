@@ -1117,15 +1117,18 @@ def place_download(names, pattern, download, into, outcome):
 
 
 PLACE = "eng/ci-record.py place"
+PLACE_RUN = ["python3", "-IB", PLACE.split()[0], "place", "--run", "$GITHUB_RUN_ID"]
 
 
 def download_folders(steps, env=None):
     """{download: folder}: where a job's steps, in their order, leave what each download step fetches, keyed by its
     pattern (or its name, for a download by name): the step's own path, or, when a later place step moves it, that
-    step's folder. A place step moves a download only when its --download gives the step's pattern and path and the
-    step's own outcome (steps.<id>.outcome), and GH_TOKEN is set for it (its env or the job's `env`), which reading the
-    run's artifacts needs. The workflow tests read the ledger and release jobs' handoffs with it, so a place step above
-    its downloads, without its token, or given another path or outcome leaves the download in its own path. A step's
+    step's folder. A place step counts only as the workflow writes it: exactly PLACE_RUN followed by --download
+    quadruples and nothing else (no prefix, other run or `|| true`), with no `if` or `working-directory`, and a
+    non-empty GH_TOKEN (its env over the job's `env`), which reading the run's artifacts needs. It moves a download
+    only when its --download gives the step's pattern and path and the step's own outcome (steps.<id>.outcome). The
+    workflow tests read the ledger and release jobs' handoffs with it, so a place step above its downloads, changed,
+    without its token, or given another path or outcome leaves the download in its own path. A step's
     ${{ runner.temp }} is its script's $RUNNER_TEMP."""
     folders, ids = {}, {}
     for step in steps:
@@ -1134,13 +1137,20 @@ def download_folders(steps, env=None):
             key = given.get("pattern") or given.get("name")
             folders[key] = str(given.get("path")).replace("${{ runner.temp }}", "$RUNNER_TEMP")
             ids[key] = step.get("id")
-        elif PLACE in str(step.get("run", "")) and "GH_TOKEN" in {**(env or {}), **(step.get("env") or {})}:
-            words = shlex.split(step["run"].replace("\\\n", " "))
-            for at, word in enumerate(words):
-                pattern, folder, into, outcome = (words[at + 1:at + 5] + [None] * 4)[:4]
-                if (word == "--download" and folders.get(pattern) == folder and ids.get(pattern)
-                        and outcome == f"${{{{ steps.{ids[pattern]}.outcome }}}}"):
-                    folders[pattern] = into
+            continue
+        if PLACE not in str(step.get("run", "")) or step.keys() & {"if", "working-directory"}:
+            continue
+        if not {**(env or {}), **(step.get("env") or {})}.get("GH_TOKEN"):
+            continue
+        words = shlex.split(step["run"])
+        given = words[len(PLACE_RUN):]
+        if words[:len(PLACE_RUN)] != PLACE_RUN or len(given) % 5 or any(word != "--download" for word in given[::5]):
+            continue
+        for at in range(0, len(given), 5):
+            pattern, folder, into, outcome = given[at + 1:at + 5]
+            if (folders.get(pattern) == folder and ids.get(pattern)
+                    and outcome == f"${{{{ steps.{ids[pattern]}.outcome }}}}"):
+                folders[pattern] = into
     return folders
 
 
