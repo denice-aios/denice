@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using Denice.Scripting.Values;
 using Denice.Yaml;
@@ -10,7 +11,8 @@ namespace Denice.Scripting.Script;
 
 /// <summary>
 /// Gate 2 (Shape): turns the YAML nodes into the language's nodes. A script is <c>language: denice-script/1</c>, an
-/// optional <c>settings</c> mapping of setting names to scalar values, and a <c>run</c> list; each step is one command (<c>call</c>, <c>end</c>, <c>if</c>, <c>switch</c>, <c>for-each</c>,
+/// optional <c>settings</c> mapping of setting names to scalar values, an optional <c>features</c> list of the GitHub
+/// issue numbers of the Features it demonstrates (read by CI's recording check, not by the run), and a <c>run</c> list; each step is one command (<c>call</c>, <c>end</c>, <c>if</c>, <c>switch</c>, <c>for-each</c>,
 /// <c>while</c>) with its own fields. Every key in a mapping is different; repeats are list items.
 /// </summary>
 internal static class ScriptShape
@@ -31,7 +33,7 @@ internal static class ScriptShape
             throw ScriptFields.Shape(root.Line, $"A script is a mapping that starts with language: {Language}.");
         }
 
-        ScriptFields fields = ScriptFields.Of(script, "A script", script.Line, ["language", "run"], ["settings"]);
+        ScriptFields fields = ScriptFields.Of(script, "A script", script.Line, ["language", "run"], ["settings", "features"]);
         YamlEntry language = fields.Required("language");
         if (language.Value is not YamlScalar { Text: Language })
         {
@@ -45,6 +47,7 @@ internal static class ScriptShape
             throw ScriptFields.Shape(language.Line, $"language is {Language}, not {named}.");
         }
 
+        CheckFeatures(fields.Optional("features"));
         YamlEntry run = fields.Required("run");
         return new ScriptDocument(Settings(fields.Optional("settings")), Steps(run), run.Value.LastLine);
     }
@@ -69,6 +72,25 @@ internal static class ScriptShape
             YamlEmpty => throw ScriptFields.Shape(entry.Line, $"{entry.Key} has no value; write null for null."),
             _ => throw ScriptFields.Shape(entry.Line, $"{entry.Key} takes one value, not a list or a mapping."),
         })];
+    }
+
+    // features: [ 410, 431 ]: the issue numbers of the Features a recording of this script demonstrates. The run does not
+    // use them; eng/write-diagnostics-sidecar.sh copies them into the recording's identity for CI's recording check.
+    private static void CheckFeatures(YamlEntry? field)
+    {
+        if (field is null)
+        {
+            return;
+        }
+
+        bool numbers = field.Value is YamlSequence list && list.Items.All(item =>
+            item is YamlScalar scalar
+            && int.TryParse(scalar.Text, NumberStyles.None, CultureInfo.InvariantCulture, out int number)
+            && number > 0);
+        if (!numbers)
+        {
+            throw ScriptFields.Shape(field.Line, "features lists the issue numbers of the Features the script demonstrates, like features: [ 410 ].");
+        }
     }
 
     // A field that holds a list of steps, at least one.

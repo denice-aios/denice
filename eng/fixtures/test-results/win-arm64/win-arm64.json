@@ -1,0 +1,46 @@
+{
+  "label": "win-arm64",
+  "exit_code": 1,
+  "failures": [
+    {
+      "test": "Denice.Tests.UpdateServiceTests.TheLoop_RejectsMissingArguments",
+      "outcome": "Failed",
+      "full_name": "Denice.Tests.UpdateServiceTests.TheLoop_RejectsMissingArguments",
+      "assembly": "D:\\a\\denice\\denice\\tests\\Denice.Tests\\bin\\Release\\net10.0\\Denice.Tests.dll",
+      "message": "Assert.True() Failure\nExpected: True\nActual:   False\nthe wait overran: the runner was descheduled",
+      "trx": "TestResults\\win-arm64\\Denice.Tests\\win-arm64.trx",
+      "reason": "",
+      "cause": "the hosted runner deschedules the test process",
+      "issue": "#81",
+      "signature": "the wait overran: the runner was descheduled",
+      "matched": {
+        "signature": "the wait overran: the runner was descheduled"
+      },
+      "rerun": {
+        "outcome": "Passed",
+        "detail": "1 result(s) passed",
+        "seconds": 6.2,
+        "argv": [
+          "dotnet",
+          "test",
+          "D:\\a\\denice\\denice\\tests\\Denice.Tests\\Denice.Tests.csproj",
+          "-c",
+          "Release",
+          "--no-build",
+          "--filter",
+          "FullyQualifiedName=Denice.Tests.UpdateServiceTests.TheLoop_RejectsMissingArguments",
+          "--results-directory",
+          "D:\\a\\denice\\denice\\evidence\\unstable-reruns\\win-arm64\\1",
+          "--logger",
+          "trx;LogFileName=win-arm64.trx"
+        ]
+      }
+    }
+  ],
+  "problems": [],
+  "passed": true,
+  "accepted": [
+    "Denice.Tests.UpdateServiceTests.TheLoop_RejectsMissingArguments"
+  ],
+  "verdict": "Passes: every one of the 1 failure(s) had a known unstable cause and passed its rerun."
+}

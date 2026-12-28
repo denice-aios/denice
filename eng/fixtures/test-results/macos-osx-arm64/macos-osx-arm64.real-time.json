@@ -1,0 +1,19 @@
+{
+  "label": "macos-osx-arm64.real-time",
+  "exit_code": 1,
+  "failures": [
+    {
+      "test": "Denice.CrossPlatform.Tests.OrbCostTests.TheOrbsCostIsMeasuredPartByPart",
+      "outcome": "Failed",
+      "full_name": "Denice.CrossPlatform.Tests.OrbCostTests.TheOrbsCostIsMeasuredPartByPart",
+      "assembly": "/Users/runner/work/denice/denice/tests/Denice.CrossPlatform.Tests/bin/Release/net10.0/Denice.CrossPlatform.Tests.dll",
+      "message": "The orb's frame cost 4.1 ms, over its 2.5 ms budget",
+      "trx": "TestResults/osx-arm64/Denice.CrossPlatform.Tests/macos-osx-arm64.real-time.trx",
+      "reason": "the test is not flagged Unstable"
+    }
+  ],
+  "problems": [],
+  "passed": false,
+  "accepted": [],
+  "verdict": "Fails with exit code 1: 1 failure(s) not eligible for a rerun; nothing was rerun."
+}

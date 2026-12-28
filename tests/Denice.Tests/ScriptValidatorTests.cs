@@ -41,7 +41,10 @@ public sealed class ScriptValidatorTests
         { TestScripts.Lines("language: [ denice-script/1 ]", "run:", "  - end:"), "Line 1: language is denice-script/1, not a list." },
         { "- end:", "Line 1: A script is a mapping that starts with language: denice-script/1." },
         { TestScripts.Language, "Line 1: A script needs run." },
-        { TestScripts.Lines(TestScripts.Language, "run:", "  - end:", "name: x"), "Line 4: A script takes language, run and settings, not name." },
+        { TestScripts.Lines(TestScripts.Language, "run:", "  - end:", "name: x"), "Line 4: A script takes language, run, settings and features, not name." },
+        { TestScripts.Lines(TestScripts.Language, "features: 410", "run:", "  - end:"), "Line 2: features lists the issue numbers of the Features the script demonstrates, like features: [ 410 ]." },
+        { TestScripts.Lines(TestScripts.Language, "features: [ tabs ]", "run:", "  - end:"), "Line 2: features lists the issue numbers of the Features the script demonstrates, like features: [ 410 ]." },
+        { TestScripts.Lines(TestScripts.Language, "features: [ 0 ]", "run:", "  - end:"), "Line 2: features lists the issue numbers of the Features the script demonstrates, like features: [ 410 ]." },
         { TestScripts.Lines(TestScripts.Language, "run: 5"), "Line 2: run is a list of steps, each on its own '- ' line." },
         { TestScripts.Script("- jump:"), "Line 3: jump is not a command. A command is call, end, if, switch, for-each or while." },
         { TestScripts.Script("- end"), "Line 3: A step is one command on its own '- ' line: call, end, if, switch, for-each or while." },
@@ -155,6 +158,13 @@ public sealed class ScriptValidatorTests
     {
         using TestLayer t = Layer();
         _engine.Load(TestScripts.YourScript).Should().NotBeNull();
+    }
+
+    [Fact]
+    public void Load_AScriptNamingTheFeaturesItDemonstrates_PassesAllFourGates()
+    {
+        using TestLayer t = Layer();
+        _engine.Load(TestScripts.Lines(TestScripts.Language, "features: [ 410, 431 ]", "run:", "  - end:")).Should().NotBeNull();
     }
 
     [Fact]

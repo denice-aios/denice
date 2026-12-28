@@ -2,10 +2,12 @@
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from proofs import run  # noqa: E402
+from proofs import newest_attempt, run  # noqa: E402
 
 # The requester's test filters selected no hardware test on that GPU machine. The machine's other work
 # (its diagnostics recording) decides its result.
@@ -13,11 +15,22 @@ EMPTY_SELECTION = "no hardware tests selected by the requested filters"
 PASSED = {"success", "reused", EMPTY_SELECTION}
 
 
+def requested_work(repo, run_id):
+    """The probe request's `work` from this run's plan.json (the probe-request artifact), or "unavailable" when the
+    plan cannot be read."""
+    with tempfile.TemporaryDirectory() as directory:
+        try:
+            run("gh", "run", "download", run_id, "--repo", repo, "-n", "probe-request", "-D", directory)
+            return json.loads(Path(directory, "plan.json").read_text(encoding="utf-8"))["work"]
+        except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError):
+            return "unavailable"
+
+
 def main():
     env = os.environ
     units = json.loads(env["PROBE_UNITS"])
     needs = json.loads(env["PROBE_NEEDS"])
-    repo, run_id = env["GITHUB_REPOSITORY"], env["GITHUB_RUN_ID"]
+    repo, run_id, attempt = env["GITHUB_REPOSITORY"], env["GITHUB_RUN_ID"], int(env["GITHUB_RUN_ATTEMPT"])
     pages = json.loads(run("gh", "api", "--paginate", "--slurp",
                            f"repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100"))
     run_url = f"https://github.com/{repo}/actions/runs/{run_id}"
@@ -42,7 +55,10 @@ def main():
         elif proof_name in artifacts:
             # An independent phase in a bundled job can succeed before a different phase fails.
             state = "success"
-        declared = unit["artifacts"]
+        # An artifact uploaded as <name>-<attempt> (the task's attempt_artifacts, `attempt: true` in .github/ci-units.yml)
+        # by each attempt that makes it, built or restored: the newest up to this attempt is the unit's.
+        declared = [(newest_attempt(artifacts, name, attempt) or f"{name}-<attempt>")
+                    if name in unit.get("attempt_artifacts", ()) else name for name in unit["artifacts"]]
         missing = sorted(set(declared) - artifacts.keys())
         if state not in PASSED or missing:
             failures.append(f"{name}: {state}" + (f"; missing {', '.join(missing)}" if missing else ""))
@@ -61,7 +77,7 @@ def main():
             failures.append(f"{os_name}-stop did not complete successfully after {os_name}-start")
     Path(env["RUNNER_TEMP"], "probe-outcome.json").write_text(json.dumps({
         "sha": env["GITHUB_SHA"], "workflow_sha": env["GITHUB_WORKFLOW_SHA"], "run": run_url,
-        "units": outcomes, "failures": failures,
+        "work": requested_work(repo, run_id), "units": outcomes, "failures": failures,
     }, indent=2) + "\n", encoding="utf-8")
     with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
         summary.write("### Probe outcomes\n\n| Unit | Result | Evidence |\n|---|---|---|\n")

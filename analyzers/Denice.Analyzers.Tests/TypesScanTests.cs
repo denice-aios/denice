@@ -359,7 +359,12 @@ public sealed class TypesScanTests : IDisposable
 
         File.WriteAllText(Path.Combine(root, "categories.yaml"), $"binaries:\n  - name: {Assembly}\n    type: {category}\n");
 
-        string[] platform = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator);
+        // The .NET runtime's own assemblies only: the test host also loads this project's references (Denice.TestHelpers
+        // brings the product and its real Skia and CEF libraries), and the sample compiles against the stubs below instead.
+        string runtime = Path.GetDirectoryName(typeof(object).Assembly.Location)!;
+        string[] platform = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
+            .Where(path => string.Equals(Path.GetDirectoryName(path), runtime, StringComparison.Ordinal))
+            .ToArray();
         string composition = Stub(platform, "Denice.Composition", Composition);
         string libraries = Stub(platform, "NativeLibraries", Libraries);
 

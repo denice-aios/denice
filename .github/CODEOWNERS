@@ -2,3 +2,8 @@
 # eng/native-owner.globalconfig). Every change there needs the owner's review.
 /src/*.Native/** @tistocks
 /eng/native-owner.globalconfig @tistocks
+# The work rules' lists (docs/feature-release-tracking-spec.html; decision "value", Dec 26, 2026: adding an element needs a
+# Denice administrator's sign-off): the vocabulary, the developers whose approvals count, and the enforcement start.
+/eng/work/vocabulary.yaml @tistocks
+/eng/work/people.yaml @tistocks
+/eng/work/enforcement.json @tistocks

@@ -6,6 +6,7 @@ import re
 import subprocess
 
 from proofs import run
+import yaml_tool
 from yaml_tool import pinned_yq
 
 
@@ -23,10 +24,21 @@ SYSTEMS = {
 }
 GPU_TARGETS = {"gpu-linux": "linux-x64", "gpu-windows": "win-x64"}
 SYSTEM_NAMES = (*SYSTEMS, *GPU_TARGETS)
+
+
+def target_of(system):
+    """The target (RID) a selectable system name runs on: a hosted system is its RID, a GPU system its GPU_TARGETS RID."""
+    return GPU_TARGETS.get(system, system)
+
+
+# A target (RID) and the operating system a build's record names for it (plan.json and ci-record.json: system).
+RID = re.compile(r"(?P<os>osx|win|linux)-(?:x64|arm64)")
+SYSTEM_OF_RID = {"osx": "macos", "win": "windows", "linux": "linux"}
+OPERATING_SYSTEMS = {"macos", "windows", "linux"}
 # A pull request's own additions to its run: one line `CI: +name +name ...` in its description (Tim, 2026-12-09: "I want
 # the PRs to specify this without A physical cange to the CI.yaml script becuase that needs to be conssitent all the time.").
 CI_LINE = re.compile(r"^[ \t]*CI:(.*)$", re.MULTILINE)
-# The check jobs' runner per OS, by system: a check leg (`matrix: {os, runner}`) on one of these runners belongs to it.
+# Per-OS checks can use any selected runner of their OS. Per-target checks keep their own RID and runner.
 CHECK_RUNNERS = {
     "macOS": (("osx-arm64", "macos-latest"), ("osx-x64", "macos-15-intel")),
     "Windows": (("win-x64", "windows-latest"), ("win-arm64", "windows-11-arm")),
@@ -45,29 +57,7 @@ class RequestError(ValueError):
 
 
 def read_yaml(text, name):
-    def pairs(items):
-        value = {}
-        for key, item in items:
-            if key in value:
-                raise RequestError(f"{name}: duplicate YAML key {key!r}")
-            value[key] = item
-        return value
-
-    try:
-        yq = pinned_yq()
-    except ValueError as error:
-        raise RequestError(str(error)) from error
-    allowed = ("!!map", "!!seq", "!!str", "!!int", "!!bool", "!!null")
-    try:
-        # Inspect keys as well as values before yq expands aliases or merges on JSON export.
-        tags = run(yq, "-o=json", "-I=0", '... | [kind, tag, anchor]', "-", stdin=text)
-        for line in tags.splitlines():
-            kind, tag, anchor = json.loads(line)
-            if kind == "alias" or tag not in allowed or anchor:
-                raise RequestError(f"{name}: YAML aliases, anchors, custom tags and merge keys are not supported")
-        return json.loads(run(yq, "-o=json", "-I=0", ".", "-", stdin=text), object_pairs_hook=pairs)
-    except (json.JSONDecodeError, subprocess.CalledProcessError) as error:
-        raise RequestError(f"{name}: expected one valid YAML document") from error
+    return yaml_tool.read_yaml(text, name, RequestError)
 
 
 def mapping(value, fields, name):
@@ -110,7 +100,7 @@ def set_mode(value, key, name):
 
 def read_request(text):
     request = mapping(read_yaml(text, "request"), {
-        "version", "source", "run-type", "systems", "tests", "diagnostics", "jobs", "results",
+        "version", "source", "run-type", "systems", "tests", "diagnostics", "jobs", "results", "work",
     }, "request")
     schema_version(request, "request")
     source = mapping(request.get("source"), {"ref"}, "source")
@@ -142,6 +132,13 @@ def read_request(text):
     directory = results.get("directory")
     if directory is not None:
         string(directory, "results.directory")
+    # The issue this probe works on (`work: {issue: <n>}`), kept in plan.json and probe-outcome.json.
+    work = request.get("work")
+    if work is not None:
+        issue = mapping(work, {"issue"}, "work").get("issue")
+        if type(issue) is not int or issue < 1:
+            raise RequestError("work.issue: expected a positive integer issue number")
+        work = {"issue": issue}
     # Naming a GPU system selects its work: its hardware tests, its diagnostics recording, or both.
     if run_type == "selected" and (systems == "default" or not (
         any(spec.get("selection") == "include" for spec in overrides.values())
@@ -152,7 +149,7 @@ def read_request(text):
     return {
         "source_ref": source_ref, "run_type": run_type, "systems": systems, "tests": tests,
         "diagnostics": diagnostics, "policy": policy, "overrides": overrides,
-        "results": {"wait": wait, "directory": directory},
+        "results": {"wait": wait, "directory": directory}, "work": work,
     }
 
 
@@ -241,6 +238,60 @@ def effective_filter(eligible, filters):
     return f"({eligible})&(" + "|".join(f"({value})" for value in filters) + ")"
 
 
+def system_of(target):
+    """The operating system of a target (RID), or None for a value that is no target."""
+    rid = RID.fullmatch(target) if isinstance(target, str) else None
+    return SYSTEM_OF_RID[rid["os"]] if rid else None
+
+
+def located(target):
+    """{system, target} of work done or left out for a target, both None for work that names none."""
+    return {"system": system_of(target), "target": target}
+
+
+def place(job, matrix, units):
+    """(system, target) of a workflow job, or of a CI unit of that job (`matrix` its values, None for none), from the CI
+    units (`units`) and fixed tables only, never a name: the target from the leg's `rid` or `target` value; for a job of
+    a CI unit with no matrix, the target of the unit whose upstream it is that names a target (windows: coverage/win-x64);
+    for a GPU check and its called jobs, its GPU target (GPU_TARGETS). The system follows from the target, else from the
+    leg's `os` value. Both None for a job that names neither."""
+    values = matrix or {}
+    target = values.get("rid") or values.get("target")
+    if target is None and matrix is None:
+        own = [unit["id"] for unit in units if unit["job"] == job and "matrix" not in unit]
+        named = [unit["matrix"]["target"] for unit in units if len(own) == 1 and own[0] in unit.get("upstream", [])
+                 and "target" in (unit.get("matrix") or {})]
+        target = named[0] if len(named) == 1 else GPU_TARGETS.get(job)
+    if system_of(target):
+        return system_of(target), target
+    system = str(values.get("os", "")).lower()
+    return (system if system in OPERATING_SYSTEMS else None), None
+
+
+def built_targets(job, matrix, planned):
+    """The targets a plan records a job built when the job runs a probe's build unit: that unit's scope.rids, the one
+    scope that names rids (resolve, `add(uid, "build", {"rids": rids})`); None for a matrix leg, or when no unit of the
+    job in `planned` (the plan's units) has rids (an ordinary run's units record no scope)."""
+    if matrix is not None:
+        return None
+    built = [unit["scope"]["rids"] for unit in planned if unit.get("job") == job and unit.get("matrix") is None
+             and isinstance((unit.get("scope") or {}).get("rids"), list)]
+    return sorted({rid for rids in built for rid in rids}) if built else None
+
+
+def placed(job, matrix, units, planned):
+    """(system, target) of a job or unit (place), but for a job that runs a probe's build unit, whose target is what the
+    plan records it built (built_targets): the one rid it built; place's target when that is one of several it built;
+    else None, never a guess. Probe 1674's linux job built linux-x64 only, where place says linux-arm64 from the CI
+    units."""
+    system, target = place(job, matrix, units)
+    built = built_targets(job, matrix, planned)
+    if built is None:
+        return system, target
+    target = built[0] if len(built) == 1 else target if target in built else None
+    return system_of(target) or system, target
+
+
 def resolve(request, catalog, source):
     run_type = request["run_type"]
     stage = RUN_TYPES[run_type]
@@ -254,17 +305,23 @@ def resolve(request, catalog, source):
     for name in sorted(TEST_JOBS & overrides.keys()):
         if test_mode == "none" and overrides[name].get("selection") == "include":
             raise RequestError(f"{name} cannot be included with tests: none")
-    omitted = {}
+    # Each entry left out, with why, and the target it was left out for (omitted_places: located, None for an entry that
+    # names no single target, such as coverage or diagnostics as a whole): plan.json records both.
+    omitted, omitted_places = {}, {}
     units = {}
     available = {u["id"]: u for u in catalog}
     selection = lambda name: overrides.get(name, {}).get("selection", "inherit")
+
+    def omit(name, reason, target=None):
+        omitted[name] = reason
+        omitted_places[name] = located(target)
 
     def include(name, default):
         control = selection(name)
         if test_mode == "none" and name in TEST_JOBS:
             if control == "include":
                 raise RequestError(f"{name} cannot be included with tests: none")
-            omitted[name] = "tests: none"
+            omit(name, "tests: none")
             return False
         return control == "include" or (control == "inherit" and default)
 
@@ -291,7 +348,8 @@ def resolve(request, catalog, source):
         gpu_tests[gpu] = include(gpu, default_gpu)
         if gpu in omitted:
             # Only the machine's hardware tests are off. Its diagnostics recording is decided separately below.
-            omitted[f"tests/{gpu}"] = omitted.pop(gpu)
+            omitted_places.pop(gpu)
+            omit(f"tests/{gpu}", omitted.pop(gpu), rid)
         if gpu_tests[gpu]:
             selected.update((gpu, rid))
         elif gpu in selected:
@@ -315,11 +373,11 @@ def resolve(request, catalog, source):
             elif diagnostic_mode == "override" or selection("diagnostics") == "include":
                 raise RequestError(f"diagnostics recording is unavailable for {rid}")
             else:
-                omitted[f"diagnostics/{rid}"] = "the normal CI job has no recording on this system"
+                omit(f"diagnostics/{rid}", "the normal CI job has no recording on this system", rid)
         if not diagnostics and (diagnostic_mode == "override" or selection("diagnostics") == "include"):
             raise RequestError("the selected systems have no supported diagnostics recording path")
     else:
-        omitted["diagnostics"] = "disabled or outside the selected jobs"
+        omit("diagnostics", "disabled or outside the selected jobs")
     script_ids = diagnostics_files(diagnostic_mode, scripts, source) if diagnostics else {}
     selected.update(unit for unit in diagnostics if unit in GPU_TARGETS)
     if any(gpu in selected and not gpu_tests[gpu] and gpu not in diagnostics for gpu in GPU_TARGETS):
@@ -349,18 +407,16 @@ def resolve(request, catalog, source):
         # A specific selection and execution policy inherits each field independently from tests.
         test_enabled = include(kind, include("tests", test_default))
         if not test_enabled:
-            omitted[f"tests/{rid}"] = "disabled or outside the selected jobs"
+            omit(f"tests/{rid}", "disabled or outside the selected jobs", rid)
             continue
         policy = overrides.get(kind, {}).get("execution", overrides.get("tests", {}).get("execution", request["policy"]))
         eligibility = base.get("matrix", {}).get("filter", ELIGIBILITY)
         scope = {"rid": rid, "filter": effective_filter(eligibility, filters), "filter_files": test_ids, "filtered": bool(filters)}
-        artifacts = [f"coverage-{rid}"] if not filters else []
-        if base["job"] == "macos":
-            artifacts.append(f"evidence-macos-{rid}")
-        elif kind == "target-tests":
-            artifacts.append(f"evidence-{rid}")
-        else:
-            artifacts.append(f"evidence-{base['job']}")
+        # Its coverage for the coverage leg, unless filters leave tests out, and its evidence (the leg's test catalogs and
+        # results, `ledger: true`), by the CI units' names: the job uploads the evidence as <name>-<attempt> (`attempt:
+        # true`), which plan.py pins and its proof save records from these names (plan.py made, attempt_artifacts).
+        artifacts = [artifact["name"] for artifact in base["artifacts"]
+                     if artifact.get("ledger") or (not filters and artifact["for"] == f"coverage/{rid}")]
         tests[rid] = add(test_unit, kind, scope, upstream=(build_ids[build_unit],), artifacts=artifacts,
                          extra={"execution": policy})
     if selection("target-tests") == "include" and not any(
@@ -375,10 +431,15 @@ def resolve(request, catalog, source):
         if filters or not tests or tests.keys() != hosted_targets:
             if selection("coverage") == "include":
                 raise RequestError("coverage requires full tests on every selected build target")
-            omitted["coverage"] = "full test evidence is unavailable"
+            omit("coverage", "full test evidence is unavailable")
         else:
             for rid, test_unit in tests.items():
                 add(f"coverage/{rid}", "coverage", upstream=(test_unit,))
+    # A per-target check leg (a matrix of its own rid and runner, no os: rust-gate's, one per target) runs when its
+    # target is selected, on its own runner. A per-OS check leg (os: devsetup-checks') runs on the runner of a selected
+    # system of its OS (CHECK_RUNNERS), and one whose matrix also names a target (rid) takes that runner's target with
+    # it, so its matrix values, DENICE_EXPECT_RID, the rust-coverage-<rid>.json it writes and the record's place() all
+    # name the system it ran on.
     runners = {os: select_runner(selected, *choices) for os, choices in CHECK_RUNNERS.items()}
     for check in CHECKS:
         if not include(check, baseline):
@@ -388,11 +449,15 @@ def resolve(request, catalog, source):
                 continue
             matrix = unit.get("matrix")
             extra = {}
-            if matrix:
-                runner = runners[matrix["os"]]
-                if not runner:
+            if matrix and "rid" in matrix and "os" not in matrix:
+                if matrix["rid"] not in selected:
                     continue
-                extra["matrix"] = dict(matrix, runner=runner)
+            elif matrix:
+                chosen = runners[matrix["os"]]
+                if not chosen:
+                    continue
+                rid, runner = chosen
+                extra["matrix"] = dict(matrix, runner=runner, **({"rid": rid} if "rid" in matrix else {}))
             add(unit["id"], check, artifacts=[a["name"] for a in unit.get("artifacts", [])], extra=extra)
 
     for gpu, enabled in gpu_tests.items():
@@ -412,12 +477,14 @@ def resolve(request, catalog, source):
     if save_gpu and not any(gpu_tests.values()):
         raise RequestError("gpu-proof-save requires an included hardware-test job")
 
+    # The selected systems as targets (RIDs: plan.json `systems`, ci-record.json source.probe.systems): a GPU system is
+    # its RID; which GPU work ran or was left out is each unit's and omitted entry's own target (placed, omit).
     return {
         "commit": source.commit, "stage": stage, "run_type": run_type,
         "channel": {"fast": "fast", "dev": "dev", "main": "", "all": ""}.get(run_type, "pr-0"),
-        "units": list(units.values()), "systems": sorted(selected), "test_mode": test_mode,
-        "omitted": omitted, "gpu_proof_save": overrides.get("gpu-proof-save", {}).get("execution", request["policy"]) if save_gpu else "",
-        "version_tests": bool(tests) and (baseline or selection("tests") == "include"),
+        "units": list(units.values()), "systems": sorted({target_of(system) for system in selected}), "test_mode": test_mode,
+        "omitted": omitted, "omitted_places": omitted_places, "gpu_proof_save": overrides.get("gpu-proof-save", {}).get("execution", request["policy"]) if save_gpu else "",
+        "version_tests": bool(tests) and (baseline or selection("tests") == "include"), "work": request["work"],
     }
 
 
@@ -446,13 +513,14 @@ def system_units(names, catalog):
     available = {unit["id"]: unit for unit in catalog}
     pending = []
     for name in names:
-        rid = GPU_TARGETS.get(name, name)
+        rid = target_of(name)
         if name in GPU_TARGETS:
             pending.append(name)
         pending += [*SYSTEMS[rid][:2], f"coverage/{rid}"]
         for unit in catalog:
             matrix = unit.get("matrix") or {}
-            if unit["job"] in CHECKS and (rid, matrix.get("runner")) in CHECK_RUNNERS.get(matrix.get("os"), ()):
+            if unit["job"] in CHECKS and (matrix.get("rid") == rid or
+                                          (rid, matrix.get("runner")) in CHECK_RUNNERS.get(matrix.get("os"), ())):
                 pending.append(unit["id"])
     units = set()
     while pending:
@@ -464,4 +532,5 @@ def system_units(names, catalog):
 
 
 def select_runner(systems, *choices):
-    return next((runner for rid, runner in choices if rid in systems), None)
+    """The first (rid, runner) of the choices whose rid is one of the systems, or None."""
+    return next(((rid, runner) for rid, runner in choices if rid in systems), None)

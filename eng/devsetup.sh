@@ -182,6 +182,7 @@ requirements() {
   echo "rust|Rust (product)|rust|app rust"
   echo "rules|Rust (custom rules)|rust-checks|rust"
   echo "cargo-llvm-cov|cargo-llvm-cov|rust-checks|rust"
+  echo "cargo-nextest|cargo-nextest|rust-checks|rust"
   echo "cargo-dylint|cargo-dylint|rust-checks|rust"
   echo "dylint-link|dylint-link|rust-checks|rust"
   if [ "$OS" = linux ]; then
@@ -268,6 +269,7 @@ check_cargo_tool() {
   return 1
 }
 check_cargo-llvm-cov() { check_cargo_tool cargo-llvm-cov; }
+check_cargo-nextest() { check_cargo_tool cargo-nextest; }
 check_cargo-dylint() { check_cargo_tool cargo-dylint; }
 check_dylint-link() { check_cargo_tool dylint-link; }
 check_cargo-zigbuild() { check_cargo_tool cargo-zigbuild; }
@@ -319,6 +321,7 @@ install_rust() { install_toolchain "$PRODUCT_TOOLCHAIN"; }
 install_rules() { install_toolchain "$RULES_TOOLCHAIN"; }
 install_cargo_tool() { bash "$REPO_ROOT/eng/install-cargo-tool.sh" "$1" "$TRIPLE" "$CARGO_HOME_DIR"; }
 install_cargo-llvm-cov() { install_cargo_tool cargo-llvm-cov; }
+install_cargo-nextest() { install_cargo_tool cargo-nextest; }
 install_cargo-dylint() { install_cargo_tool cargo-dylint; }
 install_dylint-link() { install_cargo_tool dylint-link; }
 install_cargo-zigbuild() { install_cargo_tool cargo-zigbuild; }

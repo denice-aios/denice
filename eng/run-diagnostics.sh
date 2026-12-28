@@ -7,7 +7,8 @@
 # Usage: eng/run-diagnostics.sh <install-layout> <rid> <out-dir> [repository-script]
 #   <install-layout>  a layout built by eng/build-install-layout.sh (the loader, versions/<version>/...)
 #   <rid>             osx-arm64 | osx-x64 | win-x64 | win-arm64 | linux-x64 | linux-arm64
-#   <out-dir>         receives diagnostics-<os>.mp4, diagnostics-<os>.txt (the run's result) and diagnostics-<os>.log
+#   <out-dir>         receives diagnostics-<os>.mp4, diagnostics-<os>.txt (the run's result), diagnostics-<os>.json (its
+#                     identity sidecar, eng/write-diagnostics-sidecar.sh) and diagnostics-<os>.log
 #
 # This build's script: diagnostics/this-build names ONE script in diagnostics/ (Tim: "only one can run with a build
 # that's what we are "proving" for that build. BUT it would be the same "test" or action in teh build to run it it just
@@ -18,7 +19,7 @@
 # shutdown once with no Dispose failing, within 1000 ms; for diagnostics/graphics-crash.yaml also one forced crash of webengine.graphics, its one down and then up, its
 # one wait with its recovery result and the recovered page's answered check, the orb degraded between them and normal again before the end, and the CPU card shown
 # after the up), and the video was recorded at RECORDING_SIZE.
-# The .txt is written whether it passes or not.
+# The .txt and the .json are written whether it passes or not.
 # Every OS records at one size (Tim, #149: "Once they are the same size (and from now on they should stay so) we can then
 # merge the together and make a composit showing denice on every OS."): the run's command line gives the Setting
 # recording.size as RECORDING_SIZE (it is kept for one run only, never saved), so Denice draws and records the run at that
@@ -53,7 +54,8 @@
 # Denice ends, default 20), DENICE_DIAGNOSTICS_STALL_SAMPLES (seconds after the launch, default
 # "12 18"; empty for none), DENICE_DIAGNOSTICS_TEARDOWN_SAMPLES (seconds after the run ended, default "3 7"; empty for
 # none), GITHUB_SHA (the commit the .txt names; otherwise git names HEAD,
-# and the step fails when it cannot).
+# and the step fails when it cannot), GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, GITHUB_EVENT_NAME and GITHUB_EVENT_PATH (the
+# .json's run, attempt, event and pull request head; see eng/write-diagnostics-sidecar.sh).
 set -euo pipefail
 
 [ $# -eq 3 ] || [ $# -eq 4 ] || { echo "usage: $0 <install-layout> <rid> <out-dir> [repository-script]" >&2; exit 2; }
@@ -105,7 +107,8 @@ RECORDING_SIZE=1920x1080
 VIDEO="$OUT/diagnostics-$OS.mp4"
 RESULT="$OUT/diagnostics-$OS.txt"
 LOG="$OUT/diagnostics-$OS.log"
-rm -f "$VIDEO" "$RESULT" "$LOG" "$OUT"/stall-sample-*s.txt "$OUT"/stall-managed-*s.txt "$OUT"/teardown-sample-*s.txt \
+SIDECAR="$OUT/diagnostics-$OS.json"
+rm -f "$VIDEO" "$RESULT" "$LOG" "$SIDECAR" "$OUT"/stall-sample-*s.txt "$OUT"/stall-managed-*s.txt "$OUT"/teardown-sample-*s.txt \
   "$OUT"/teardown-managed-*s.txt
 
 # A throwaway user: Denice's settings and versions never touch the runner's own. On macOS the loader finds versions in
@@ -358,4 +361,6 @@ fi
   fi
 } > "$RESULT"
 cat "$RESULT"
+bash "$REPO_ROOT/eng/write-diagnostics-sidecar.sh" "$SIDECAR" "$OS" "$RID" "$REPO_ROOT" "$NAME" "$LAYOUT" "$VIDEO" \
+  "$(sed -n 's/^RESULT: //p' "$RESULT")"
 [ ${#problems[@]} -eq 0 ]

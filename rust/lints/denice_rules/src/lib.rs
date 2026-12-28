@@ -1,6 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-//! Denice's custom Rust rules R1-R12 (rust/RULES.md), the counterparts of the C# analyzers in analyzers/Denice.Analyzers.
+//! Denice's custom Rust rules R1-R13 (rust/RULES.md), the counterparts of the C# analyzers in analyzers/Denice.Analyzers.
 //! Tim, 14 November 2026: "Bring the full infrastructure into the Rust application and align it with the existing .NET
 //! infrastructure, including custom-rule management and testing." Tool: dylint (pkg-697310396f74 rust-rules).
 //!
@@ -78,4 +78,13 @@ fn ui() {
     dylint_testing::ui::Test::src_base(env!("CARGO_PKG_NAME"), "ui")
         .dylint_toml(include_str!("../ui/dylint.toml"))
         .run();
+}
+
+#[test]
+fn r13_pattern_is_the_work_validators_moniker() {
+    let work_item = include_str!("../../../../eng/work/workitem.py");
+    let pattern = work_item
+        .lines()
+        .find_map(|line| line.strip_prefix("MONIKER = re.compile(r\"").and_then(|rest| rest.strip_suffix("\")")));
+    assert_eq!(pattern, Some(early::MONIKER_PATTERN), "eng/work/workitem.py MONIKER = re.compile(r\"...\") differs from R13's");
 }

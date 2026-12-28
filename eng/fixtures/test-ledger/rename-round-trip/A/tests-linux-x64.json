@@ -1,0 +1,30 @@
+{
+  "run": {
+    "attempt": 1,
+    "id": 100,
+    "job": "tests"
+  },
+  "schema": 1,
+  "target": "linux-x64",
+  "tests": [
+    {
+      "method": "Denice.Tests.RestoreTabsTests.KeepsOrder",
+      "monikers": [],
+      "outcome": "passed",
+      "project": "Denice.Tests",
+      "runs": {
+        "linux-x64": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "passed"
+            }
+          ],
+          "cases": [],
+          "origin": null,
+          "outcome": "passed"
+        }
+      }
+    }
+  ]
+}

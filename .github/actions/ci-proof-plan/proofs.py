@@ -1,7 +1,15 @@
 # The one owner of CI proof keys and proof lookup (#83), shared by the plan job (.github/actions/ci-proof-plan, per-unit
 # source keys) and the test legs (.github/actions/ci-test-reuse, per-test-project output keys). A proof is the
 # proof-<key> artifact .github/actions/ci-proof-save uploads when a unit passes.
-import hashlib, json, os, subprocess
+import hashlib, importlib.util, json, os, subprocess
+from pathlib import Path
+
+# The GitHub read's owner, eng/ledger-history.py (Prepare's self-contained history script).
+_spec = importlib.util.spec_from_file_location("ledger_history",
+                                               Path(__file__).resolve().parents[3] / "eng" / "ledger-history.py")
+ledger_history = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ledger_history)
+gh_api = ledger_history.gh_api
 
 
 def run(*args, stdin=None):
@@ -79,6 +87,37 @@ class Definitions:
         return {**(self.wf.get("env") or {}), **(self.wf["jobs"][job].get("env") or {})}
 
 
+def per_attempt(units):
+    """The names of the artifacts the CI units (.github/ci-units.yml, as read) mark `attempt: true`: each attempt that
+    makes one uploads it as <name>-<attempt>."""
+    return frozenset(artifact["name"] for unit in units for artifact in unit.get("artifacts") or [] if artifact.get("attempt"))
+
+
+def newest_attempt(names, prefix, attempt):
+    """The artifact (or downloaded folder) `<prefix>-<n>` with the highest n up to this attempt: a job a later attempt
+    did not rerun keeps the file its own attempt wrote. eng/ci-record.py, the plan's probe outcome and the readers of an
+    `attempt: true` artifact (.github/ci-units.yml) share it."""
+    found = [int(name[len(prefix) + 1:]) for name in names
+             if name.startswith(prefix + "-") and name[len(prefix) + 1:].isdigit()]
+    found = [n for n in found if n <= attempt]
+    return f"{prefix}-{max(found)}" if found else None
+
+
+def live_artifacts(repo, run_id, api=None):
+    """The names of the run's unexpired artifacts, or None when GitHub did not answer. The proof lookup (Lookup) and the
+    CI record's reads of a run's artifacts (eng/ci-record.py, whose newest --run is the proof save's check of what it
+    records, .github/actions/ci-proof-save) share it."""
+    pages = (api or gh_api)(f"repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100")
+    return None if pages is None else {a["name"] for page in pages for a in page["artifacts"] if not a["expired"]}
+
+
+def origin(hit):
+    """Where a reused proof's result was produced: {run, attempt, sha} from its manifest, in origin.json's shape
+    (eng/ledger-history.py origin). A field an older manifest does not record is None."""
+    attempt = str(hit.get("attempt") or "")
+    return ledger_history.origin(hit["run_id"], int(attempt) if attempt.isdigit() else None, hit.get("sha"))
+
+
 def proof_prefix(probe):
     return "probe-proof-" if probe else "proof-"
 
@@ -97,13 +136,7 @@ class Lookup:
         self.runs, self.run_artifacts = {}, {}
 
     def api(self, path):
-        r = subprocess.run(["gh", "api", "--paginate", "--slurp", path], capture_output=True, text=True)
-        if r.returncode:
-            return None
-        try:
-            return json.loads(r.stdout)
-        except ValueError:
-            return None
+        return gh_api(path)
 
     def ci_run(self, run_id):
         if run_id not in self.runs:
@@ -113,12 +146,12 @@ class Lookup:
 
     def artifacts_of(self, run_id):
         if run_id not in self.run_artifacts:
-            r = self.api(f"repos/{self.repo}/actions/runs/{run_id}/artifacts?per_page=100")
-            self.run_artifacts[run_id] = None if r is None else {a["name"] for page in r for a in page["artifacts"] if not a["expired"]}
+            self.run_artifacts[run_id] = live_artifacts(self.repo, run_id, self.api)
         return self.run_artifacts[run_id]
 
     def find(self, uid, key, *, probe_commit=None, required_artifacts=()):
-        """(hit, note): hit is {run_id, result, outputs, artifacts, dir} (dir: the downloaded proof) or None."""
+        """(hit, note): hit is {run_id, attempt, sha, result, outputs, artifacts, dir} (dir: the downloaded proof) or
+        None."""
         name = proof_prefix(probe_commit is not None) + key
         listing = self.api(f"repos/{self.repo}/actions/artifacts?name={name}&per_page=100")
         if listing is None:
@@ -184,6 +217,6 @@ class Lookup:
             if missing:
                 print(f"{uid}: run {run_id}: its artifacts {missing} are gone")
                 continue
-            return {"run_id": str(run_id), "result": m["result"], "outputs": m.get("outputs", {}),
-                    "artifacts": artifacts, "dir": dest}, "matching passing proof"
+            return {"run_id": str(run_id), "attempt": m.get("run_attempt"), "sha": m.get("sha"), "result": m["result"],
+                    "outputs": m.get("outputs", {}), "artifacts": artifacts, "dir": dest}, "matching passing proof"
         return None, note

@@ -1,29 +1,67 @@
 name: Restore a reused unit's artifact
 description: >
-  Republishes one artifact a reused proof recorded (from the run that passed) under the same name in this run, so the
-  jobs that consume it download it exactly as if its unit had run here.
+  Republishes one artifact a reused proof recorded (from the run that passed) in this run, so the jobs that consume it
+  download it exactly as if its unit had run here, with origin.json naming the run that made it: under the same name,
+  or, for one each attempt uploads as <name>-<attempt> (.github/ci-units.yml `attempt: true`), under upload-name,
+  <name>-<this attempt>, as its unit would have uploaded it here.
+  It takes exactly the artifact the plan pinned (.github/actions/ci-proof-plan/plan.py Pins), read by
+  .github/actions/ci-proof-read: that id, only while GitHub still records it as that name from that run with that
+  SHA-256 digest and has not let it expire, and only bytes that hash to it.
 inputs:
   name:
-    description: The artifact name.
+    description: The artifact name in the run whose proof recorded it (the one the plan pinned).
     required: true
+  upload-name:
+    description: >-
+      The name its copy takes in this run; empty for the same as name. For an `attempt: true` artifact, the plan's
+      <base>-<this attempt>: the proof's <base>-<n> would say attempt n of this run uploaded it.
+    required: false
+    default: ''
   run-id:
     description: The run whose proof recorded it.
+    required: true
+  artifact-id:
+    description: The artifact's id, as the plan pinned it (made by the proof's own run and attempt).
+    required: true
+  digest:
+    description: The artifact's digest as GitHub recorded it at upload (sha256:<hex>), as the plan pinned it.
     required: true
   github-token:
     description: Token with actions:read.
     required: true
+  origin-run:
+    description: >-
+      The run that produced the artifact (the proof's), for an artifact .github/ci-units.yml marks `origin: true`; empty
+      for the others, which stay exactly as produced. With origin-attempt and origin-sha it becomes origin.json.
+    required: false
+    default: ''
+  origin-attempt:
+    description: The attempt of origin-run that produced the artifact.
+    required: false
+    default: ''
+  origin-sha:
+    description: The commit origin-run built.
+    required: false
+    default: ''
 runs:
   using: composite
   steps:
-    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+    # The read every consumer of a pinned artifact shares: the check against what the plan pinned, the download by id
+    # with the digest, and origin.json (.github/actions/ci-proof-read).
+    - uses: ./.github/actions/ci-proof-read
       with:
         name: ${{ inputs.name }}
         run-id: ${{ inputs.run-id }}
+        artifact-id: ${{ inputs.artifact-id }}
+        digest: ${{ inputs.digest }}
         github-token: ${{ inputs.github-token }}
         path: ${{ runner.temp }}/ci-proof-restore/${{ inputs.name }}
+        origin-run: ${{ inputs.origin-run }}
+        origin-attempt: ${{ inputs.origin-attempt }}
+        origin-sha: ${{ inputs.origin-sha }}
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
-        name: ${{ inputs.name }}
+        name: ${{ inputs.upload-name || inputs.name }}
         path: ${{ runner.temp }}/ci-proof-restore/${{ inputs.name }}/
         if-no-files-found: error
         overwrite: ${{ env.CI_PROBE == 'true' }}

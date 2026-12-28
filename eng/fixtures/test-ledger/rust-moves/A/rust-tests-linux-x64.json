@@ -1,0 +1,71 @@
+{
+  "run": {
+    "attempt": 1,
+    "id": 100,
+    "job": "rust-gate"
+  },
+  "schema": 1,
+  "target": "linux-x64",
+  "tests": [
+    {
+      "method": "session::tests::keeps_order",
+      "monikers": [],
+      "outcome": "passed",
+      "project": "denice-core",
+      "runs": {
+        "coverage": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "passed"
+            }
+          ],
+          "cases": [],
+          "origin": null,
+          "outcome": "passed",
+          "skip-reason": null
+        }
+      }
+    },
+    {
+      "method": "tests::starts",
+      "monikers": [],
+      "outcome": "passed",
+      "project": "denice-entry::bin/denice-entry",
+      "runs": {
+        "coverage": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "passed"
+            }
+          ],
+          "cases": [],
+          "origin": null,
+          "outcome": "passed",
+          "skip-reason": null
+        }
+      }
+    },
+    {
+      "method": "the_entry_starts",
+      "monikers": [],
+      "outcome": "passed",
+      "project": "denice-entry::real_entry",
+      "runs": {
+        "coverage": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "passed"
+            }
+          ],
+          "cases": [],
+          "origin": null,
+          "outcome": "passed",
+          "skip-reason": null
+        }
+      }
+    }
+  ]
+}

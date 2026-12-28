@@ -25,12 +25,87 @@ const GO: &str = "go";
 const A: &str = "0.1.100-pre-release+aaaaaaa";
 const B: &str = "0.1.200-pre-release+bbbbbbb";
 
+type Case = (&'static str, fn());
+
 fn main() {
     if std::env::var_os(ROLE).is_some() {
         std::process::exit(act_as_version());
     }
+    let args = parse(std::env::args().skip(1)).unwrap_or_else(|message| refuse(&message));
+    let selected = select(cases(), &args).unwrap_or_else(|message| refuse(&message));
+    if args.list {
+        for (name, _) in selected {
+            println!("{name}: test");
+        }
+        return;
+    }
+    let count = selected.len();
+    for (name, test) in selected {
+        test();
+        println!("test {name} ... ok");
+    }
+    println!("test result: ok. {count} passed");
+}
+
+/// The command line nextest drives a custom harness with (nexte.st "Custom test harnesses", nextest 0.9.154):
+/// `--list --format terse [--ignored]` lists the cases and `--exact <name> --nocapture` runs one. No arguments run
+/// every case, as `cargo test` does.
+#[derive(Default)]
+struct Args {
+    list: bool,
+    ignored: bool,
+    exact: bool,
+    name: Option<String>,
+}
+
+fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
+    let mut parsed = Args::default();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--list" => parsed.list = true,
+            "--format" => match args.next().as_deref() {
+                Some("terse") => {}
+                other => return Err(format!("unsupported --format {}: only terse is supported", other.unwrap_or(""))),
+            },
+            "--ignored" => parsed.ignored = true,
+            "--exact" => parsed.exact = true,
+            // Nothing is captured: each case's output already goes straight to the terminal.
+            "--nocapture" => {}
+            option if option.starts_with('-') => return Err(format!("unsupported option {option}")),
+            _ if parsed.name.is_some() => return Err(format!("more than one case name given: {arg}")),
+            _ => parsed.name = Some(arg),
+        }
+    }
+    Ok(parsed)
+}
+
+/// The cases the command line names: all of them, or exactly the one the name picks out (the whole name with
+/// `--exact`, otherwise a part of it). `--ignored` selects none, as no case is ignored (rule R8).
+fn select(cases: Vec<Case>, args: &Args) -> Result<Vec<Case>, String> {
+    let cases = if args.ignored { Vec::new() } else { cases };
+    let Some(name) = &args.name else { return Ok(cases) };
+    let matches: Vec<Case> = cases
+        .into_iter()
+        .filter(|(case, _)| if args.exact { case == name } else { case.contains(name.as_str()) })
+        .collect();
+    match matches.len() {
+        1 => Ok(matches),
+        0 if args.ignored => Err(format!("no case is ignored, so none is named {name:?}")),
+        0 => Err(format!("no case is named {name:?}; --list --format terse shows this platform's cases")),
+        n => Err(format!("{name:?} names {n} cases; give one case's whole name with --exact")),
+    }
+}
+
+/// Refuses a command line this harness cannot honour, so a mistyped name never passes by running nothing.
+fn refuse(message: &str) -> ! {
+    eprintln!("real_processes: {message}");
+    std::process::exit(2)
+}
+
+/// This platform's cases, in the order the full suite runs them.
+fn cases() -> Vec<Case> {
     #[cfg_attr(not(unix), allow(unused_mut))]
-    let mut tests: Vec<(&str, fn())> = vec![
+    let mut tests: Vec<Case> = vec![
         ("runs the highest version with the arguments and returns its code", runs_highest_with_arguments),
         ("passes the protocol environment", passes_protocol_environment),
         ("restarts into a newer version", restarts_into_newer_version),
@@ -46,12 +121,7 @@ fn main() {
     tests.push(("finds its install when started through a link", started_through_a_link));
     #[cfg(target_os = "macos")]
     tests.push(("removes external library overrides from the version process", removes_library_override));
-    let count = tests.len();
-    for (name, test) in tests {
-        test();
-        println!("test {name} ... ok");
-    }
-    println!("test result: ok. {count} passed");
+    tests
 }
 
 /// The stand-in version's behaviour, read from `behaviour` in its own folder.

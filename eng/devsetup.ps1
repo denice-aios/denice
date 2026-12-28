@@ -145,6 +145,7 @@ $Requirements = @(
     @{ Id = 'rust'; Label = 'Rust (product)'; Group = 'rust'; Steps = 'app rust' }
     @{ Id = 'rules'; Label = 'Rust (custom rules)'; Group = 'rust-checks'; Steps = 'rust' }
     @{ Id = 'cargo-llvm-cov'; Label = 'cargo-llvm-cov'; Group = 'rust-checks'; Steps = 'rust' }
+    @{ Id = 'cargo-nextest'; Label = 'cargo-nextest'; Group = 'rust-checks'; Steps = 'rust' }
     @{ Id = 'cargo-dylint'; Label = 'cargo-dylint'; Group = 'rust-checks'; Steps = 'rust' }
     @{ Id = 'dylint-link'; Label = 'dylint-link'; Group = 'rust-checks'; Steps = 'rust' }
 )

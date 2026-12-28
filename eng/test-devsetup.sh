@@ -142,7 +142,7 @@ fi
 # The cargo tools: a stand-in program per tool in an archive laid out as its project's, as our copy, with the fixture's
 # pin for this machine set to its SHA-256.
 sha256() { if command -v sha256sum > /dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
-cargo_tools="cargo-llvm-cov cargo-dylint dylint-link"
+cargo_tools="cargo-llvm-cov cargo-nextest cargo-dylint dylint-link"
 if [ "$os" = linux ]; then cargo_tools="$cargo_tools cargo-zigbuild"; fi
 mkdir -p "$fakes/mirror"
 for tool in $cargo_tools; do
@@ -182,7 +182,10 @@ fresh() {
   rm -rf "$work/home" "$tools" "$calls"
   mkdir -p "$work/home" "$tools" "$calls"
   export HOME="$work/home" CALLS="$calls" FAKES="$fakes" MIRROR="$mirror" PATH="$tools:$base" CORES=8
-  unset CARGO_HOME RUSTUP_HOME XDG_DATA_HOME XDG_STATE_HOME GITHUB_PATH GITHUB_ACTIONS DENICE_DEVSETUP_SYSTEM_ROOT
+  unset CARGO_HOME RUSTUP_HOME XDG_DATA_HOME XDG_STATE_HOME GITHUB_PATH GITHUB_ACTIONS
+  # The machine's system folders (/usr/local/share/dotnet and the Linux packages' folders) are an empty folder unless a
+  # case gives its own, so the host's installs never leak into a case.
+  mkdir -p "$work/empty-system"; export DENICE_DEVSETUP_SYSTEM_ROOT="$work/empty-system"
   # The machine's physical cores ($CORES), as macOS's sysctl and Linux's lscpu (one line per logical CPU) report them.
   stub "$tools/sysctl" '[ "$*" = "-n hw.physicalcpu" ] || exit 3; echo "$CORES"'
   stub "$tools/lscpu" '[ "$*" = "-p=Core,Socket" ] || exit 3
@@ -198,7 +201,7 @@ everything() { # every tool installed in its default place
   ( cd "$fixture/rust" && "$HOME/.cargo/bin/rustup" toolchain install )
   ( cd "$fixture/rust/lints/denice_rules" && "$HOME/.cargo/bin/rustup" toolchain install )
   local tool
-  for tool in cargo-llvm-cov cargo-dylint dylint-link cargo-zigbuild; do
+  for tool in cargo-llvm-cov cargo-nextest cargo-dylint dylint-link cargo-zigbuild; do
     stub "$HOME/.cargo/bin/$tool" "echo $tool"
     echo "$tool $(pin "$tool")" >> "$HOME/.cargo/.denice-cargo-tools"
   done
