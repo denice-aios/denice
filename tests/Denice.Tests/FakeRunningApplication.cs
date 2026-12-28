@@ -14,6 +14,7 @@ internal sealed class FakeRunningApplication : IRunningApplication
     private readonly ConcurrentQueue<bool> _answers = new();
     private volatile bool _healthy = true;
     private int _disposed;
+    private int _failures;
 
     private FakeRunningApplication(Uri address, bool teardownHangs)
     {
@@ -30,12 +31,23 @@ internal sealed class FakeRunningApplication : IRunningApplication
     /// <inheritdoc />
     public CancellationToken Stopping => _stopping.Token;
 
+    /// <summary>Gets how many failures were requested of this server.</summary>
+    internal int FailuresRequested => Volatile.Read(ref _failures);
+
     /// <summary>Gets a value indicating whether the supervisor began disposing this server.</summary>
     internal bool Disposed => Volatile.Read(ref _disposed) == 1;
 
     /// <inheritdoc />
     public Task<bool> ProbeAsync(TimeSpan timeout, CancellationToken cancellation) =>
         Task.FromResult(_answers.TryDequeue(out bool answer) ? answer : _healthy);
+
+    /// <inheritdoc />
+    /// <remarks>As the real host's lifetime does, the stop's callbacks run on the caller's thread before it returns.</remarks>
+    public void RequestFailure()
+    {
+        Interlocked.Increment(ref _failures);
+        _stopping.Cancel();
+    }
 
     /// <inheritdoc />
     public async ValueTask DisposeAsync()

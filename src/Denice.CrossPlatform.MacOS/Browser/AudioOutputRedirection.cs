@@ -70,7 +70,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
                 _unitsTracked++;
             }
 
-            AudioTrace.Note($"tracked CEF HAL output unit {unit}");
+            ServiceLookup.Get<IAudioTrace>().Note($"tracked CEF HAL output unit {unit}");
         }
         catch (Exception error) when (Record(error))
         {
@@ -90,7 +90,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
 
             if (callback is null && stream.State == StreamState.Registered)
             {
-                Leave(stream);
+                stream.Leave();
             }
 
             stream.Callback = callback;
@@ -116,7 +116,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
             if (Tracked(unit) is { } stream)
             {
                 stream.ChannelLabels = labels;
-                AudioTrace.Note($"unit {unit} channel labels [{string.Join(", ", labels)}]");
+                ServiceLookup.Get<IAudioTrace>().Note($"unit {unit} channel labels [{string.Join(", ", labels)}]");
             }
         }
         catch (Exception error) when (Record(error))
@@ -139,17 +139,17 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
             if (restart)
             {
                 // A format change on a playing stream: stop pulling it, rebuild its converter, then pull it again.
-                Leave(stream);
+                stream.Leave();
             }
 
             stream.Format = format;
             if (restart)
             {
                 PrepareConverter(stream);
-                Join(stream);
+                stream.Join();
             }
 
-            AudioTrace.Note($"unit {unit} format {format.SampleRate} Hz, flags 0x{format.Flags:x}, {format.ChannelsPerFrame} channels, {format.BitsPerChannel} bits");
+            ServiceLookup.Get<IAudioTrace>().Note($"unit {unit} format {format.SampleRate} Hz, flags 0x{format.Flags:x}, {format.ChannelsPerFrame} channels, {format.BitsPerChannel} bits");
         }
         catch (Exception error) when (Record(error))
         {
@@ -165,7 +165,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
             if (Tracked(unit) is { } stream)
             {
                 stream.Device = device;
-                AudioTrace.Note($"unit {unit} device {device}");
+                ServiceLookup.Get<IAudioTrace>().Note($"unit {unit} device {device}");
             }
         }
         catch (Exception error) when (Record(error))
@@ -191,14 +191,14 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
 
                 PrepareConverter(stream);
                 Timed("start-before-register", unit, stream);
-                Join(stream);
+                stream.Join();
                 Timed("start-after-register", unit, stream);
                 lock (_gate)
                 {
                     _startsRedirected++;
                 }
 
-                AudioTrace.Note($"redirected start of unit {unit} (device {stream.Device}, {stream.Format.SampleRate} Hz)");
+                ServiceLookup.Get<IAudioTrace>().Note($"redirected start of unit {unit} (device {stream.Device}, {stream.Format.SampleRate} Hz)");
                 return true;
             }
         }
@@ -232,9 +232,9 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
             }
 
             Timed("stop-before-unregister", unit, stream);
-            Leave(stream);
+            stream.Leave();
             Timed("stop-after-unregister", unit, stream);
-            AudioTrace.Note($"redirected stop of unit {unit}");
+            ServiceLookup.Get<IAudioTrace>().Note($"redirected stop of unit {unit}");
             return true;
         }
         catch (Exception error) when (Record(error))
@@ -255,7 +255,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
                 return;
             }
 
-            Leave(stream);
+            stream.Leave();
             Timed("dispose", unit, stream);
             lock (_gate)
             {
@@ -264,7 +264,6 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
             }
 
             // Unregister has returned, so the render thread is not inside this stream's callback and never enters it again.
-            stream.State = StreamState.Disposed;
             stream.Dispose();
         }
         catch (Exception error) when (Record(error))
@@ -289,7 +288,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
         foreach (ReboundImport import in ServiceLookup.Get<IAudioToolbox>().RedirectOutputUnits(CefImageSuffix, this))
         {
             _replacedSlots++;
-            AudioTrace.Note($"replaced {import.Symbol} {import.Detail}");
+            ServiceLookup.Get<IAudioTrace>().Note($"replaced {import.Symbol} {import.Detail}");
         }
     }
 
@@ -338,7 +337,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
             Refuse($"A browser audio stream's channel layout is not understood ({layout}); its first two channels are played as left and right.");
         }
 
-        AudioTrace.Note($"converter for device {stream.Device}: {stream.Format.SampleRate} Hz, {stream.Format.ChannelsPerFrame} channels, resamples={stream.Converter.Resamples}, prime leading/trailing={stream.Converter.PrimeLeadingFrames}/{stream.Converter.PrimeTrailingFrames}");
+        ServiceLookup.Get<IAudioTrace>().Note($"converter for device {stream.Device}: {stream.Format.SampleRate} Hz, {stream.Format.ChannelsPerFrame} channels, resamples={stream.Converter.Resamples}, prime leading/trailing={stream.Converter.PrimeLeadingFrames}/{stream.Converter.PrimeTrailingFrames}");
     }
 
     private RedirectedStream? Tracked(Handle unit)
@@ -346,16 +345,6 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
         lock (_gate)
         {
             return _streams.GetValueOrDefault(unit);
-        }
-    }
-
-    private void Join(RedirectedStream stream) => stream.Join(Mixer!);
-
-    private void Leave(RedirectedStream stream)
-    {
-        if (Mixer is { } core)
-        {
-            stream.Leave(core);
         }
     }
 

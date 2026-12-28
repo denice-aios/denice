@@ -26,10 +26,12 @@ OTHER="$ASSETS/denice-v$VERSION-$OTHER_RID.zip"
 
 if command -v unzip > /dev/null 2>&1; then unzip -q "$ZIP" -d "$WORK/release"; else 7z x -bso0 -bsp0 "-o$WORK/release" "$ZIP"; fi
 SHIPPED="$WORK/release/versions/$VERSION"
-case "$RID" in win-*) to_native() { cygpath -w "$1"; } ;; *) to_native() { echo "$1"; } ;; esac
+# This machine's platform is the RID's, so its paths are Windows paths for dotnet exactly when it runs on Windows (native).
+# shellcheck source=eng/windows-paths.sh
+source "$REPO_ROOT/eng/windows-paths.sh"
 
-dotnet build "$(to_native "$REPO_ROOT/eng/release-probe/ReleaseProbe.csproj")" -nologo -v q \
-  -o "$(to_native "$WORK/probe")" "-p:DeniceReleaseVersionDir=$(to_native "$SHIPPED")"
+dotnet build "$(native "$REPO_ROOT/eng/release-probe/ReleaseProbe.csproj")" -nologo -v q \
+  -o "$(native "$WORK/probe")" "-p:DeniceReleaseVersionDir=$(native "$SHIPPED")"
 mkdir -p "$WORK/cases"
-dotnet "$(to_native "$WORK/probe/ReleaseProbe.dll")" "$(to_native "$SHIPPED")" "$(to_native "$WORK/cases")" \
-  "$(to_native "$ZIP")" "$(to_native "$OTHER")"
+dotnet "$(native "$WORK/probe/ReleaseProbe.dll")" "$(native "$SHIPPED")" "$(native "$WORK/cases")" \
+  "$(native "$ZIP")" "$(native "$OTHER")"

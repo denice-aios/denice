@@ -1,14 +1,19 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Drawing;
+using System.Globalization;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.Failures;
+using Denice.Desktop;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
 using Denice.Desktop.Settings;
 using Denice.Engine;
+using Denice.Scripting;
+using Denice.Settings;
 using Denice.TestHelpers;
 using FluentAssertions;
 using Microsoft.Extensions.Time.Testing;
@@ -21,7 +26,7 @@ namespace Denice.CrossPlatform.Tests;
 /// <summary>
 /// The one desktop run loop and its frames against a fake OS host and window, off the main thread, on every OS: start and
 /// stop order, 60 Hz frame gating, the ten-second browser close, retention after a browser that did not close, graphics
-/// failures captured in Chromium's callbacks and rethrown, the layout the window draws, the frames' route into the shared
+/// failures captured in Chromium's callbacks and rethrown, the layout the window draws (the orb as the main camera zooms it), the frames' route into the shared
 /// recording pipeline, the boot show's end on the start's timeline, the exit code, and the one statistics sentence. Each
 /// test begins its own fake host's layer (<see cref="FakeDesktopHost.Begin"/>).
 /// </summary>
@@ -143,6 +148,46 @@ public sealed class DesktopRunTests : IDisposable
     }
 
     [Fact]
+    public void TheBrowserIsAskedForOneFramePerSlotWhetherOrNotTheSlotWasDrawn()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        FrameStatistics statistics = FrameStatistics.Create();
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), statistics, BootShow.Create());
+        frames.TakeBrowserFrameRequest().Should().BeFalse("no frame is asked for before the frame clock starts");
+
+        frames.Start(encoders: null);
+        frames.TakeBrowserFrameRequest().Should().BeTrue("the first slot's frame is asked for");
+        frames.TakeBrowserFrameRequest().Should().BeFalse("a slot's frame is asked for once");
+
+        // Nothing more is drawn, as while the frames thread is held in a present or a recording (#250): the requests keep
+        // the frame clock's schedule.
+        _clock.Advance(TimeSpan.FromMilliseconds(17));
+        frames.TakeBrowserFrameRequest().Should().BeTrue("a slot no frame was drawn in is still asked for");
+        _clock.Advance(TimeSpan.FromMilliseconds(250));
+        frames.TakeBrowserFrameRequest().Should().BeTrue();
+        frames.TakeBrowserFrameRequest().Should().BeFalse("missed slots are skipped, never asked for late");
+        host.Window.Presented.Should().HaveCount(1, "only the first frame was drawn");
+        statistics.Describe(null).Should().Contain("0s 3/0 1/", "the three requests are counted in the frame clock's first second, beside its one frame");
+
+        frames.FollowWindow(SKSizeI.Empty, SKSizeI.Empty);
+        _clock.Advance(TimeSpan.FromMilliseconds(17));
+        frames.TakeBrowserFrameRequest().Should().BeFalse("nothing is asked for while the window has no visible area, when nothing is drawn either");
+    }
+
+    [Fact]
+    public void TheBrowserKeepsGettingFrameRequestsWhileTheFramesAreHeld()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.FrameRunner.Held = true;
+        CloseWindowAfter(host, TimeSpan.FromSeconds(1));
+
+        _ = Run(host, recordingPath: null);
+
+        host.Window.Presented.Should().HaveCount(1, "the held runner draws only the first frame");
+        host.Script.BeginFrames.Should().BeInRange(59, 61, "the page's frames are asked for in every 60 Hz slot of the second, though none was drawn");
+    }
+
+    [Fact]
     public void TheLoopRunsAtSixtyFramesPerSecondUntilTheWindowCloses()
     {
         using var host = FakeDesktopHost.Begin(_clock);
@@ -192,6 +237,36 @@ public sealed class DesktopRunTests : IDisposable
         host.Window.Closes.Should().Be(0);
         Action again = () => Run(host, recordingPath: null);
         again.Should().Throw<InvalidOperationException>().WithMessage("A prior desktop run has not finished shutdown*");
+    }
+
+    [Fact]
+    public void WhatABrowserThatDidNotCloseLeavesRetained_IsKeptUndisposedAtShutdown_WithWhy()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.Script.ClosesAfterPumps = null;
+        CloseWindowAfter(host, TimeSpan.FromMilliseconds(10));
+        Action run = () => Run(host, recordingPath: null);
+        run.Should().Throw<IOException>();
+        var hold = new DesktopShutdownHold();
+
+        object[] retained = [ServiceLookup.Get<IDesktopWindow>(), ServiceLookup.Get<IFrameRunner>(), ServiceLookup.Get<BrowserMixer>(), ServiceLookup.Get<IMixerOutput>()];
+
+        retained.Select(hold.Keeps).Should().AllBe(
+            "Chromium did not close, so its callbacks may still reach it; the process's exit reclaims it",
+            "the window, frames thread, mixer and its output stay retained while Chromium may call them");
+        hold.Keeps(ServiceLookup.Get<IVideoEncoder>()).Should().BeNull("the recording was finished before the browser was asked to close");
+        host.Window.Closes.Should().Be(0);
+    }
+
+    [Fact]
+    public void AfterABrowserThatClosed_NothingIsKeptAtShutdown()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        CloseWindowAfter(host, TimeSpan.FromMilliseconds(5));
+
+        Run(host, recordingPath: null).Should().Be(0);
+
+        new DesktopShutdownHold().Keeps(ServiceLookup.Get<IDesktopWindow>()).Should().BeNull("the desktop released everything once the browser closed");
     }
 
     [Fact]
@@ -467,12 +542,63 @@ public sealed class DesktopRunTests : IDisposable
         host.Script.StartViewport.Should().Be(new SKSizeI(1280, 800));
         host.Script.Viewports.Should().Equal([new SKSizeI(900, 700)], "the browser follows a resize once, and never to an empty window");
         host.Window.Presented[^1].OrbSlot.Should().Be(slot);
-        host.Script.BeginFrames.Should().BePositive("each rendered tick asks the browser for its next frame");
-        host.Script.BeginFrames.Should().BeLessThan(host.Window.Presented.Count, "the first frame is rendered before the browser starts, and no frame is asked for outside a tick");
+        host.Script.BeginFrames.Should().BePositive("each tick in a new slot asks the browser for its frame");
+        host.Script.BeginFrames.Should().BeLessThanOrEqualTo(host.Window.Presented.Count, "a frame is asked for at most once per slot, and only on a tick, after the browser starts");
     }
 
     [Fact]
-    public void TheBootShowsEndIsWrittenToTheStartsTimelineOnce()
+    public void TheOrbZoomSetting_DrawsEveryFrameAtIt_FromTheFirst_HeldInsideTheAreaThePageReports()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        var slot = SKRect.Create(128, 244, 272, 272);
+        var area = SKRect.Create(16, 16, 496, 728);
+        host.Window.PointSize = new SKSizeI(1280, 800);
+        host.Window.OnPump = _ =>
+        {
+            if (host.Window.Pumps == 2)
+            {
+                host.Script.OrbSlot = slot;
+                host.Script.OrbArea = area;
+            }
+        };
+        CloseWindowAfter(host, TimeSpan.FromMilliseconds(100));
+        host.Layer.Settings(settings => settings.Override(OrbSettings.Zoom, 2.0));
+
+        _ = Run(host, null);
+
+        SKRect none = LayoutNumbers.Screen.NoneOrbSlot(new SKSizeI(1280, 800))!.Value;
+        host.Window.Presented[0].OrbSlot.Should().Be(MainCamera.Grow(none, 2), "the first frame, the boot show's, is drawn at the zoom; before the page reports, 200% fits the None layout's area");
+        host.Window.Presented.Select(presented => presented.OrbSlot).Distinct().Should().BeSubsetOf(
+            [MainCamera.Grow(none, 2), MainCamera.Grow(slot, 248.0 / 136)], "no frame is drawn at today's size first");
+        host.Window.Presented[^1].OrbSlot.Should().Be(MainCamera.Grow(slot, 248.0 / 136), "the reported area holds the orb where it fills it");
+        host.Console.Output.Split('\n').Where(line => line.StartsWith("orb camera=", StringComparison.Ordinal)).Select(line => line[..line.IndexOf(" ms=", StringComparison.Ordinal)])
+            .Should().Equal("orb camera=main zoom=200%", "orb camera=main zoom=200% held=182% reason=fills-orb-area");
+    }
+
+    [Fact]
+    public void ADiagnosticsScriptsOrbZoom_IsTheFirstDrawnFramesZoom_ThroughTheDiagnosticsProvider()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.Window.PointSize = new SKSizeI(1280, 800);
+        CloseWindowAfter(host, TimeSpan.FromMilliseconds(100));
+
+        // The launch's own steps (DiagnosticsLaunch.Prepare): the script text passes the gates, and its settings are
+        // attached as the Diagnostics provider before the desktop opens. Nothing overrides orb.zoom.
+        ScriptProgram script = ScriptEngine.Create().Load("language: denice-script/1\nsettings:\n  orb.zoom: 200%\nrun:\n  - end:\n");
+        SettingInputs.AttachDiagnostics([.. script.Settings.Select(setting => new SettingInput(setting.Name, setting.Text, string.Create(CultureInfo.InvariantCulture, $"Line {setting.Line}")))])
+            .Should().BeEmpty();
+        ServiceLookup.Get<ISettingsManager>().Describe(OrbSettings.Zoom).From.Should().Be(new SettingsProviderId("diagnostics"));
+
+        _ = Run(host, null);
+
+        SKRect none = LayoutNumbers.Screen.NoneOrbSlot(new SKSizeI(1280, 800))!.Value;
+        host.Window.Presented.Should().NotBeEmpty();
+        host.Window.Presented[0].OrbSlot.Should().Be(MainCamera.Grow(none, 2), "the first frame drawn is at the script's 200%");
+        host.Window.Presented.Select(presented => presented.OrbSlot).Should().AllBeEquivalentTo(MainCamera.Grow(none, 2), "no frame is drawn at today's size");
+    }
+
+    [Fact]
+    public void TheBootShowsThumpAndEndAreEachWrittenToTheStartsTimelineOnce_TheThumpFirst()
     {
         using var host = FakeDesktopHost.Begin(_clock);
         host.Script.Ready = true;
@@ -484,6 +610,9 @@ public sealed class DesktopRunTests : IDisposable
         exit.Should().Be(0);
         _startupLines.Should().Contain(line => line.StartsWith("startup event=ready ms=", StringComparison.Ordinal), "the page was ready, so the show could play its jitter");
         _startupLines.Where(line => line.StartsWith("startup event=show-finished", StringComparison.Ordinal)).Should().ContainSingle("the run reports the show's end once, though it renders frames long after it");
+        _startupLines.Where(line => line.StartsWith("startup event=thump", StringComparison.Ordinal)).Should().ContainSingle("the run reports the thump once, the moment a diagnostics run starts from");
+        _startupLines.FindIndex(line => line.StartsWith("startup event=thump", StringComparison.Ordinal))
+            .Should().BeLessThan(_startupLines.FindIndex(line => line.StartsWith("startup event=show-finished", StringComparison.Ordinal)), "the jitter starts before the show ends");
         host.Sounds.Should().ContainSingle("the show's sound plays once").Which.Should().BeSameAs(HostSound.Inviting);
     }
 
@@ -516,6 +645,21 @@ public sealed class DesktopRunTests : IDisposable
 
         host.Window.Drawing.Should().BeFalse();
         host.Events.Should().ContainInOrder("begin drawing", "present", "end drawing");
+    }
+
+    [Fact]
+    public void WhenDrawingEnds_TheFramesDisposeTheOrbsStage_AndWithItTheBootShowsFigure()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        OrbFigure boot = OrbFigures.Of(BootLogo.Content(null, null));
+        ServiceLookup.Get<OrbStack>().Boot(boot, BootLogo.Content(null, null));
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        frames.Start(encoders: null);
+        OrbFigureTests.Released(boot).Should().BeFalse("the stage owns the boot show's figure while it plays");
+
+        frames.EndDrawing();
+
+        OrbFigureTests.Released(boot).Should().BeTrue("the frames dispose the stage after their last frame, and the stage what it holds");
     }
 
     [Fact]
@@ -582,6 +726,54 @@ public sealed class DesktopRunTests : IDisposable
         host.Desktop.LastAudioError.Should().Be("The output device was lost.");
         host.Desktop.LastRecordingError.Should().BeNull();
         host.Desktop.LastFrameStatistics.Should().EndWith("Browser audio: FAILED: The output device was lost.");
+    }
+
+    [Fact]
+    public void TheBrowserAudioStreamsFormatReachesTheRecordingBeforeItsFirstPacket_WhenPostedWorkWaitsForThePass()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+
+        // As on the frames thread: each pass hands the browser's queued audio over first, then runs posted work.
+        host.FrameRunner.HoldsPostedWork = true;
+        IPlatformBrowserAudioSink sink = host.AudioSink;
+        long started = _clock.GetTimestamp();
+        bool sent = false;
+        host.Window.OpenWhen = () =>
+        {
+            if (!sent && host.FrameRunner.IsOpen)
+            {
+                sent = true;
+                sink.OnAudioStarted(2, 48_000);
+                sink.OnAudioPacket(Enumerable.Repeat(0.5f, 480 * 2).ToArray(), 480, 10);
+            }
+
+            return _clock.GetElapsedTime(started) < TimeSpan.FromMilliseconds(50);
+        };
+
+        int exit = Run(host, Recording);
+
+        exit.Should().Be(0);
+        sent.Should().BeTrue("the audio was sent while the run's frames were open");
+        host.Desktop.LastRecordingError.Should().BeNull("the stream's format reached the recording before its first packet");
+        host.Desktop.LastAudioError.Should().BeNull();
+    }
+
+    [Fact]
+    public void BrowserAudioPacketsTheRecordingsThreadHasNoRoomFor_AreDroppedAndReportedAsTheAudioFailure()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        IPlatformBrowserAudioSink sink = host.AudioSink;
+        float[] cycle = new float[4096 * 2];
+
+        // No frames thread drains the queue: 2 s of stereo at 48 kHz holds 23 full cycles, so the last 7 are dropped.
+        for (int packet = 0; packet < 30; packet++)
+        {
+            sink.OnAudioPacket(cycle, 4096, packet);
+        }
+
+        sink.OnAudioStopped();
+
+        host.Desktop.LastAudioError.Should().Be("7 browser audio packets were dropped because the recording's thread fell behind.");
     }
 
     [Fact]

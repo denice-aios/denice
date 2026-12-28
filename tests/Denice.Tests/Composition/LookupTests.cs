@@ -8,8 +8,11 @@ using static Denice.Tests.Composition.Parts;
 namespace Denice.Tests.Composition;
 
 /// <summary>
-/// The production lookup: the two lifetimes, the startup check that names every problem with the chain that needed it,
-/// cycles, the lock after startup, starting once, and getting before starting. Each test starts its own lookup.
+/// Production as a container: the two lifetimes, the startup check that names every problem with the chain that needed it,
+/// cycles, the lock after startup, starting once (as the app or for tests, never both), answering nothing before it starts,
+/// and where a test layer may begin on it. As Landorphan's tests drive an isolated container, each test builds an isolated
+/// production layer (<see cref="Layer.TestHookCreateIsolatedLayer()"/>) and starts it as the locator starts production;
+/// no second locator is made.
 /// </summary>
 public sealed class LookupTests
 {
@@ -28,12 +31,11 @@ public sealed class LookupTests
     public void Shared_IsBuiltOnceAtStartup_AndTheSameInstanceIsReturnedEveryTime()
     {
         var counter = new Counter();
-        var lookup = new Lookup();
 
-        Resolver resolver = lookup.Start(r => r.Shared<IDep>(_ => counter.Made(new Dep("one"))));
+        Layer production = Production(r => r.Shared<IDep>(_ => counter.Made(new Dep("one"))));
 
         Assert.Equal(1, counter.Count);
-        Assert.Same(resolver.Get<IDep>(), lookup.Get<IDep>());
+        Assert.Same(Answer<IDep>(production), Answer<IDep>(production));
         Assert.Equal(1, counter.Count);
     }
 
@@ -41,11 +43,10 @@ public sealed class LookupTests
     public void Each_IsBuiltNewOnEveryGet()
     {
         var counter = new Counter();
-        var lookup = new Lookup();
-        lookup.Start(r => r.Each<IDep>(_ => counter.Made(new Dep("each"))));
+        Layer production = Production(r => r.Each<IDep>(_ => counter.Made(new Dep("each"))));
 
-        IDep first = lookup.Get<IDep>();
-        IDep second = lookup.Get<IDep>();
+        IDep first = Answer<IDep>(production);
+        IDep second = Answer<IDep>(production);
 
         Assert.NotSame(first, second);
         Assert.Equal(3, counter.Count); // once by the startup check, once per Get
@@ -56,9 +57,8 @@ public sealed class LookupTests
     {
         using var each = new DisposableDep();
         using var shared = new DisposableDep();
-        var lookup = new Lookup();
 
-        lookup.Start(r =>
+        Layer production = Production(r =>
         {
             r.Each<IDep>(_ => each);
             r.Shared<DisposableDep>(_ => shared);
@@ -66,34 +66,31 @@ public sealed class LookupTests
 
         Assert.Equal(1, each.Disposals);
         Assert.Equal(0, shared.Disposals);
-        Assert.Same(shared, lookup.Get<DisposableDep>());
+        Assert.Same(shared, Answer<DisposableDep>(production));
     }
 
     [Fact]
     public void Factories_GetWhatTheyNeedThroughTheResolver()
     {
-        var lookup = new Lookup();
-        lookup.Start(r =>
+        Layer production = Production(r =>
         {
             r.Shared<ITop>(l => new Top(l.Get<IConsumer>()));
             r.Each<IConsumer>(l => new Consumer(l.Get<IDep>()));
             r.Shared<IDep>(_ => new Dep("real"));
         });
 
-        ITop top = lookup.Get<ITop>();
+        ITop top = Answer<ITop>(production);
 
         Assert.Equal("real", top.Consumer.Dep.Name);
-        Assert.Same(top, lookup.Get<ITop>());
-        Assert.NotSame(top.Consumer, lookup.Get<IConsumer>());
-        Assert.Same(lookup.Get<IDep>(), lookup.Get<IConsumer>().Dep);
+        Assert.Same(top, Answer<ITop>(production));
+        Assert.NotSame(top.Consumer, Answer<IConsumer>(production));
+        Assert.Same(Answer<IDep>(production), Answer<IConsumer>(production).Dep);
     }
 
     [Fact]
-    public void Start_NamesEveryMissingService_WithTheChainThatNeededIt()
+    public void Startup_NamesEveryMissingService_WithTheChainThatNeededIt()
     {
-        var lookup = new Lookup();
-
-        ServiceRegistrationException failure = Assert.Throws<ServiceRegistrationException>(() => lookup.Start(r =>
+        ServiceRegistrationException failure = Assert.Throws<ServiceRegistrationException>(() => Production(r =>
         {
             r.Shared<ITop>(l => new Top(l.Get<IConsumer>()));
             r.Shared<IConsumer>(l => new Consumer(l.Get<IDep>()));
@@ -112,11 +109,9 @@ public sealed class LookupTests
     }
 
     [Fact]
-    public void Start_NamesACycle_FromWhereItStarts()
+    public void Startup_NamesACycle_FromWhereItStarts()
     {
-        var lookup = new Lookup();
-
-        ServiceRegistrationException failure = Assert.Throws<ServiceRegistrationException>(() => lookup.Start(r =>
+        ServiceRegistrationException failure = Assert.Throws<ServiceRegistrationException>(() => Production(r =>
         {
             r.Shared<ITop>(l => new Top(l.Get<IConsumer>()));
             r.Shared<IConsumer>(l => new Consumer(l.Get<IDep>()));
@@ -133,12 +128,11 @@ public sealed class LookupTests
     }
 
     [Fact]
-    public void Start_NamesAFactoryThatThrew_AndKeepsWhatItThrew()
+    public void Startup_NamesAFactoryThatThrew_AndKeepsWhatItThrew()
     {
-        var lookup = new Lookup();
         var boom = new InvalidOperationException("boom");
 
-        ServiceRegistrationException failure = Assert.Throws<ServiceRegistrationException>(() => lookup.Start(r =>
+        ServiceRegistrationException failure = Assert.Throws<ServiceRegistrationException>(() => Production(r =>
         {
             r.Shared<IConsumer>(l => new Consumer(l.Get<IDep>()));
             r.Shared<IDep>(_ => throw boom);
@@ -155,22 +149,18 @@ public sealed class LookupTests
     }
 
     [Fact]
-    public void Start_NamesAFactoryThatReturnedNull()
+    public void Startup_NamesAFactoryThatReturnedNull()
     {
-        var lookup = new Lookup();
-
         ServiceRegistrationException failure = Assert.Throws<ServiceRegistrationException>(
-            () => lookup.Start(r => r.Shared<IDep>(_ => null!)));
+            () => Production(r => r.Shared<IDep>(_ => null!)));
 
         Assert.Equal(["IDep: its factory returned null"], failure.Problems);
     }
 
     [Fact]
-    public void Start_NamesATypeRegisteredTwice_AndTheLookupsOwnTypes()
+    public void Startup_NamesATypeRegisteredTwice_AndTheLookupsOwnTypes()
     {
-        var lookup = new Lookup();
-
-        ServiceRegistrationException failure = Assert.Throws<ServiceRegistrationException>(() => lookup.Start(r =>
+        ServiceRegistrationException failure = Assert.Throws<ServiceRegistrationException>(() => Production(r =>
         {
             r.Shared<IDep>(_ => new Dep("first"));
             r.Each<IDep>(_ => new Dep("second"));
@@ -188,49 +178,24 @@ public sealed class LookupTests
     }
 
     [Fact]
-    public void Production_IsLockedOnceStartReturns()
+    public void Production_IsLockedOnceStartupReturns()
     {
-        var lookup = new Lookup();
         Registrar? kept = null;
-        lookup.Start(r => kept = r);
+        Layer production = Production(r => kept = r);
 
         InvalidOperationException failure = Assert.Throws<InvalidOperationException>(
             () => kept!.Shared<IDep>(_ => new Dep("late")));
 
         Assert.StartsWith("IDep: registered after ServiceLookup.Start returned", failure.Message, StringComparison.Ordinal);
-        Assert.Throws<ServiceRegistrationException>(() => lookup.Get<IDep>());
-    }
-
-    [Fact]
-    public void Start_RunsOnce()
-    {
-        var lookup = new Lookup();
-        lookup.Start(r => r.Shared<IDep>(_ => new Dep("first")));
-
-        InvalidOperationException failure = Assert.Throws<InvalidOperationException>(
-            () => lookup.Start(r => r.Shared<IDep>(_ => new Dep("second"))));
-
-        Assert.Contains("already called", failure.Message, StringComparison.Ordinal);
-        Assert.Equal("first", lookup.Get<IDep>().Name);
-    }
-
-    [Fact]
-    public void Get_BeforeStart_SaysToCallStart()
-    {
-        var lookup = new Lookup();
-
-        InvalidOperationException failure = Assert.Throws<InvalidOperationException>(() => lookup.Get<IDep>());
-
-        Assert.StartsWith("ServiceLookup.Start has not completed", failure.Message, StringComparison.Ordinal);
+        Assert.Throws<ServiceRegistrationException>(() => Answer<IDep>(production));
     }
 
     [Fact]
     public void Get_OfAServiceNobodyRegistered_NamesIt()
     {
-        var lookup = new Lookup();
-        lookup.Start(_ => { });
+        Layer production = Production(_ => { });
 
-        ServiceRegistrationException failure = Assert.Throws<ServiceRegistrationException>(() => lookup.Get<ITop>());
+        ServiceRegistrationException failure = Assert.Throws<ServiceRegistrationException>(() => Answer<ITop>(production));
 
         Assert.Equal(["ITop: not registered"], failure.Problems);
     }
@@ -239,8 +204,7 @@ public sealed class LookupTests
     public void AResolverKeptPastItsFactory_CannotBeUsedLater()
     {
         Resolver? kept = null;
-        var lookup = new Lookup();
-        lookup.Start(r =>
+        _ = Production(r =>
         {
             r.Shared<IDep>(_ => new Dep("real"));
             r.Shared<ITop>(l =>
@@ -256,12 +220,82 @@ public sealed class LookupTests
     }
 
     [Fact]
+    public void Start_RunsOnce_AndProductionAnswersOnlyOnceStarted()
+    {
+        Layer production = Layer.TestHookCreateIsolatedLayer();
+        InvalidOperationException early = Assert.Throws<InvalidOperationException>(() => Answer<IDep>(production));
+        production.Start(r => r.Shared<IDep>(_ => new Dep("first")));
+
+        InvalidOperationException again = Assert.Throws<InvalidOperationException>(
+            () => production.Start(r => r.Shared<IDep>(_ => new Dep("second"))));
+
+        Assert.StartsWith("ServiceLookup.Start has not completed", early.Message, StringComparison.Ordinal);
+        Assert.Contains("already called", again.Message, StringComparison.Ordinal);
+        Assert.Equal("first", Answer<IDep>(production).Name);
+    }
+
+    [Fact]
+    public void Get_BeforeStart_SaysToCallStart()
+    {
+        Layer production = Layer.TestHookCreateIsolatedLayer();
+
+        InvalidOperationException failure = Assert.Throws<InvalidOperationException>(() => Answer<IDep>(production));
+
+        Assert.StartsWith("ServiceLookup.Start has not completed", failure.Message, StringComparison.Ordinal);
+        Assert.Throws<InvalidOperationException>(() => production.All(typeof(IDep)));
+    }
+
+    [Fact]
+    public void AProcessTheAppStarted_CannotRunTests_AndProductionForTestsStartsOnce()
+    {
+        Layer app = Production(r => r.Shared<IDep>(_ => new Dep("app")));
+
+        Assert.Throws<InvalidOperationException>(() => Layer.TestHookCreateIsolatedLayer(app, fallsThrough: false));
+        Assert.Throws<InvalidOperationException>(() => app.StartForTests(_ => { }));
+
+        Layer production = Layer.TestHookCreateIsolatedLayer();
+        Assert.True(production.StartForTests(r => r.Shared<IDep>(_ => new Dep("real"))));
+        Assert.False(production.StartForTests(r => r.Shared<IDep>(_ => new Dep("second"))));
+
+        Assert.Equal("real", Answer<IDep>(production).Name);
+        Assert.Throws<InvalidOperationException>(() => production.Start(_ => { }));
+    }
+
+    [Fact]
+    public void ATestLayer_CannotBeginOnProductionTheAppStarted_OrFallThroughBeforeProductionStarts()
+    {
+        // The same for a test layer of one flow of work and one for the whole process: both are a layer on production.
+        Layer production = Layer.TestHookCreateIsolatedLayer();
+
+        InvalidOperationException early = Assert.Throws<InvalidOperationException>(
+            () => Layer.TestHookCreateIsolatedLayer(production, fallsThrough: true));
+        production.Start(r => r.Shared<IDep>(_ => new Dep("app")));
+        InvalidOperationException app = Assert.Throws<InvalidOperationException>(
+            () => Layer.TestHookCreateIsolatedLayer(production, fallsThrough: false));
+
+        Assert.StartsWith("Production has not started for tests", early.Message, StringComparison.Ordinal);
+        Assert.StartsWith("A test layer cannot begin in a process the app started", app.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ATestThatFailsWhatItDidNotFake_NeedsNoProduction()
+    {
+        Layer production = Layer.TestHookCreateIsolatedLayer();
+        Layer test = Layer.TestHookCreateIsolatedLayer(production, fallsThrough: false);
+        test.Use<IDep>(new Dep("alone"));
+
+        Assert.Equal("alone", Answer<IDep>(test).Name);
+        Assert.Throws<ServiceRegistrationException>(() => Answer<ITop>(test));
+    }
+
+    [Fact]
     public void NullArguments_AreRejected()
     {
-        var lookup = new Lookup();
-
-        Assert.Throws<ArgumentNullException>(() => lookup.Start(null!));
-        Assert.Throws<ArgumentNullException>(() => new Lookup().Start(r => r.Shared<IDep>(null!)));
-        Assert.Throws<ArgumentNullException>(() => new Lookup().Start(r => r.Each<IDep>(null!)));
+        Assert.Throws<ArgumentNullException>(() => Production(null!));
+        Assert.Throws<ArgumentNullException>(() => Layer.TestHookCreateIsolatedLayer().StartForTests(null!));
+        Assert.Throws<ArgumentNullException>(() => Production(r => r.Shared<IDep>(null!)));
+        Assert.Throws<ArgumentNullException>(() => Production(r => r.Each<IDep>(null!)));
+        Assert.Throws<ArgumentNullException>(() => Locator().StartForTests(null!));
+        Assert.Throws<ArgumentNullException>(() => Locator().StartForTests(_ => { }, null!));
     }
 }

@@ -1,0 +1,3 @@
+mod hosting;
+
+fn main() {}

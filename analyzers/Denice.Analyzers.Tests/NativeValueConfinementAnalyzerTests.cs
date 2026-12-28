@@ -16,6 +16,9 @@ namespace Denice.Analyzers.Tests;
 /// </summary>
 public class NativeValueConfinementAnalyzerTests
 {
+    // A member that loads a library into an instance field each time it is called.
+    private const string LoadsIntoInstanceField = "        private nint _library;\n        public void Load(string path) { _library = NativeLibrary.Load(path); }";
+
     private const string Production = "Denice.Product";
     private const string OnlyAPrivateField = "only a private field of the one class that creates and releases it may hold a native value";
 
@@ -24,19 +27,22 @@ public class NativeValueConfinementAnalyzerTests
         using System;
         using System.Collections.Generic;
         using System.Runtime.InteropServices;
+        using Denice.Abstractions.Ownership;
 
         internal static unsafe class Native
         {
             [DllImport("native")]
+            [return: Owned]
             internal static extern nint Open();
 
             [DllImport("native")]
             internal static extern void Close(nint handle);
 
             [DllImport("native")]
-            internal static extern void OpenInto(out nint handle);
+            internal static extern void OpenInto([Owned] out nint handle);
 
             [DllImport("native")]
+            [return: Owned]
             internal static extern byte* Map();
 
             [DllImport("native")]
@@ -50,7 +56,7 @@ public class NativeValueConfinementAnalyzerTests
     [InlineData("class C { public nuint H; }", "field 'C.H' carries the native value 'nuint': not private (it is public)")]
     [InlineData("class C { private nint _h = Native.Open(); }", "field 'C._h' carries the native value 'nint': not released in Dispose ('C' is not IDisposable)")]
     [InlineData(
-        "sealed class C : IDisposable { private nint _h = Native.Open(); public void Close() { Native.Close(_h); } public void Dispose() { } }",
+        "sealed class C : IDisposable { private nint _h = Native.Open(); public void Stop() { Native.Close(_h); } public void Dispose() { } }",
         "field 'C._h' carries the native value 'nint': not released in Dispose (no close, free or release of it runs in 'C.Dispose')")]
     [InlineData(
         "sealed class C : IDisposable { private nint _h; public void Dispose() { Native.Close(_h); } }",
@@ -60,7 +66,7 @@ public class NativeValueConfinementAnalyzerTests
         "field 'C._h' carries the native value 'nint': not created here (from member 'Environment.ProcessId')")]
     [InlineData(
         "sealed unsafe class C : IDisposable { private delegate* unmanaged<void> _f; public void Dispose() { } }",
-        "field 'C._f' carries the native value 'delegate* unmanaged<void>': not created here (no native call in 'C' writes it); not released in Dispose (no close, free or release of it runs in 'C.Dispose'); a static or function pointer is kept for the whole process only by its library's owner class in the native owner table")]
+        "field 'C._f' carries the native value 'delegate* unmanaged<void>': not created here (no native call in 'C' writes it); not released in Dispose (no close, free or release of it runs in 'C.Dispose'); a library handle, or an export of one, is kept for the whole process only in a field of its library's owner class in the native owner table (an instance field only in the owner service registered Shared)")]
     [InlineData("struct S { public nint V; }", "field 'S.V' carries the native value 'nint': a struct that is not a [StructLayout] native struct is not the one class that creates and releases it")]
     [InlineData("class C { nint H => 0; }", "property 'C.H' carries the native value 'nint': " + OnlyAPrivateField)]
     [InlineData("class C { List<nint> All { get; } = new(); }", "property 'C.All' carries the native value 'List<nint>': " + OnlyAPrivateField)]
@@ -94,7 +100,7 @@ public class NativeValueConfinementAnalyzerTests
     {
         string message = Assert.Single(await RunAsync("static class C { private static nint _library = NativeLibrary.Load(\"native\"); }"));
 
-        Assert.EndsWith("a static or function pointer is kept for the whole process only by its library's owner class in the native owner table", message, StringComparison.Ordinal);
+        Assert.EndsWith("a library handle, or an export of one, is kept for the whole process only in a field of its library's owner class in the native owner table (an instance field only in the owner service registered Shared)", message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -113,6 +119,10 @@ public class NativeValueConfinementAnalyzerTests
     [InlineData("sealed class C : IDisposable { private nint _buffer = Marshal.AllocHGlobal(8); public void Dispose() { Marshal.FreeHGlobal(_buffer); } }")]
     public async Task TheOwnersPrivateField_CreatedByANativeCallAndReleasedInDispose_IsNotReported(string code) =>
         Assert.Empty(await RunAsync(code));
+
+    [Fact]
+    public async Task AFieldReleasedInAPublicClose_IsReleasedInDispose_AsCA2213CountsCloseAsADisposeMethod() =>
+        Assert.Empty(await RunAsync("sealed class C : IDisposable { private nint _h = Native.Open(); public void Close() { Native.Close(_h); } public void Dispose() { } }"));
 
     [Fact]
     public async Task AValueCreatedThroughAHelper_IsTheFieldsOwnButTheHelpersReturnIsReported()
@@ -139,9 +149,82 @@ public class NativeValueConfinementAnalyzerTests
                     private static nint _library = NativeLibrary.Load("libasound.so.2");
                     private delegate* unmanaged<void> _open = (delegate* unmanaged<void>)NativeLibrary.GetExport(_library, "snd_pcm_open");
             """;
+
+        Assert.Empty(await RunInRegistrationAsync(members, shared: true));
+    }
+
+    [Fact]
+    public async Task ANativeOwnersStaticFieldHoldingAConstantSentinel_IsNotReported()
+    {
+        const string members = """
+                    private static readonly IntPtr NoUser = new(-1);
+            """;
         string source = NativeOwnerFixture.Subject(NativeOwnerFixture.AlsaOwner, members);
 
         Assert.Empty(await RunAsync(source, NativeOwnerFixture.NativeAssembly));
+    }
+
+    [Fact]
+    public async Task ANativeOwnersStaticFieldHoldingAnythingButALibraryHandleOrExport_IsReported()
+    {
+        const string members = """
+                    private static nint _memory = Marshal.AllocHGlobal(16);
+            """;
+        string source = NativeOwnerFixture.Subject(NativeOwnerFixture.AlsaOwner, members);
+
+        Assert.Single(await RunAsync(source, NativeOwnerFixture.NativeAssembly));
+    }
+
+    [Fact]
+    public async Task ALibraryHandleTheOneOwnerServicesInstanceFieldKeeps_IsNotReported() =>
+        Assert.Empty(await RunInRegistrationAsync(LoadsIntoInstanceField, shared: true));
+
+    [Fact]
+    public async Task ALibraryHandleAPerUseOwnersInstanceFieldKeeps_IsReported() =>
+        Assert.Single(await RunInRegistrationAsync(LoadsIntoInstanceField, shared: false));
+
+    [Fact]
+    public async Task ALibraryHandleANonOwnersInstanceFieldKeeps_IsReported() =>
+        Assert.Single(await RunAsync(NativeOwnerFixture.Subject(string.Empty, LoadsIntoInstanceField), NativeOwnerFixture.NativeAssembly));
+
+    [Fact]
+    public async Task AnAllocationTheOneOwnerServicesInstanceFieldKeeps_IsReported() =>
+        Assert.Single(await RunInRegistrationAsync("        private nint _memory;\n        public void Take() { _memory = Marshal.AllocHGlobal(16); }", shared: true));
+
+    [Fact]
+    public async Task ALibraryHandleAnUnregisteredOwnersInstanceFieldKeeps_IsReported() =>
+        Assert.Single(await RunAsync(NativeOwnerFixture.Subject(NativeOwnerFixture.AlsaOwner, LoadsIntoInstanceField), NativeOwnerFixture.NativeAssembly));
+
+    [Theory]
+    [InlineData("static ")]
+    [InlineData("")]
+    public async Task ANativeOwnersFieldCopiedFromAnotherFieldOfTheClass_IsReported(string modifier)
+    {
+        string members = $$"""
+                    private {{modifier}}nint _scratch = Marshal.AllocHGlobal(16);
+                    private {{modifier}}nint _kept;
+                    public void Keep() { _kept = _scratch; }
+            """;
+
+        string[] reported = await RunInRegistrationAsync(members, shared: true);
+
+        Assert.Contains(reported, message => message.StartsWith("field 'Subject._kept'", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("_library = (nint)(-1)")]
+    [InlineData("_library = -1")]
+    [InlineData("_library = new IntPtr(-1)")]
+    [InlineData("_ = System.Threading.Interlocked.Exchange(ref _library, (nint)(-1))")]
+    [InlineData("System.Threading.Volatile.Write(ref _library, (nint)(-1))")]
+    public async Task ALibraryHandleFieldAlsoResetToAConstantSentinel_IsKeptForTheProcess(string reset)
+    {
+        string members = $$"""
+                    private static nint _library = NativeLibrary.Load("libasound.so.2");
+                    public void Forget() { {{reset}}; }
+            """;
+
+        Assert.Empty(await RunAsync(NativeOwnerFixture.Subject(NativeOwnerFixture.AlsaOwner, members), NativeOwnerFixture.NativeAssembly));
     }
 
     [Fact]
@@ -150,7 +233,7 @@ public class NativeValueConfinementAnalyzerTests
 
     private static Task<string[]> RunAsync(string code) => RunAsync(Natives + code, Production);
 
-    private static async Task<string[]> RunAsync(string source, string assemblyName)
+    private static async Task<string[]> RunAsync(string source, string assemblyName, string path = "")
     {
         string yaml = string.Join(
             "\n",
@@ -160,7 +243,7 @@ public class NativeValueConfinementAnalyzerTests
             "    language: dotnet",
             "    references: []",
             "    internalsVisibleTo: []");
-        Compilation compilation = await DisposeOwnedObjectsRunner.CompileAsync(source, assemblyName, allowUnsafe: true).ConfigureAwait(false);
+        Compilation compilation = await DisposeOwnedObjectsRunner.CompileAsync(source, assemblyName, allowUnsafe: true, path).ConfigureAwait(false);
         ImmutableArray<Diagnostic> diagnostics = await DisposeOwnedObjectsRunner.RunAsync(
             new NativeValueConfinementAnalyzer(NativeOwnerFixture.Table),
             compilation,
@@ -174,4 +257,10 @@ public class NativeValueConfinementAnalyzerTests
 
         return ours.Select(diagnostic => diagnostic.Message()).OrderBy(message => message, StringComparer.Ordinal).ToArray();
     }
+
+    private static Task<string[]> RunInRegistrationAsync(string members, bool shared) =>
+        RunAsync(
+            NativeOwnerFixture.RegisteredSubject(NativeOwnerFixture.AlsaOwner, members, shared),
+            NativeOwnerFixture.NativeAssembly,
+            "src/" + NativeOwnerFixture.NativeAssembly + "/Registration.cs");
 }

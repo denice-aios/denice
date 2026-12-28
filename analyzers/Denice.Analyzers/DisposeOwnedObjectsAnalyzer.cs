@@ -16,7 +16,9 @@ namespace Denice.Analyzers;
 /// on Roslyn's control flow graph so ownership can be marked where the default is wrong. With no marks it reports what
 /// CA2000 reports: a disposable object a method creates, and does not dispose, return, store or hand to an owner on every
 /// path. <c>[Owned]</c> and <c>[Borrowed]</c> (<c>Denice.Abstractions.Ownership</c>) on a parameter override the default
-/// at that parameter only. The behaviours carried over from CA2000 are listed in DisposeOwnedObjectsAnalyzer.md.
+/// at that parameter only. The behaviours carried over from CA2000 are listed in DisposeOwnedObjectsAnalyzer.md. A native
+/// value (<c>nint</c>, <c>nuint</c>, a pointer, or a Denice <c>Handle</c> record) a native creation makes is tracked the
+/// same way, and reported when it is not closed, freed or released (a call named so), returned, stored or handed on.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class DisposeOwnedObjectsAnalyzer : DiagnosticAnalyzer
@@ -28,7 +30,7 @@ public sealed class DisposeOwnedObjectsAnalyzer : DiagnosticAnalyzer
 
     private const string Category = "Denice.Reliability";
     private const string Title = "Dispose objects before losing scope";
-    private const string Description = "A disposable object a method creates is disposed, returned, stored or handed to an owner on every path before the method ends. DN0109 replaces CA2000 and makes CA2000's decisions; [Owned] and [Borrowed] on a parameter override the default ownership at that parameter.";
+    private const string Description = "A disposable object a method creates is disposed, returned, stored or handed to an owner on every path before the method ends; a native value a native call creates is released (closed, freed or released) the same way. DN0109 replaces CA2000 and makes CA2000's decisions; [Owned] and [Borrowed] on a parameter override the default ownership at that parameter.";
 
     private static readonly DiagnosticDescriptor NotDisposedRule = new(
         DiagnosticId,
@@ -66,6 +68,24 @@ public sealed class DisposeOwnedObjectsAnalyzer : DiagnosticAnalyzer
         isEnabledByDefault: true,
         description: Description);
 
+    private static readonly DiagnosticDescriptor NotReleasedRule = new(
+        DiagnosticId,
+        Title,
+        "Release the native value made by '{0}' (close, free or release it) before all references to it are out of scope",
+        Category,
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: Description);
+
+    private static readonly DiagnosticDescriptor MayBeReleasedRule = new(
+        DiagnosticId,
+        Title,
+        "The native value made by '{0}' is not released on every path: close, free or release it on every path, or store, return or pass it on, before all references to it are out of scope",
+        Category,
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: Description);
+
     private static readonly DiagnosticDescriptor OwnedParameterNotDisposedRule = new(
         DiagnosticId,
         Title,
@@ -89,8 +109,27 @@ public sealed class DisposeOwnedObjectsAnalyzer : DiagnosticAnalyzer
         MayBeDisposedRule,
         NotDisposedOnExceptionPathsRule,
         MayBeDisposedOnExceptionPathsRule,
+        NotReleasedRule,
+        MayBeReleasedRule,
         OwnedParameterNotDisposedRule,
         BorrowedParameterDisposedRule);
+
+    private readonly NativeOwnerTable _owners;
+
+    /// <summary>Initializes a new instance of the <see cref="DisposeOwnedObjectsAnalyzer"/> class over the production
+    /// native owner table.</summary>
+    public DisposeOwnedObjectsAnalyzer()
+        : this(NativeOwners.Table)
+    {
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="DisposeOwnedObjectsAnalyzer"/> class over
+    /// <paramref name="owners"/>, which says which static fields keep a native value for the process.</summary>
+    /// <param name="owners">The native owner table.</param>
+    internal DisposeOwnedObjectsAnalyzer(NativeOwnerTable owners)
+    {
+        _owners = owners;
+    }
 
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => SupportedRules;
@@ -108,22 +147,37 @@ public sealed class DisposeOwnedObjectsAnalyzer : DiagnosticAnalyzer
         context.RegisterCompilationStartAction(OnCompilationStart);
     }
 
-    private static void OnCompilationStart(CompilationStartAnalysisContext context)
+    private static void AnalyzeBlock(OperationBlockAnalysisContext context, DisposalTypes types, ConcurrentDictionary<Location, bool> reported)
     {
-        if (DisposalTypes.Of(context.Compilation) is not { } types)
+        if (context.OwningSymbol is IMethodSymbol method)
         {
+            if ((types.HasDisposableCreation(context.OperationBlocks, method) || types.HasNativeCreation(context.OperationBlocks)
+                    || method.Parameters.Any(parameter => types.MarkOf(parameter) != OwnershipMark.None))
+                && OwnershipRun.BodyGraphOf(context.OperationBlocks, context.GetControlFlowGraph) is { } graph)
+            {
+                Analyze(context, types, reported, graph, method, initializer: false);
+            }
+
             return;
         }
 
-        var reported = new ConcurrentDictionary<Location, bool>();
-        context.RegisterOperationBlockAction(blockContext => AnalyzeBlock(blockContext, types, reported));
+        // DN0109's departure from CA2000 (DisposeOwnedObjectsAnalyzer.md): a field or property initializer runs as part of
+        // its type's constructor, and a native value it makes is released, stored or handed on there like anywhere else.
+        if (context.OwningSymbol is IFieldSymbol or IPropertySymbol && types.HasNativeCreation(context.OperationBlocks)
+            && InitializerOwner(context.OwningSymbol) is { } constructor
+            && context.OperationBlocks.FirstOrDefault(block => block is IFieldInitializerOperation or IPropertyInitializerOperation) is { } initializer)
+        {
+            Analyze(context, types, reported, context.GetControlFlowGraph(initializer), constructor, initializer: true);
+        }
     }
 
-    private static void AnalyzeBlock(OperationBlockAnalysisContext context, DisposalTypes types, ConcurrentDictionary<Location, bool> reported)
+    // The constructor an initializer runs in: the static constructor for a static member, else an instance constructor.
+    private static IMethodSymbol? InitializerOwner(ISymbol member) =>
+        member.IsStatic ? member.ContainingType.StaticConstructors.FirstOrDefault() : member.ContainingType.InstanceConstructors.FirstOrDefault();
+
+    private static void Analyze(OperationBlockAnalysisContext context, DisposalTypes types, ConcurrentDictionary<Location, bool> reported, ControlFlowGraph graph, IMethodSymbol method, bool initializer)
     {
-        if (context.OwningSymbol is not IMethodSymbol method
-            || !(types.HasDisposableCreation(context.OperationBlocks, method) || method.Parameters.Any(parameter => types.MarkOf(parameter) != OwnershipMark.None))
-            || OwnershipRun.BodyGraphOf(context.OperationBlocks, context.GetControlFlowGraph) is not { } graph || !OwnershipRun.SupportsFlowAnalysis(graph))
+        if (!OwnershipRun.SupportsFlowAnalysis(graph))
         {
             return;
         }
@@ -133,22 +187,40 @@ public sealed class DisposeOwnedObjectsAnalyzer : DiagnosticAnalyzer
         OwnershipResult result = OwnershipAnalysis.Analyze(run, new OwnershipFrame(graph, method));
         var notDisposed = new List<Diagnostic>();
         var mayBeDisposed = new List<Diagnostic>();
-        var report = new OwnershipReport(result, options, notDisposed, mayBeDisposed);
-        report.Add(result.Exit, NotDisposedRule, MayBeDisposedRule);
+        var report = new OwnershipReport(result, options, types, notDisposed, mayBeDisposed);
+        report.Add(result.Exit, NotDisposedRule, MayBeDisposedRule, NotReleasedRule, MayBeReleasedRule);
         if (options.ExceptionPaths)
         {
-            report.Add(result.ExceptionExit!, NotDisposedOnExceptionPathsRule, MayBeDisposedOnExceptionPathsRule);
+            report.Add(result.ExceptionExit!, NotDisposedOnExceptionPathsRule, MayBeDisposedOnExceptionPathsRule, NotReleasedRule, MayBeReleasedRule);
             if (result.UnhandledExit is { } unhandled)
             {
-                report.Add(unhandled, NotDisposedOnExceptionPathsRule, MayBeDisposedOnExceptionPathsRule);
+                report.Add(unhandled, NotDisposedOnExceptionPathsRule, MayBeDisposedOnExceptionPathsRule, NotReleasedRule, MayBeReleasedRule);
             }
         }
 
-        report.AddOwnedParameters(method, types, OwnedParameterNotDisposedRule);
-        report.AddBorrowedDisposals(run.BorrowedDisposals, BorrowedParameterDisposedRule);
-        foreach (Diagnostic diagnostic in notDisposed.Concat(mayBeDisposed).Where(diagnostic => reported.TryAdd(diagnostic.Location, true)))
+        if (!initializer)
+        {
+            report.AddOwnedParameters(method, OwnedParameterNotDisposedRule);
+            report.AddBorrowedDisposals(run.BorrowedDisposals, BorrowedParameterDisposedRule);
+        }
+
+        // An initializer is read for native values only: disposables made in one keep CA2000's decision (it reads methods).
+        foreach (Diagnostic diagnostic in notDisposed.Concat(mayBeDisposed)
+            .Where(diagnostic => !initializer || ReferenceEquals(diagnostic.Descriptor, NotReleasedRule) || ReferenceEquals(diagnostic.Descriptor, MayBeReleasedRule))
+            .Where(diagnostic => reported.TryAdd(diagnostic.Location, true)))
         {
             context.ReportDiagnostic(diagnostic);
         }
+    }
+
+    private void OnCompilationStart(CompilationStartAnalysisContext context)
+    {
+        if (DisposalTypes.Of(context.Compilation, _owners) is not { } types)
+        {
+            return;
+        }
+
+        var reported = new ConcurrentDictionary<Location, bool>();
+        context.RegisterOperationBlockAction(blockContext => AnalyzeBlock(blockContext, types, reported));
     }
 }

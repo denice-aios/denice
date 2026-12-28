@@ -26,7 +26,7 @@ internal sealed partial class SapiOutputStream(ICefAudioSink sink) : ISpStreamFo
     public int GetFormat(out Guid formatId, out nint format)
     {
         formatId = WaveFormatEx;
-        format = ComNative.TaskFormat(sink.SampleRate, 1, 16, false);
+        format = ServiceLookup.Get<IComShapes>().TaskFormat(sink.SampleRate, 1, 16, false);
         sink.Count("ISpStreamFormat.GetFormat", 1);
         return ComNative.Ok;
     }

@@ -5,8 +5,8 @@ namespace Denice.Abstractions.Contracts;
 /// <summary>
 /// The start's timeline, counted from the moment the desktop starts booting (<c>main</c>, zero). Each moment is written
 /// once, as one plain run-output line <c>startup event=&lt;name&gt; ms=&lt;elapsed&gt;</c>, and the start ends at ready:
-/// any start moment recorded after it is ignored. The boot show's end, which follows ready, is the one moment written
-/// after it; a start that failed has no show end. Thread-safe.
+/// any start moment recorded after it is ignored. The boot show's moments that follow ready, its thump and its end, are the
+/// moments written after it; a start that failed has neither. Thread-safe.
 /// </summary>
 public interface IStartupTimeline
 {
@@ -22,6 +22,12 @@ public interface IStartupTimeline
     /// <summary>Records <c>failed</c>: the desktop run ended with a failure before ready.</summary>
     void Failed();
 
-    /// <summary>Records <c>show-finished</c>: the boot show reached idle's end, after ready.</summary>
+    /// <summary>
+    /// Records <c>thump</c>: the boot show's jitter started, after ready (Tim: "The thump means all start steps are done"),
+    /// what a diagnostics run starts from.
+    /// </summary>
+    void Thump();
+
+    /// <summary>Records <c>show-finished</c>: the boot show reached idle's end, or handed the orb to its first showing, after ready.</summary>
     void ShowFinished();
 }

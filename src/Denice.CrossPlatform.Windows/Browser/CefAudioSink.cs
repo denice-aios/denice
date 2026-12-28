@@ -10,8 +10,8 @@ namespace Denice.CrossPlatform.Windows.Browser;
 /// <summary>
 /// The mixer side of libcef.dll's redirected audio (<see cref="ICefAudioImports.Redirect"/>): its clients are made by the
 /// registered <see cref="RedirectedClientMaker"/>, page speech enters the started mixer core's speech queue, failures and
-/// refusals are recorded on the mixer core's recorder (<see cref="RedirectionFailures"/>), and the trace is
-/// <see cref="AudioTrace"/>'s. It holds nothing: the mixer core and the clock come from the lookup.
+/// refusals are recorded on the mixer core's recorder (<see cref="IRedirectionFailures"/>), and the trace is
+/// <see cref="IAudioTrace"/>'s. It holds nothing: the mixer core and the clock come from the lookup.
 /// </summary>
 internal sealed class CefAudioSink : ICefAudioSink
 {
@@ -27,7 +27,7 @@ internal sealed class CefAudioSink : ICefAudioSink
     public int SampleRate => IMixer.SampleRate;
 
     /// <inheritdoc />
-    public bool IsTracing => AudioTrace.IsOn;
+    public bool IsTracing => ServiceLookup.Get<IAudioTrace>().IsOn;
 
     /// <inheritdoc />
     public IRedirectedRenderClient OpenRenderClient(string device) => ServiceLookup.Get<RedirectedClientMaker>()(device);
@@ -45,7 +45,7 @@ internal sealed class CefAudioSink : ICefAudioSink
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         long end = mixer.SpeechFramesQueued + speech.Length;
         mixer.QueueSpeech(speech);
-        AudioTrace.Count("SAPI speech frames written", speech.Length);
+        ServiceLookup.Get<IAudioTrace>().Count("SAPI speech frames written", speech.Length);
         long started = clock.GetTimestamp();
         while (mixer.SpeechFramesDone < end - PeriodFrames && clock.GetElapsedTime(started) < TimeSpan.FromSeconds(5))
         {
@@ -54,14 +54,14 @@ internal sealed class CefAudioSink : ICefAudioSink
     }
 
     /// <inheritdoc />
-    public void Refuse(string message) => RedirectionFailures.Refuse(message);
+    public void Refuse(string message) => ServiceLookup.Get<IRedirectionFailures>().Report(message);
 
     /// <inheritdoc />
-    public bool Record(Exception failure) => RedirectionFailures.Record(failure);
+    public bool Record(Exception failure) => ServiceLookup.Get<IRedirectionFailures>().Record(failure);
 
     /// <inheritdoc />
-    public void Note(string text) => AudioTrace.Note(text);
+    public void Note(string text) => ServiceLookup.Get<IAudioTrace>().Note(text);
 
     /// <inheritdoc />
-    public void Count(string counter, long amount) => AudioTrace.Count(counter, amount);
+    public void Count(string counter, long amount) => ServiceLookup.Get<IAudioTrace>().Count(counter, amount);
 }

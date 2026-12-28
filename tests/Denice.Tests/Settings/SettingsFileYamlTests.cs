@@ -3,6 +3,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using Denice.Abstractions.Contracts;
 using Denice.Settings;
 using FluentAssertions;
 using Xunit;
@@ -12,8 +14,8 @@ namespace Denice.Tests.Settings;
 /// <summary>
 /// The strict YAML subset <c>settings.yaml</c> is read and written in (moved with the settings.yaml code from
 /// Denice.Updates into Denice.Settings): a flat mapping of <c>name: value</c> lines with comments and quoting allowed,
-/// every name a registered setting the file holds and every value checked by the setting's own Problem, and everything
-/// else refused with a message naming the line.
+/// every name a Local setting (or a retired name, set aside) and every value parsed and validated by its own declaration, an
+/// unquoted null being null, and everything else refused with a message naming the line.
 /// </summary>
 public sealed class SettingsFileYamlTests
 {
@@ -22,7 +24,10 @@ public sealed class SettingsFileYamlTests
     [Fact]
     public void Parse_OfNothing_SetsNothing()
     {
-        SettingsYaml.Parse(string.Empty, Source, SampleSettings.Saved).Should().BeEmpty();
+        SettingsFileContent content = SettingsYaml.Parse(string.Empty, Source, SampleSettings.Local);
+
+        content.Values.Should().BeEmpty();
+        content.Retired.Should().BeEmpty();
     }
 
     [Fact]
@@ -39,20 +44,20 @@ public sealed class SettingsFileYamlTests
             "sample.checkIntervalHours :\t\"12\"",
             string.Empty);
 
-        IReadOnlyDictionary<string, string> values = SettingsYaml.Parse(text, Source, SampleSettings.Saved);
+        IReadOnlyDictionary<string, object?> values = SettingsYaml.Parse(text, Source, SampleSettings.Local).Values;
 
-        values.Should().BeEquivalentTo(new Dictionary<string, string>(StringComparer.Ordinal)
+        values.Should().BeEquivalentTo(new Dictionary<string, object?>(StringComparer.Ordinal)
         {
-            ["sample.enabled"] = "false",
+            ["sample.enabled"] = false,
             ["sample.channel"] = "stable",
-            ["sample.checkIntervalHours"] = "12",
+            ["sample.checkIntervalHours"] = TimeSpan.FromHours(12),
         });
     }
 
     [Fact]
     public void Parse_KeepsAHashInsideAPlainValueThatDoesNotFollowWhitespace()
     {
-        Action act = () => SettingsYaml.Parse("sample.channel: sta#ble", Source, SampleSettings.Saved);
+        Action act = () => SettingsYaml.Parse("sample.channel: sta#ble", Source, SampleSettings.Local);
 
         act.Should().Throw<InvalidDataException>().WithMessage("*'sta#ble' is not a valid value for sample.channel*");
     }
@@ -62,7 +67,7 @@ public sealed class SettingsFileYamlTests
     [InlineData("sample.channel: \"a\\\"b\\\\c\"", "'a\"b\\c'")]
     public void Parse_UnescapesQuotedValuesBeforeCheckingThem(string line, string unescaped)
     {
-        Action act = () => SettingsYaml.Parse(line, Source, SampleSettings.Saved);
+        Action act = () => SettingsYaml.Parse(line, Source, SampleSettings.Local);
 
         act.Should().Throw<InvalidDataException>().WithMessage($"*{unescaped} is not a valid value*");
     }
@@ -77,7 +82,33 @@ public sealed class SettingsFileYamlTests
     [InlineData("sample.checkIntervalHours", "720")]
     public void Parse_AcceptsEveryValidValue(string name, string value)
     {
-        SettingsYaml.Parse($"{name}: {value}\n", Source, SampleSettings.Saved).Should().Contain(name, value);
+        Setting setting = SampleSettings.Local.Single(each => string.Equals(each.Name, name, StringComparison.Ordinal));
+
+        SettingsYaml.Parse($"{name}: {value}\n", Source, SampleSettings.Local).Values.Should().Contain(name, setting.Parse(value).Should().BeOfType<Ok<object?>>().Which.Value);
+    }
+
+    [Theory]
+    [InlineData("sample.label: null", null)]
+    [InlineData("sample.label: ~", null)]
+    [InlineData("sample.label: \"null\"", "null")]
+    [InlineData("sample.label: 'null'", "null")]
+    [InlineData("sample.label: \"\"", "")]
+    [InlineData("sample.label: ''", "")]
+    public void Parse_TellsNullFromQuotedNullAndEmpty(string line, string? value)
+    {
+        SettingsYaml.Parse(line, Source, SampleSettings.Local).Values.Should().Contain("sample.label", value);
+    }
+
+    [Fact]
+    public void Parse_SetsRetiredNamesAside_KeepingTheOtherValues()
+    {
+        SettingsFileContent content = SettingsYaml.Parse(
+            "browser.profile: default\nsample.enabled: false\nupdates.channel: internal\nwebengine.gpuProcess: in-process\n", Source, SampleSettings.Local);
+
+        content.Values.Should().Equal(new Dictionary<string, object?>(StringComparer.Ordinal) { ["sample.enabled"] = false });
+        content.Retired.Should().Equal("browser.profile", "updates.channel", "webengine.gpuProcess");
+        SettingsYaml.RetiredNames.Should().Equal(
+            "browser.profile", "browser.gpuCopyTimeoutSeconds", "webengine.gpuProcess", "updates.enabled", "updates.checkIntervalHours", "updates.channel", "recording.size");
     }
 
     [Theory]
@@ -96,14 +127,15 @@ public sealed class SettingsFileYamlTests
     [InlineData("sample.checkIntervalHours", "six", "a whole number of hours from 1 to 720")]
     public void Parse_RefusesAnInvalidValueNamingTheLineAndWhatIsAllowed(string name, string value, string allowed)
     {
-        Action act = () => SettingsYaml.Parse($"# header\n{name}: {value}\n", Source, SampleSettings.Saved);
+        Action act = () => SettingsYaml.Parse($"# header\n{name}: {value}\n", Source, SampleSettings.Local);
 
         act.Should().Throw<InvalidDataException>()
             .WithMessage($"settings.yaml, line 2: '{value}' is not a valid value for {name}; use {allowed}.");
     }
 
     [Theory]
-    [InlineData("sample:\n  enabled: true", 1, "sample has no value; empty values and nested settings are not supported.")]
+    [InlineData("sample:\n  enabled: true", 1, "sample has no value; write null for null; empty values and nested settings are not supported.")]
+    [InlineData("sample.channel: null", 1, "sample.channel cannot be null.")]
     [InlineData("sample.enabled: true\n  sample.channel: stable", 2, "indented lines are not supported*")]
     [InlineData("sample.enabled:", 1, "sample.enabled has no value*")]
     [InlineData("sample.enabled: # nothing", 1, "sample.enabled has no value*")]
@@ -125,7 +157,9 @@ public sealed class SettingsFileYamlTests
     [InlineData("sample.enabled: @on", 1, "'@' cannot start a name or a value.")]
     [InlineData("sample.enabled: true\nsample.channel: stable\nsample.enabled: false", 3, "sample.enabled is already set on line 1*")]
     [InlineData("sample.record: here.mp4", 1, "'sample.record' is not a setting*")]
-    [InlineData("sample.colour: red", 1, "'sample.colour' is not a setting; the settings are sample.enabled, sample.channel, sample.checkIntervalHours, sample.gpuProcess.")]
+    [InlineData("sample.server: a", 1, "'sample.server' is not a setting*")]
+    [InlineData("browser.profile: a\nbrowser.profile: b", 2, "browser.profile is already set on line 1*")]
+    [InlineData("sample.colour: red", 1, "'sample.colour' is not a setting; the settings are sample.enabled, sample.channel, sample.checkIntervalHours, sample.gpuProcess, sample.label.")]
     [InlineData("Sample.Enabled: true", 1, "'Sample.Enabled' is not a setting*")]
     [InlineData("sample.enabled:true", 1, "expected 'name: value'*")]
     [InlineData("sample.enabled", 1, "expected 'name: value'*")]
@@ -138,35 +172,54 @@ public sealed class SettingsFileYamlTests
     [InlineData("sample.enabled: \"true\\", 1, "the only escapes supported in double quotes*")]
     public void Parse_RefusesAnythingOutsideTheSubsetNamingTheLine(string text, int line, string problem)
     {
-        Action act = () => SettingsYaml.Parse(text, Source, SampleSettings.Saved);
+        Action act = () => SettingsYaml.Parse(text, Source, SampleSettings.Local);
 
         act.Should().Throw<InvalidDataException>().WithMessage($"settings.yaml, line {line}: {problem}");
     }
 
     [Fact]
-    public void Format_WritesHeaderCommentsThenOnePlainLinePerSetSettingInListOrder()
+    public void Format_WritesHeaderCommentsThenOneLinePerAssignedSettingInDeclarationOrder()
     {
-        var values = new Dictionary<string, string>(StringComparer.Ordinal)
+        var values = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
-            ["sample.checkIntervalHours"] = "12",
-            ["sample.enabled"] = "false",
+            ["sample.label"] = "a: b",
+            ["sample.checkIntervalHours"] = TimeSpan.FromHours(12),
+            ["sample.enabled"] = false,
         };
 
-        string text = SettingsYaml.Format(values, SampleSettings.Saved);
+        string text = SettingsYaml.Format(values, SampleSettings.Local);
 
-        text.Should().EndWith("\nsample.enabled: false\nsample.checkIntervalHours: 12\n");
+        text.Should().EndWith("\nsample.enabled: false\nsample.checkIntervalHours: 12\nsample.label: \"a: b\"\n");
         text.Should().NotContain("\r");
         text.Split('\n', StringSplitOptions.RemoveEmptyEntries)
             .Should().OnlyContain(line => line.StartsWith('#') || line.StartsWith("sample.", StringComparison.Ordinal));
-        SettingsYaml.Parse(text, Source, SampleSettings.Saved).Should().BeEquivalentTo(values);
+        SettingsYaml.Parse(text, Source, SampleSettings.Local).Values.Should().BeEquivalentTo(values);
+    }
+
+    [Theory]
+    [InlineData(null, "null")]
+    [InlineData("", "\"\"")]
+    [InlineData("null", "\"null\"")]
+    [InlineData("~", "\"~\"")]
+    [InlineData("\"hi\" \\ there", "\"\\\"hi\\\" \\\\ there\"")]
+    [InlineData("say \"hi\" \\ there", "say \"hi\" \\ there")]
+    [InlineData("plain text", "plain text")]
+    public void Format_WritesNullPlain_AndQuotesEveryTextThatWouldReadBackDifferently(string? value, string written)
+    {
+        var values = new Dictionary<string, object?>(StringComparer.Ordinal) { ["sample.label"] = value };
+
+        string text = SettingsYaml.Format(values, SampleSettings.Local);
+
+        text.Should().EndWith($"\nsample.label: {written}\n");
+        SettingsYaml.Parse(text, Source, SampleSettings.Local).Values.Should().Contain("sample.label", value);
     }
 
     [Fact]
     public void Format_OfNothing_IsOnlyComments()
     {
-        string text = SettingsYaml.Format(new Dictionary<string, string>(StringComparer.Ordinal), SampleSettings.Saved);
+        string text = SettingsYaml.Format(new Dictionary<string, object?>(StringComparer.Ordinal), SampleSettings.Local);
 
         text.Split('\n', StringSplitOptions.RemoveEmptyEntries).Should().OnlyContain(line => line.StartsWith('#'));
-        SettingsYaml.Parse(text, Source, SampleSettings.Saved).Should().BeEmpty();
+        SettingsYaml.Parse(text, Source, SampleSettings.Local).Values.Should().BeEmpty();
     }
 }

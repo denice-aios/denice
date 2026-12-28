@@ -6,7 +6,9 @@
 param(
     [Parameter(Mandatory = $true)][string]$PayloadDirectory,
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
-    [ValidateRange(1, 10)][double]$DurationSeconds = 2.5,
+    [ValidateRange(1, 10)][double]$PauseSeconds = 2.5,
+    # The desktop smoke's Diagnostics script, eng/desktop-smoke.yaml (the Sandbox passes its copy).
+    [string]$SmokeScript = (Join-Path $PSScriptRoot '../desktop-smoke.yaml'),
     [ValidateRange(10, 600)][int]$TimeoutSeconds = 120,
     [switch]$HardwareFixtures,
     [string]$HardwareFilter = 'Category=GpuHardware',
@@ -30,23 +32,38 @@ if ($HardwareFixtures -or $HardwareCoverage) {
     $media = Join-Path $tests 'hardware-fixture-output'
     # One run of the payload's hardware fixtures through VSTest, under the time limit, its output kept in a results directory.
     # Its standard output and error go to <Log>.stdout.txt and <Log>.stderr.txt there; What names the run in its failure.
+    # More holds further VSTest arguments, unquoted. A run that failed goes through eng/rerun-unstable-tests.py, which reruns
+    # once, alone and the same way, each failed fixture whose failure's message carries the signature of one of its Unstable causes
+    # (unstable-reruns.json and unstable-reruns\ in the results directory), and passes the run only when every failure was
+    # such a fixture and passed its rerun.
     function Invoke-DeniceHardwareFixtures([string]$Filter, [string]$Results, [string]$Trx, [string[]]$More, [string]$Log, [string]$What) {
         # Start-Process joins ArgumentList on Windows PowerShell 5.1. Preserve one exact filter argument.
         $filterArgument = $Filter -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1'
         $process = Start-Process -FilePath $dotnet -WorkingDirectory $tests -ArgumentList (@(
             'vstest', ('"' + $assembly + '"'), ('--TestCaseFilter:"' + $filterArgument + '"'),
-            ('--TestAdapterPath:"' + $tests + '"'), ('--ResultsDirectory:"' + $Results + '"')) + $More + @(
+            ('--TestAdapterPath:"' + $tests + '"'), ('--ResultsDirectory:"' + $Results + '"')) + @($More | ForEach-Object { '"' + $_ + '"' }) + @(
             ('--Logger:"trx;LogFileName=' + $Trx + '"'))
         ) -RedirectStandardOutput (Join-Path $Results ($Log + '.stdout.txt')) `
           -RedirectStandardError (Join-Path $Results ($Log + '.stderr.txt')) -PassThru
         $null = $process.Handle
         try {
             if (-not $process.WaitForExit($TimeoutSeconds * 1000)) { throw "$What exceeded $TimeoutSeconds seconds." }
-            if ($process.ExitCode -ne 0) { throw "$What exited $($process.ExitCode)." }
+            $exitCode = $process.ExitCode
         } finally {
             if (-not $process.HasExited) { & taskkill.exe /PID $process.Id /T /F | Out-Null }
             $process.Dispose()
         }
+        if ($exitCode -eq 0) { return }
+        # The Windows GPU job's pinned Python (DENICE_PYTHON), else one on PATH.
+        $python = if ($env:DENICE_PYTHON) { $env:DENICE_PYTHON } else { 'python' }
+        if (-not (Get-Command $python -CommandType Application -ErrorAction SilentlyContinue)) {
+            throw "$What exited $exitCode, and this runner has no Python ($python) to rerun its Unstable failures (eng/rerun-unstable-tests.py)."
+        }
+        & $python -IB (Join-Path $PSScriptRoot '../rerun-unstable-tests.py') --label $What --exit-code $exitCode --results $Results `
+            --trx-name $Trx --report (Join-Path $Results 'unstable-reruns.json') --dotnet $dotnet --cwd $tests --fixture-output $media `
+            --timeout $TimeoutSeconds -- $dotnet vstest $assembly '--TestCaseFilter:{filter}' "--TestAdapterPath:$tests" '--ResultsDirectory:{results}' @More `
+            '--Logger:trx;LogFileName=rerun.trx' | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "$What exited $exitCode." }
     }
 }
 # The hardware coverage pass, after the fixtures' timing pass (-HardwareFixtures) in the same output directory: the hardware
@@ -61,7 +78,7 @@ if ($HardwareCoverage) {
         # The timing pass's fixture output is already kept in the evidence; each batch's fixtures create theirs afresh.
         if (Test-Path -LiteralPath $media) { Remove-Item -LiteralPath $media -Recurse -Force }
         Invoke-DeniceHardwareFixtures -Filter (Get-DeniceCoverageBatchFilter -Batch $batches[$index]) -Results $batch.FullName -Trx 'coverage.trx' `
-            -More @(('--Settings:"' + (Join-Path $tests 'coverage.runsettings') + '"')) -Log 'coverage' -What "Coverage batch $($index + 1) of $($batches.Count)"
+            -More @('--Settings:' + (Join-Path $tests 'coverage.runsettings')) -Log 'coverage' -What "Coverage batch $($index + 1) of $($batches.Count)"
         Write-Host "Coverage batch $($index + 1) of $($batches.Count) passed."
     }
     Read-DeniceCoverageBatchResults -OutputDirectory $output -Batches $batches
@@ -112,21 +129,28 @@ $entry = $entries[0]
 if (-not (Test-Path (Join-Path $entry.DirectoryName 'Denice.Runtime.dll'))) { throw 'The packaged Runtime is missing beside the Rust entry.' }
 $started = Join-Path $entry.DirectoryName '.started'
 if (Test-Path -LiteralPath $started) { throw 'The install layout must be fresh: its version already records a start.' }
-# Denice runs with temporary per-user data folders, with its background update check switched off through its own
-# Settings, so the run never reaches the network or the runner's own settings (as eng/loader-e2e-test.sh does).
+# Denice runs with temporary per-user data folders, with its background update check switched off by its Setting
+# updates.enabled on the command line, so the run never reaches the network or the runner's own settings (as
+# eng/loader-e2e-test.sh does).
 $userData = Join-Path ([IO.Path]::GetTempPath()) ('denice-smoke-' + [Guid]::NewGuid().ToString('N'))
 $localAppData = Join-Path $userData 'LocalAppData'
 $appData = Join-Path $userData 'AppData'
 New-Item -ItemType Directory -Force -Path (Join-Path $localAppData 'Denice'), $appData | Out-Null
-[IO.File]::WriteAllText((Join-Path $localAppData 'Denice\settings.yaml'), "updates.enabled: false`n")
-$duration = $DurationSeconds.ToString([Globalization.CultureInfo]::InvariantCulture)
+# The run's Diagnostics script, eng/desktop-smoke.yaml (the one the Linux smoke and the Rosetta probe run) with its pause
+# set to the selected interval: from the boot thump it pauses, then asks for Denice's normal shutdown, which finishes the
+# recording. The external timeout stays: a script cannot stop a Denice that hangs.
+$pause = $PauseSeconds.ToString([Globalization.CultureInfo]::InvariantCulture)
+$smoke = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $SmokeScript).Path)
+if (-not $smoke.Contains('seconds: 2.5')) { throw "The smoke script $SmokeScript no longer pauses 2.5 seconds, the pause this run sets." }
+$script = Join-Path $userData 'smoke.yaml'
+[IO.File]::WriteAllText($script, $smoke.Replace('seconds: 2.5', "seconds: $pause"))
 # Windows PowerShell 5.1's Start-Process has no -Environment: the child inherits this process's values, restored after.
 $previous = @{ LOCALAPPDATA = $env:LOCALAPPDATA; APPDATA = $env:APPDATA }
 $env:LOCALAPPDATA = $localAppData
 $env:APPDATA = $appData
 try {
     $process = Start-Process -FilePath $loader -WorkingDirectory $payload `
-        -ArgumentList @('gui', '--run.duration', $duration, '--run.record', ('"' + $video + '"')) `
+        -ArgumentList @('gui', '--run.diagnosticsScript', ('"' + $script + '"'), '--recording.outputPath', ('"' + $video + '"'), '--updates.enabled', 'false') `
         -RedirectStandardOutput (Join-Path $output 'application.stdout.txt') `
         -RedirectStandardError (Join-Path $output 'application.stderr.txt') -PassThru
 } finally {

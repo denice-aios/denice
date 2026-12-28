@@ -5,56 +5,65 @@ using System.Globalization;
 namespace Denice.Abstractions.Contracts;
 
 /// <summary>
-/// One setting, without its value type: what the catalog, the providers and every name-based read or write work with. A
-/// setting states facts about itself only, never about providers; each provider decides from these facts whether it holds
-/// the setting. It is data, not a service, and is never registered in the lookup: each feature declares its own
-/// <see cref="Setting{T}"/> and lists it in its library's <see cref="ISettingDeclarations"/>; code reads it through
-/// <see cref="ISettings"/>.
+/// One setting's declaration, without its value type: what the manager, the providers and every name-based read or write
+/// work with. It states its own rules once: its name, type, default, validation, storage, command-line permission and
+/// timing. It is data, not a service, and is never registered in the lookup: each feature declares its own
+/// <see cref="Setting{T}"/> and lists it in a plain list it exposes; code reads it through <see cref="ISettings"/>.
 /// </summary>
 public abstract record Setting
 {
     /// <summary>Initializes a new instance of the <see cref="Setting"/> class. Only <see cref="Setting{T}"/> derives from it.</summary>
-    /// <param name="name">The setting's name, such as <c>webengine.gpuProcess</c>.</param>
-    /// <param name="description">Display text for command-line help and the settings UI.</param>
-    /// <param name="takesEffect">When a change takes effect.</param>
-    /// <param name="saved">Whether the setting may be saved (in <c>settings.yaml</c>).</param>
-    /// <param name="commandLine">Whether the setting is accepted on the command line as <c>--&lt;name&gt;</c>.</param>
-    private protected Setting(string name, string description, SettingTakesEffect takesEffect, bool saved, bool commandLine)
+    private protected Setting()
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        ArgumentNullException.ThrowIfNull(description);
-        Name = name;
-        Description = description;
-        TakesEffect = takesEffect;
-        Saved = saved;
-        CommandLine = commandLine;
     }
 
-    /// <summary>Gets the setting's name, such as <c>webengine.gpuProcess</c>.</summary>
-    public string Name { get; }
+    /// <summary>Gets the setting's name, such as <c>browser.debugPort</c>.</summary>
+    public abstract string Name { get; }
 
     /// <summary>Gets the display text for command-line help and the settings UI.</summary>
-    public string Description { get; }
+    public abstract string Description { get; }
 
-    /// <summary>Gets when a change takes effect.</summary>
-    public SettingTakesEffect TakesEffect { get; }
+    /// <summary>Gets the setting's declared value type.</summary>
+    public abstract Type ValueType { get; }
 
-    /// <summary>Gets a value indicating whether the setting may be saved (<see langword="false"/> for the run settings).</summary>
-    public bool Saved { get; }
+    /// <summary>Gets the value the Default provider supplies.</summary>
+    public abstract object? DefaultValue { get; }
 
-    /// <summary>Gets a value indicating whether the setting is accepted on the command line as <c>--&lt;name&gt;</c>.</summary>
-    public bool CommandLine { get; }
+    /// <summary>Gets a value indicating whether null is a legal value.</summary>
+    public abstract bool AllowsNull { get; }
 
-    /// <summary>Gets the default value as text.</summary>
-    public abstract string DefaultText { get; }
+    /// <summary>Gets where the setting is saved persistently.</summary>
+    public abstract SettingStorage Storage { get; }
 
-    /// <summary>Checks a text the setting would be given.</summary>
-    /// <param name="text">The text.</param>
-    /// <returns>Why the text is refused, or <see langword="null"/> when it is accepted.</returns>
-    public abstract string? Problem(string text);
+    /// <summary>Gets a value indicating whether the command line may supply the setting as <c>--&lt;name&gt;</c>.</summary>
+    public abstract bool AllowCLI { get; }
+
+    /// <summary>Gets when code intends to read the setting.</summary>
+    public abstract SettingTiming Timing { get; }
+
+    /// <summary>Reads a text as this setting's value, then validates it; a null text is a null value.</summary>
+    /// <param name="text">The text, or <see langword="null"/> for null.</param>
+    /// <returns>The value, or why it is refused.</returns>
+    public abstract Result<object?> Parse(string? text);
+
+    /// <summary>Writes a value as the text <see cref="Parse"/> reads back.</summary>
+    /// <param name="value">A value of the setting's type, or null.</param>
+    /// <returns>The text, or <see langword="null"/> for null.</returns>
+    public abstract string? Format(object? value);
+
+    /// <summary>Checks a value against the setting's type, null permission and allowed values.</summary>
+    /// <param name="value">The value.</param>
+    /// <returns>Why the value is refused, or <see langword="null"/> when it is accepted.</returns>
+    public abstract string? Validate(object? value);
+
+    /// <summary>Compares two values with the setting's typed equality.</summary>
+    /// <param name="left">One value.</param>
+    /// <param name="right">The other value.</param>
+    /// <returns><see langword="true"/> when they are equal.</returns>
+    public abstract bool ValuesEqual(object? left, object? right);
 
     /// <summary>
-    /// Refuses a value a setting does not accept, in the one wording every setting uses: the value, the setting, and what it
+    /// Refuses a text a setting does not accept, in the one wording every setting uses: the value, the setting, and what it
     /// accepts.
     /// </summary>
     /// <typeparam name="T">The setting's value type.</typeparam>
@@ -62,8 +71,15 @@ public abstract record Setting
     /// <param name="text">The refused text.</param>
     /// <param name="allowed">What the setting accepts, for the message.</param>
     /// <returns>The refusal.</returns>
-    public static Refused<T> Refuse<T>(string name, string text, string allowed) =>
-        new($"'{text}' is not a valid value for {name}; use {allowed}");
+    public static Refused<T> Refuse<T>(string name, string text, string allowed) => new(Refusal(name, text, allowed));
+
+    /// <summary>Words the refusal of a value a setting does not accept, as <see cref="Refuse{T}"/> does.</summary>
+    /// <param name="name">The setting's name.</param>
+    /// <param name="text">The refused value, as text.</param>
+    /// <param name="allowed">What the setting accepts, for the message.</param>
+    /// <returns>The refusal's words.</returns>
+    public static string Refusal(string name, string text, string allowed) =>
+        $"'{text}' is not a valid value for {name}; use {allowed}";
 
     /// <summary>
     /// Reads a whole number written in plain decimal digits, with no sign and no leading zero, so every YAML reader reads the

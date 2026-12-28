@@ -1,0 +1,43 @@
+binaries:
+  - name: Denice.Abstractions
+    type: production
+    language: dotnet
+    references: []
+    internalsVisibleTo: []
+    located: []
+    locatedImplementations: []
+  - name: Denice.Engine
+    type: production
+    language: dotnet
+    references: [Denice.Abstractions]
+    internalsVisibleTo: []
+    located: []
+    locatedImplementations: []
+  - name: Denice.CrossPlatform.Linux
+    type: production
+    language: dotnet
+    references: [Denice.CrossPlatform]
+    internalsVisibleTo: []
+    located: []
+    locatedImplementations: []
+  - name: denice-loader
+    type: production
+    language: rust
+    references: []
+    internalsVisibleTo: []
+    located: []
+    locatedImplementations: []
+  - name: Denice.Tests
+    type: test
+    language: dotnet
+    references: [Denice.Engine]
+    internalsVisibleTo: []
+    located: []
+    locatedImplementations: []
+  - name: Denice.Analyzers
+    type: analyzer
+    language: dotnet
+    references: []
+    internalsVisibleTo: []
+    located: []
+    locatedImplementations: []

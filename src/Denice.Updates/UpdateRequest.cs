@@ -17,7 +17,7 @@ public enum UpdateRequest
     AtStart,
 
     /// <summary>
-    /// A check while a long-running session runs, once every <c>updates.checkIntervalHours</c>, when updates are on
+    /// A check while a long-running session runs, once every six hours (<see cref="UpdateLoop.CheckInterval"/>), when updates are on
     /// (<see cref="UpdateLoop"/> waits the interval; the check itself does not look at it).
     /// </summary>
     WhileRunning,

@@ -7,7 +7,8 @@ namespace Denice.Desktop.Browser;
 
 /// <summary>
 /// Keeps the one browser on the application session's current page: the bundled startup page while the server is
-/// unavailable, the application page when a new ready revision appears, and back to the startup page with a retry when
+/// unavailable, the application page when a new ready revision appears (its address carries that revision,
+/// <see cref="ApplicationPageRevision"/>), and back to the startup page with a retry when
 /// the application page fails to load. Called on the desktop's main thread after every browser pump; it never waits.
 /// </summary>
 internal sealed class ApplicationPageFollower
@@ -157,7 +158,9 @@ internal sealed class ApplicationPageFollower
 
         if (failure is not null)
         {
-            // Back to the startup page; the same ready revision is retried after the back-off.
+            // The application page failed (its load, or its renderer): webengine.page is Down. Back to the startup page; the
+            // same ready revision is retried after the back-off.
+            ServiceLookup.Get<ApplicationPageWatch>().Down(failure);
             startup.FellBack();
             ShowStartupPage(failure, now, session);
             _retryAt = now + (long)(_pageRetry.TotalSeconds * ServiceLookup.Get<TimeProvider>().TimestampFrequency);
@@ -175,7 +178,7 @@ internal sealed class ApplicationPageFollower
         _applicationRevision = state.Revision;
         _retryAt = -1;
         _onApplication = true;
-        Navigate(state.Address!, now);
+        Navigate(ApplicationPageRevision.Of(state.Address!, state.Revision), now);
     }
 
     private void ShowStartupPage(string status, long now, IApplicationSession session)

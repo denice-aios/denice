@@ -43,7 +43,6 @@ public static class PlatformServices
         r.Shared<IWindowsRedirectionProbe>(_ => new WindowsRedirectionProbe());
         r.Shared<RedirectedClientMaker>(_ => device => new WasapiRedirectedClient(device));
         r.Shared<WaveOutSourceMaker>(_ => (channels, bits) => new WaveOutSource(channels, bits));
-        r.Shared<IRedirectedSource>(_ => new WindowsRedirectedMixing());
         r.Shared<IMixerOutput>(_ => new WasapiMixerOutput());
         r.Shared<IBrowserAudioRedirection>(_ => new WindowsBrowserAudioRedirection());
 
@@ -51,13 +50,17 @@ public static class PlatformServices
         r.Shared<IChromiumHost>(_ => new WindowsChromiumHost());
         r.Shared<WindowsReduceMotion>(_ => new WindowsReduceMotion());
         r.Shared<IReduceMotionSetting>(l => l.Get<WindowsReduceMotion>());
+        r.Shared<IDisplayThreadPriority>(_ => new WindowsDisplayThreadPriority());
         r.Shared<IPageSpeech>(l => l.Get<NoPageSpeech>());
 
-        // The desktop: the window, and the encoder with its Media Foundation session.
+        // The desktop: the window, with what ends the process when a borrowed browser GPU frame cannot be completed safely,
+        // and the encoder with its Media Foundation session.
+        r.Shared<IBrowserGpuCopyTermination>(_ => new BrowserGpuCopyTermination());
         r.Shared<WindowsDesktopWindow>(_ => new WindowsDesktopWindow());
         r.Shared<IDesktopWindow>(l => l.Get<WindowsDesktopWindow>());
         r.Shared<IWindowFrames>(l => l.Get<WindowsDesktopWindow>());
-        r.Shared<MediaSessionMaker>(_ => MfNative.OpenSession);
+        r.Shared<IMfNative>(_ => new MfNative());
+        r.Shared<MediaSessionMaker>(l => l.Get<IMfNative>().OpenSession);
         r.Shared<IVideoEncoder>(_ => new WindowsVideoEncoder());
 
         // Where the native release keeper reports a callback native code will not let go of.

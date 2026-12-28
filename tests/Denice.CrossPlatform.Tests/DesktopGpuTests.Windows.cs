@@ -23,6 +23,8 @@ namespace Denice.CrossPlatform.Tests;
 public sealed partial class DesktopGpuTests
 {
     // Fails at random on win-arm64 (refcount 2, expected 1); still runs and gates (Tim: "IF it randomly FAILS it get's the tag.").
+    // No signature that only this cause's failure carries is known yet, so it carries the Unstable traits without an
+    // UnstableAttribute: it is never rerun.
     private const string AllocatorCleanupRandomRefCount = "issue #100 random refcount on win-arm64 https://github.com/denice-aios/denice/issues/100";
 
     private static readonly TimeSpan KeeperPeriod = TimeSpan.FromMilliseconds(100);
@@ -63,8 +65,8 @@ public sealed partial class DesktopGpuTests
     }
 
     [Fact]
-    [Trait(TestStability.Trait, TestStability.Unstable)]
-    [Trait(TestStability.CauseTrait, AllocatorCleanupRandomRefCount)]
+    [Trait(UnstableTraitDiscoverer.Trait, UnstableTraitDiscoverer.Unstable)]
+    [Trait(UnstableTraitDiscoverer.CauseTrait, AllocatorCleanupRandomRefCount)]
     [SuppressMessage("CodeQuality", "S1215", Justification = "This regression must force collection to detect a native callback retained only by a weak GCHandle.")]
     public void AllocatorCleanupRootsCallbackUntilNativeOwnershipEnds()
     {

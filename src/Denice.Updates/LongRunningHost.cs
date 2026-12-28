@@ -19,7 +19,7 @@ public sealed class LongRunningHost
 
     /// <summary>
     /// Initializes a new instance of the <see cref="LongRunningHost"/> class over the update checks of
-    /// <paramref name="updates"/>, which waits <c>updates.checkIntervalHours</c> and honours the off switch.
+    /// <paramref name="updates"/>, which waits six hours between checks and honours <c>updates.enabled</c>.
     /// </summary>
     /// <param name="updates">The update loop the session's checks run in.</param>
     public LongRunningHost(UpdateLoop updates)

@@ -5,7 +5,6 @@ using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Desktop;
 using Denice.CrossPlatform.Linux.Native.Hardware.Desktop;
 using Denice.Desktop.Browser;
-using Denice.Desktop.Settings;
 using Denice.TestHelpers;
 using FluentAssertions;
 using SkiaSharp;
@@ -124,10 +123,10 @@ public sealed class LinuxSharedFrameTests
         GpuTexture picture = frame.CreatePicture(Width, Height);
         _egl.Calls.Clear();
 
-        Copy(t, frame, picture);
+        Copy(frame, picture);
 
         _egl.Calls.Should().Equal("CreateDmaBufImage", "TextureFromImage", "GlError", "CopyToTexture", "DeleteTexture", "DestroyImage");
-        _egl.LastCopyTimeout.Should().Be(2_000_000_000UL, "the browser's GPU copy timeout bounds the fence wait");
+        _egl.LastCopyTimeout.Should().Be(10_000_000_000UL, "the fixed browser GPU copy timeout (10 s) bounds the fence wait");
         _egl.LastAttributes.Should().NotBeEmpty();
         using var pixels = new SKBitmap(Width, Height, SKColorType.Rgba8888, SKAlphaType.Premul);
         picture.Surface!.ReadPixels(pixels.Info, pixels.GetPixels(), pixels.RowBytes, 0, 0).Should().BeTrue();
@@ -163,9 +162,9 @@ public sealed class LinuxSharedFrameTests
         _egl.CopyWait = GlSyncWait.TimeoutExpired;
         _egl.Calls.Clear();
 
-        Action copy = () => Copy(t, frame, picture);
+        Action copy = () => Copy(frame, picture);
 
-        copy.Should().Throw<BrowserFrameException>().WithMessage("The DMA-BUF copy into the picture did not complete within 2 s (browser.gpuCopyTimeoutSeconds): TimeoutExpired.");
+        copy.Should().Throw<BrowserFrameException>().WithMessage("The DMA-BUF copy into the picture did not complete within 10 s (the browser GPU copy timeout): TimeoutExpired.");
         _egl.Calls.Should().Equal("CreateDmaBufImage", "TextureFromImage", "GlError", "CopyToTexture", "Finish", "DeleteTexture", "DestroyImage");
     }
 
@@ -179,7 +178,7 @@ public sealed class LinuxSharedFrameTests
         _egl.Image = null;
         _egl.Calls.Clear();
 
-        Action copy = () => Copy(t, frame, picture);
+        Action copy = () => Copy(frame, picture);
 
         copy.Should().Throw<InvalidOperationException>().WithMessage("EGL rejected the CEF DMA-BUF format, planes or modifier.");
         _egl.Calls.Should().NotContain("TextureFromImage");
@@ -196,16 +195,15 @@ public sealed class LinuxSharedFrameTests
         _egl.Calls.Clear();
         _egl.QueueGlErrors(0x0500);
 
-        Action copy = () => Copy(t, frame, picture);
+        Action copy = () => Copy(frame, picture);
 
         copy.Should().Throw<InvalidOperationException>().WithMessage("GLES cannot sample this DMA-BUF as a two-dimensional texture.");
         _egl.Calls.Should().Equal("CreateDmaBufImage", "TextureFromImage", "GlError", "DeleteTexture", "DestroyImage");
     }
 
-    // Copies with the browser's GPU copy timeout (browser.gpuCopyTimeoutSeconds) at 2 s.
-    private static void Copy(TestLayer t, LinuxSharedFrame frame, GpuTexture picture)
+    // Copies with the fixed browser GPU copy timeout (10 s).
+    private static void Copy(LinuxSharedFrame frame, GpuTexture picture)
     {
-        _ = t.Settings(s => s.Override(BrowserSettings.GpuCopyTimeout, TimeSpan.FromSeconds(2)));
         var buffer = new DmaBuffer([new DmaBufferPlane(5, Width * 4, 0, Width * 4 * Height)], 0);
         frame.Copy(buffer, CefColorType.Rgba8888, picture);
     }

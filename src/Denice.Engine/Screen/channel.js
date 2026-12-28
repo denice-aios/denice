@@ -12,7 +12,8 @@
  * connection. A closed connection fails the screen's waiting requests and connects again (250 ms, 500 ms, 1 s, 2 s, then
  * every 5 s), and the core sends its retained events again on the new connection.
  *
- * DeniceChannel.connect({ endpoint, onNote }) -> channel
+ * DeniceChannel.connect({ endpoint, onNote, onState }) -> channel
+ *   onState(connected)                           hears each connection welcomed (true) and each welcomed one closing (false)
  *   channel.handle(name, async (body) => reply)  answers a request the core asks; throw { code, message } to refuse it
  *   channel.on(name, (body) => {})               hears an event the core sends
  *   channel.request(name, body) -> Promise       asks the core; rejects with { code, message }
@@ -113,6 +114,7 @@
   function connect(options) {
     const endpoint = options.endpoint;
     const note = options.onNote || (() => {});
+    const state = options.onState || (() => {});
     const handlers = new Map(), listeners = new Map(), waiting = new Map();
     let socket = null, catalogue = null, nextId = 0, attempt = 0;
 
@@ -173,7 +175,8 @@
       if (e.v !== PROTOCOL) { refuse(s, e.kind === 'request' ? e.id : null, FAULTS.unsupportedVersion, 'the core speaks protocol ' + e.v + '; this page speaks ' + PROTOCOL); return; }
       if (!wellFormed(e)) { refuse(s, e.kind === 'request' && Number.isInteger(e.id) ? e.id : null, FAULTS.badEnvelope, 'the core sent a ' + e.kind + ' envelope without exactly the fields it needs'); return; }
       if (e.kind === 'welcome') {
-        try { catalogue = readCatalogue(e.body); attempt = 0; } catch (err) { note('screen channel: ' + err.message); s.close(1002, 'protocol'); }
+        try { catalogue = readCatalogue(e.body); attempt = 0; } catch (err) { note('screen channel: ' + err.message); s.close(1002, 'protocol'); return; }
+        state(true);
         return;
       }
       if (!catalogue) { refuse(s, e.kind === 'request' ? e.id : null, FAULTS.badEnvelope, 'the core sent a ' + e.kind + ' before its welcome'); return; }
@@ -183,6 +186,7 @@
     }
 
     function closed() {
+      if (catalogue) state(false);
       catalogue = null; socket = null;
       for (const w of waiting.values()) w.reject(fault(FAULTS.disconnected, 'the core disconnected before it answered'));
       waiting.clear();

@@ -40,6 +40,9 @@ internal sealed partial class CodeSigning : ICodeSigning
     // first. Read from the Security framework's export table, never re-spelled as its string value.
     private const string CertificatesKeySymbol = "kSecCodeInfoCertificates";
 
+    // Kept for the process (NativeOwnerTable.KeepsForProcess): loaded on first use and never unloaded.
+    private static readonly Lazy<IntPtr> SecurityLibrary = new(() => NativeLibrary.Load(Security));
+
     /// <summary>
     /// Initializes a new instance of the <see cref="CodeSigning"/> class. Made only in the assembly's Register method.
     /// </summary>
@@ -109,8 +112,7 @@ internal sealed partial class CodeSigning : ICodeSigning
     // reference; it is never unloaded.
     private static IntPtr CertificatesKey()
     {
-        IntPtr security = NativeLibrary.Load(Security);
-        return Marshal.ReadIntPtr(NativeLibrary.GetExport(security, CertificatesKeySymbol));
+        return Marshal.ReadIntPtr(NativeLibrary.GetExport(SecurityLibrary.Value, CertificatesKeySymbol));
     }
 
     // Creates a static code object for a file or bundle on disk (SecStaticCodeCreateWithPath); the caller owns it.

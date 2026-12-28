@@ -2,7 +2,8 @@
 
 namespace Denice.Abstractions.Contracts;
 
-/// <summary>What a caller shows about a settings provider, from <see cref="ISettings.Provider"/>.</summary>
+/// <summary>What a caller shows about a settings provider, from <see cref="ISettingsManager.Sources"/>.</summary>
+/// <param name="Id">The provider's id.</param>
 /// <param name="Name">The provider's name.</param>
-/// <param name="Writable">Whether <see cref="ISettings.Change"/> can save into it.</param>
-public sealed record SettingsProviderInfo(string Name, bool Writable);
+/// <param name="Writable">Whether a change can be saved into it.</param>
+public sealed record SettingsProviderInfo(SettingsProviderId Id, string Name, bool Writable);

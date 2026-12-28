@@ -1,0 +1,3 @@
+# One build's Rust sources for the Rust move story of eng/test-test-ledger.py; never built.
+[workspace]
+members = ["crates/denice-core", "crates/denice-entry"]

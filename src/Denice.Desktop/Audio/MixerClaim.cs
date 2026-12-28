@@ -1,7 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.Abstractions.Contracts;
-
 namespace Denice.Desktop.Audio;
 
 /// <summary>
@@ -16,13 +14,13 @@ internal sealed class MixerClaim : IMixerClaim
 
     /// <summary>Initializes a new instance of the <see cref="MixerClaim"/> class.</summary>
     /// <param name="source">The registered source.</param>
-    internal MixerClaim(Handle source) => Source = source;
+    internal MixerClaim(IMixerSource source) => Source = source;
 
     /// <inheritdoc />
     public bool InCallback => Interlocked.CompareExchange(ref _inCallback, 0, 0) == 1;
 
     /// <summary>Gets the registered source.</summary>
-    internal Handle Source { get; }
+    internal IMixerSource Source { get; }
 
     /// <summary>Render thread: claims the source for one mix call, unless it has been removed.</summary>
     /// <returns>Whether the call may run; if so, <see cref="Exit"/> must follow.</returns>

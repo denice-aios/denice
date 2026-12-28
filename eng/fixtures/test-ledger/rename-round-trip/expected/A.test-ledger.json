@@ -1,0 +1,66 @@
+{
+ "ancestor": null,
+ "commit": "75d185bd2054cd491f7e1b1c3ee63ffc3e19df82",
+ "date": "2026-12-21T09:00:00Z",
+ "gaps": [],
+ "history": "existing-working-history",
+ "refused": [],
+ "run": {
+  "attempt": 1,
+  "id": 100
+ },
+ "schema": 1,
+ "tests": [
+  {
+   "cases": [],
+   "first-run": null,
+   "introduced": null,
+   "introduced-unknown": "existing-working-history",
+   "kind": "fact",
+   "language": "csharp",
+   "method": "Denice.Tests.RestoreTabsTests.KeepsOrder",
+   "monikers": [],
+   "previous-names": [],
+   "project": "Denice.Tests",
+   "removed": null,
+   "renamed-from": null,
+   "targets": [
+    "linux-x64"
+   ]
+  },
+  {
+   "cases": [],
+   "first-run": null,
+   "introduced": null,
+   "introduced-unknown": "existing-working-history",
+   "kind": "test",
+   "language": "rust",
+   "method": "session::tests::keeps_order",
+   "monikers": [],
+   "previous-names": [],
+   "project": "denice-core",
+   "removed": null,
+   "renamed-from": null,
+   "targets": [
+    "linux-x64"
+   ]
+  },
+  {
+   "cases": [],
+   "first-run": null,
+   "introduced": null,
+   "introduced-unknown": "existing-working-history",
+   "kind": "test",
+   "language": "rust",
+   "method": "tests::starts",
+   "monikers": [],
+   "previous-names": [],
+   "project": "denice-entry::bin/denice-entry",
+   "removed": null,
+   "renamed-from": null,
+   "targets": [
+    "linux-x64"
+   ]
+  }
+ ]
+}

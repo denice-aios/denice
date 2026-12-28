@@ -7,8 +7,9 @@
        page follower (Browser), authored once and referenced by
        each per-OS library instead of compile-linked into it. Each per-OS PlatformServices.Register registers its services
        (Registration.Register) beside the OS's desktop host. It is an ordinary assembly, NOT one of the Denice.CrossPlatform.*
-       libraries: it holds no native code (DN0008, DN0101), no unsafe code (DN0105), no OS branching (DN0009) and no Skia
-       GPU types (DN0104), only the SkiaSharp CPU types. -->
+       libraries: it holds no native code (DN0008, DN0101, DN0116), no unsafe code (DN0105), no OS branching (DN0009) and no
+       Skia GPU types (DN0104), only the SkiaSharp CPU types. Its native half, the CEF library's owner, is
+       Denice.Desktop.Native, which its Registration.Register registers. -->
   <PropertyGroup>
     <RootNamespace>Denice.Desktop</RootNamespace>
     <AssemblyName>Denice.Desktop</AssemblyName>
@@ -24,6 +25,7 @@
   <ItemGroup>
     <ProjectReference Include="../Denice.Abstractions/Denice.Abstractions.csproj" />
     <ProjectReference Include="../Denice.CrossPlatform/Denice.CrossPlatform.csproj" />
+    <ProjectReference Include="../Denice.Desktop.Native/Denice.Desktop.Native.csproj" />
   </ItemGroup>
 
   <!-- The boot show's data, one file each (BootAssets): the AAIE mark's points and the Inviting sound, rendered from the
@@ -34,6 +36,20 @@
   <ItemGroup>
     <EmbeddedResource Include="Boot/*.json;Boot/*.wav;Boot/*.bin" LogicalName="Denice.Desktop.Boot.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../Denice.Engine/Screen/layout-data.json" Link="Boot/layout-data.json" LogicalName="Denice.Desktop.Boot.layout-data.json" />
+  </ItemGroup>
+
+  <!-- The built-in fonts the orb writes a text in (Frames/OrbFonts, Tim, Dec 15: "ship the four built-in fonts (Noto Sans,
+       OpenDyslexic, Atkinson Hyperlegible Next, Lexend)"), each with its SIL Open Font Licence: Noto Sans, Atkinson
+       Hyperlegible Next and Lexend are the variable fonts of google/fonts ofl/ (NotoSans[wdth,wght].ttf and the others),
+       OpenDyslexic its Regular and Bold of antijingoist/opendyslexic compiled/. No italics. The licences also ship in the
+       install's licenses folder (eng/desktop-native.targets). -->
+  <ItemGroup>
+    <EmbeddedResource Include="Fonts/*.ttf;Fonts/*.otf;Fonts/*-OFL.txt" LogicalName="Denice.Desktop.Fonts.%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <!-- The one fixed Diagnostics browser module the page runs for Diagnostics sound and markers (PageModule). -->
+  <ItemGroup>
+    <EmbeddedResource Include="Browser/diagnostics-module.js" LogicalName="Denice.Desktop.Browser.diagnostics-module.js" />
   </ItemGroup>
 
   <!-- The per-OS libraries use only the public surface; the internals are seen by the platform tests and the test-only

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="nextest-run" tests="3" failures="0" errors="0" uuid="0b7e3f61-2c4d-4e8a-a5f9-6d1c8b2e4a73" timestamp="2026-12-24T18:05:40.118+00:00" time="12.406">
+    <testsuite name="denice-core" tests="2" disabled="0" errors="0" failures="0">
+        <testcase name="platform::tests::this_platform_is_one_of_the_six_released" classname="denice-core" timestamp="2026-12-24T18:05:40.301+00:00" time="0.006">
+        </testcase>
+        <testcase name="version::tests::higher_height_wins" classname="denice-core" timestamp="2026-12-24T18:05:40.301+00:00" time="0.005">
+        </testcase>
+    </testsuite>
+    <testsuite name="denice-loader::real_processes" tests="1" disabled="0" errors="0" failures="0">
+        <testcase name="runs the highest version with the arguments and returns its code" classname="denice-loader::real_processes" timestamp="2026-12-24T18:05:40.512+00:00" time="1.733">
+        </testcase>
+    </testsuite>
+</testsuites>

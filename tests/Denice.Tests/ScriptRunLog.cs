@@ -11,6 +11,9 @@ public sealed class ScriptRunLog
     /// <summary>Gets the cards the screen was asked to show, in order.</summary>
     internal List<DiagnosticsCard> Shown { get; } = [];
 
+    /// <summary>Gets each time the screen was asked to open or close Diagnostics, in order: <c>open</c> or <c>close</c>.</summary>
+    internal List<string> Doors { get; } = [];
+
     /// <summary>Gets the messages the screen was asked to show on message cards, in order.</summary>
     internal List<string> Messages { get; } = [];
 

@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-//! Rules that read the source before macros expand: `cfg` attributes and `cfg!`/`file!` calls disappear afterwards.
+//! Rules that read the source before macros expand: `cfg` attributes and `cfg!`/`file!` calls disappear afterwards, and
+//! `#[test]` functions with their doc lines are gone from a build that is not a test build.
 
 use crate::places::{file_of, is_product, on_list};
 use crate::{Config, config};
@@ -52,6 +53,16 @@ declare_lint! {
     "product code may not record source file or line (`file!`, `line!`, `column!`, `#[track_caller]`)"
 }
 
+declare_lint! {
+    /// R13 (C# DN0124): every `Checks:` doc line (`/// Checks: tabs-r3`) names one requirement by a moniker of the valid
+    /// format (docs/feature-release-tracking-spec.html: "a dylint rule does the same for the Rust doc line"). Only the
+    /// format is judged; whether a requirement has that moniker is the work validator's question, and a test without
+    /// the line is never reported.
+    pub R13_CHECKS_MONIKER_FORMAT,
+    Deny,
+    "a `Checks:` doc line names one moniker: lower-case letters, digits and hyphens ending in -r<number>, e.g. tabs-r3"
+}
+
 impl_lint_pass!(Rules => [
     R1_UNSAFE_OUTSIDE_NATIVE_MODULES,
     R3_OS_BRANCHING_OUTSIDE_PLATFORM_MODULES,
@@ -59,6 +70,7 @@ impl_lint_pass!(Rules => [
     R8_IGNORED_TEST,
     R9_COVERAGE_OPT_OUT,
     R12_CALLER_LOCATION,
+    R13_CHECKS_MONIKER_FORMAT,
 ]);
 
 /// The early rules.
@@ -69,7 +81,17 @@ pub static LINTS: &[&Lint] = &[
     R8_IGNORED_TEST,
     R9_COVERAGE_OPT_OUT,
     R12_CALLER_LOCATION,
+    R13_CHECKS_MONIKER_FORMAT,
 ];
+
+/// R13: the start of the doc line that names a requirement a test checks.
+const CHECKS_LINE: &str = "Checks:";
+
+/// R13: the moniker pattern, character for character eng/work/workitem.py's `MONIKER`, which Python matches whole
+/// (`fullmatch`). `is_moniker` implements it; the test that reads that file and fails if the two texts differ is its
+/// only reader, so it exists only in the test build.
+#[cfg(test)]
+pub const MONIKER_PATTERN: &str = "[a-z0-9]+(?:-[a-z0-9]+)*-r[0-9]+";
 
 const OS_CFG_KEYS: [&str; 6] = ["target_os", "target_arch", "target_family", "target_env", "unix", "windows"];
 
@@ -99,6 +121,31 @@ impl Rules {
             Self::report(cx, R1_UNSAFE_OUTSIDE_NATIVE_MODULES, span, "`unsafe` outside the native modules (rust/dylint.toml unsafe_allowed)".to_owned());
         }
     }
+
+    /// R13, in product and test code alike: each doc line starting `Checks:` holds exactly one moniker.
+    fn check_checks_lines(cx: &EarlyContext<'_>, attr: &ast::Attribute) {
+        let Some(doc) = attr.doc_str() else { return };
+        for line in doc.as_str().lines() {
+            if let Some(named) = line.trim().strip_prefix(CHECKS_LINE).map(str::trim)
+                && !is_moniker(named)
+            {
+                Self::report(cx, R13_CHECKS_MONIKER_FORMAT, attr.span, format!("\"{named}\" is not a valid moniker. Use lower-case letters, digits and hyphens ending in -r<number>, e.g. tabs-r3."));
+            }
+        }
+    }
+}
+
+/// Whether all of `text` matches `MONIKER_PATTERN`: hyphen-separated runs of lower-case ASCII letters and digits, at
+/// least two, the last of them `r` and a number.
+fn is_moniker(text: &str) -> bool {
+    let runs: Vec<&str> = text.split('-').collect();
+    let plain = |run: &&str| !run.is_empty() && run.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+    runs.len() >= 2
+        && runs.iter().all(plain)
+        && runs
+            .last()
+            .and_then(|last| last.strip_prefix('r'))
+            .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn mentions_os(tokens: &str) -> bool {
@@ -113,6 +160,7 @@ fn mentions_os(tokens: &str) -> bool {
 
 impl EarlyLintPass for Rules {
     fn check_attribute(&mut self, cx: &EarlyContext<'_>, attr: &ast::Attribute) {
+        Self::check_checks_lines(cx, attr);
         let AttrKind::Normal(normal) = &attr.kind else { return };
         let name = normal.item.path.segments.iter().map(|s| s.ident.name.to_string()).collect::<Vec<_>>().join("::");
         let args = rustc_ast_pretty::pprust::attribute_to_string(attr);

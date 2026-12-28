@@ -51,6 +51,18 @@ public class NoStoredServiceAnalyzerTests
     }
 
     [Theory]
+    [InlineData("private readonly IFoo _got = Denice.Composition.ServiceLookup.Get<IFoo>();")]
+    [InlineData("private readonly IFoo _got = Denice.Composition.ServiceLookup.Instance.Resolve<IFoo>();")]
+    public async Task AServiceGotThroughTheLocator_AndKept_IsReported(string member)
+    {
+        // Through the static forward or through IServiceLookup itself, a service kept in a field is still kept.
+        Diagnostic diagnostic = Assert.Single(await RunAsync(ServiceRuleSources.Lookup + Holder(member)));
+
+        diagnostic.AssertReported(NoStoredServiceAnalyzer.DiagnosticId);
+        Assert.StartsWith("'_got' keeps a service", diagnostic.Message(), StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("private readonly Plain _plain = new Plain();")]
     [InlineData("private readonly IComThing? _com;")]
     [InlineData("private readonly string _name = \"n\";")]

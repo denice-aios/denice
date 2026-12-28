@@ -3,7 +3,7 @@
   <!--
     Restore prerequisite: the patched CefGlue package (eng/cefglue/README.md) must exist in eng/obj/cefglue, the only source
     nuget.config maps CefGlue.Next.Core to, and must match its current inputs, before NuGet restores. Imported by
-    Directory.Build.targets (project entry points) and Directory.Solution.targets (Denice.sln), so `dotnet build`, `dotnet
+    Directory.Build.targets (project entry points) and Directory.Solution.targets (Denice.slnx), so `dotnet build`, `dotnet
     test`, `dotnet publish` and eng/build-install-layout.sh obtain it from a clean checkout with no manual step.
     One implementation on every OS: eng/cefglue/build.sh in its ensure mode verifies the inputs (upstream commit, patch,
     build.sh), the package SHA-256 and the reproducible Xilium.CefGlue.dll SHA-256, and rebuilds when any differ. File

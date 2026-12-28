@@ -15,6 +15,42 @@
 # to fast also so we are consistent and acheiving the objective.") and gpu-windows join from fast (fast, dev, main);
 # later stages reuse the proofs. A pull request adds systems to its own run with a `CI: +name ...` line in its description (the probe's
 # system names, .github/actions/ci-proof-plan/probe.py); the line is never part of a proof key.
+#
+# An artifact marked `ledger: true` holds a test leg's test catalogs and results, which the test ledger reads on every run
+# but a probe: a .NET leg's (evidence/test-catalogs/<rid>/ and evidence/tests-<rid>.json) or a Rust gate leg's (each
+# pass's <pass>.nextest-list.json, rust-monikers.json and rust-tests-<rid>.json, eng/rust-checks.sh). When the leg is
+# proven, the plan restores it from the proof whatever the stage, with its origin.json, so the ledger lists the leg's
+# tests and dates their first run to the run that produced them (eng/test-ledger.py).
+#
+# An artifact marked `tests: true` is a Rust gate leg's evidence that carries its target's test results,
+# rust-tests-<rid>.json: the release requires the file and copies it into its record (eng/work/release.py).
+#
+# An artifact marked `origin: true` is one whose readers expect origin.json: when the plan restores it from the proof
+# that recorded it, the restore job writes the producing run, attempt and commit into it as origin.json
+# (.github/actions/ci-proof-restore). The others are read file by file and must stay exactly as produced: the Linux media
+# check refuses any file not in its checksum list, and an install layout ships what it holds.
+#
+# An artifact marked `attempt: true` is uploaded as <name>-<attempt>, by each attempt that makes it, and a proof that
+# records it records that name (.github/actions/ci-proof-save attempt-artifacts). There are two kinds: a test or Rust
+# gate leg's evidence, evidence-<build>-<attempt> (ci.yml), and a GPU unit's hardware run's test results,
+# hardware-tests-<rid>-<attempt> (desktop-capability.yml). <name>-<n> always means "uploaded by attempt n of the run
+# it is in": a restored copy too. For a reused unit the plan pins the <name>-<n> the proof records, made in attempt n of
+# the proof's run (.github/actions/ci-proof-plan/plan.py made), and the restore job uploads it into this run as <name>-<this attempt>, with
+# origin.json naming the run, attempt and commit that produced it (.github/actions/ci-proof-restore upload-name). A
+# job a later attempt did not rerun keeps the <name>-<n> of its own attempt, so every reader takes the newest n up to
+# its own attempt (eng/ci-record.py newest_attempt, and its `newest` command for a workflow step). A reused GPU unit's
+# hardware results are pinned on every run (plan.py `hardware`), which the ledger and record jobs read in place
+# (.github/actions/ci-proof-read), and restored only for a release, which carries each one it used with its run and
+# attempt (eng/work/release.py hardware_entries).
+#
+# A unit's key holds the source (every tracked file but .github/, docs/, design/ and *.md; a Rust gate leg's: rust/), its
+# job's definition with each local action and called workflow it uses, and its `paths:`. So `paths:` names each file
+# outside those that the job's actions run or import and whose change changes what the unit proves. The test legs
+# (macos, windows, linux and target-tests) restore a test project's results from an earlier proof in place of running it
+# (.github/actions/ci-test-reuse/reuse.py) when the proof lookup (.github/actions/ci-proof-plan/proofs.py, Lookup and the
+# project's key) finds one: the leg's proof then holds those results, so the lookup is part of what it proves. The eng/
+# files their actions run are in the source already. How a proof is saved (.github/actions/ci-proof-save and the
+# eng/ci-record.py newest it runs) is not what the unit proves, so no key names it.
 - id: macos/osx-arm64
   job: macos
   matrix: {rid: osx-arm64, runner: '"macos-latest"', arch: Arm64, filter: 'Category!=SoftwareGraphics'}
@@ -22,27 +58,30 @@
   stages: [fast, dev, main]
   signs: true
   version: true
+  paths: &test-reuse-inputs [.github/actions/ci-proof-plan/proofs.py]
   artifacts:
-    - {name: coverage-osx-arm64, for: coverage/osx-arm64}
-    - {name: evidence-macos-osx-arm64, for: release}
-    - {name: diagnostics-macos, for: release}
+    - {name: coverage-osx-arm64, for: coverage/osx-arm64, origin: true}
+    - {name: evidence-macos-osx-arm64, for: release, origin: true, ledger: true, attempt: true}
+    - {name: diagnostics-macos, for: release, origin: true}
 - id: macos/osx-x64
   job: macos
   matrix: {rid: osx-x64, runner: '"macos-15-intel"', arch: X64, filter: 'Category!=GpuHardware&Category!=Proof'}
   gate: true
   stages: [fast, dev, main]
   version: true
+  paths: *test-reuse-inputs
   artifacts:
-    - {name: coverage-osx-x64, for: coverage/osx-x64}
-    - {name: evidence-macos-osx-x64, for: release}
+    - {name: coverage-osx-x64, for: coverage/osx-x64, origin: true}
+    - {name: evidence-macos-osx-x64, for: release, origin: true, ledger: true, attempt: true}
 - id: windows
   job: windows
   gate: true
   signs: true
   version: true
+  paths: *test-reuse-inputs
   artifacts:
-    - {name: coverage-win-x64, for: coverage/win-x64}
-    - {name: evidence-windows, for: release}
+    - {name: coverage-win-x64, for: coverage/win-x64, origin: true}
+    - {name: evidence-windows, for: release, origin: true, ledger: true, attempt: true}
     - {name: diagnostics-layout-win-x64, for: gpu-windows}
 - id: linux-media/linux-x64
   job: linux-media
@@ -63,68 +102,115 @@
   gate: true
   signs: true
   version: true
+  paths: *test-reuse-inputs
   upstream: [linux-media/linux-x64, linux-media/linux-arm64]
   artifacts:
-    - {name: coverage-linux-arm64, for: coverage/linux-arm64}
-    - {name: evidence-linux, for: release}
+    - {name: coverage-linux-arm64, for: coverage/linux-arm64, origin: true}
+    - {name: evidence-linux, for: release, origin: true, ledger: true, attempt: true}
     - {name: diagnostics-layout-linux-x64, for: gpu-linux}
 - id: target-tests/win-arm64
   job: target-tests
   matrix: {rid: win-arm64, runner: windows-11-arm, arch: Arm64, filter: 'Category!=GpuHardware&Category!=Proof'}
   gate: true
   version: true
+  paths: *test-reuse-inputs
   artifacts:
-    - {name: coverage-win-arm64, for: coverage/win-arm64}
-    - {name: evidence-win-arm64, for: none}
+    - {name: coverage-win-arm64, for: coverage/win-arm64, origin: true}
+    - {name: evidence-win-arm64, for: release, origin: true, ledger: true, attempt: true}
 - id: target-tests/linux-x64
   job: target-tests
   matrix: {rid: linux-x64, runner: ubuntu-24.04, arch: X64, filter: 'Category!=GpuHardware&Category!=Proof'}
   gate: true
   version: true
+  paths: *test-reuse-inputs
   artifacts:
-    - {name: coverage-linux-x64, for: coverage/linux-x64}
-    - {name: evidence-linux-x64, for: none}
-- {id: coverage/osx-arm64, job: coverage, matrix: {target: osx-arm64}, gate: true, stages: [fast, dev, main], upstream: [macos/osx-arm64]}
-- {id: coverage/osx-x64, job: coverage, matrix: {target: osx-x64}, gate: true, stages: [fast, dev, main], upstream: [macos/osx-x64]}
-- {id: coverage/win-x64, job: coverage, matrix: {target: win-x64}, gate: true, upstream: [windows]}
-- {id: coverage/win-arm64, job: coverage, matrix: {target: win-arm64}, gate: true, upstream: [target-tests/win-arm64]}
-- {id: coverage/linux-x64, job: coverage, matrix: {target: linux-x64}, gate: true, upstream: [target-tests/linux-x64]}
-- {id: coverage/linux-arm64, job: coverage, matrix: {target: linux-arm64}, gate: true, upstream: [linux]}
+    - {name: coverage-linux-x64, for: coverage/linux-x64, origin: true}
+    - {name: evidence-linux-x64, for: release, origin: true, ledger: true, attempt: true}
+# Each coverage leg's record (coverage-<rid>.json) goes with a release, restored from the proof when the leg is reused.
+- {id: coverage/osx-arm64, job: coverage, matrix: {target: osx-arm64}, gate: true, stages: [fast, dev, main], upstream: [macos/osx-arm64],
+   artifacts: [{name: coverage-json-osx-arm64, for: release, origin: true}]}
+- {id: coverage/osx-x64, job: coverage, matrix: {target: osx-x64}, gate: true, stages: [fast, dev, main], upstream: [macos/osx-x64],
+   artifacts: [{name: coverage-json-osx-x64, for: release, origin: true}]}
+- {id: coverage/win-x64, job: coverage, matrix: {target: win-x64}, gate: true, upstream: [windows],
+   artifacts: [{name: coverage-json-win-x64, for: release, origin: true}]}
+- {id: coverage/win-arm64, job: coverage, matrix: {target: win-arm64}, gate: true, upstream: [target-tests/win-arm64],
+   artifacts: [{name: coverage-json-win-arm64, for: release, origin: true}]}
+- {id: coverage/linux-x64, job: coverage, matrix: {target: linux-x64}, gate: true, upstream: [target-tests/linux-x64],
+   artifacts: [{name: coverage-json-linux-x64, for: release, origin: true}]}
+- {id: coverage/linux-arm64, job: coverage, matrix: {target: linux-arm64}, gate: true, upstream: [linux],
+   artifacts: [{name: coverage-json-linux-arm64, for: release, origin: true}]}
 - {id: requirements, job: requirements, paths: [rust/REQUIREMENTS.md]}
+# The types file (eng/types.targets): one Linux job builds every OS's production projects and joins their facts. Not in
+# the gate, upstream of nothing, and it saves no proof, so every run of every stage writes a current file.
+- {id: types, job: types}
 - {id: release-checks, job: release-checks, gate: true}
 - {id: backmerge-checks, job: backmerge-checks, gate: true}
 - {id: devsetup-checks/macOS, job: devsetup-checks, matrix: {os: macOS, runner: macos-latest}, gate: true, stages: [fast, dev, main]}
+# The Linux leg's fixture tests also cover the reuse and proof-save actions and run the release record's tests with
+# the pinned cosign, so those folders are part of its key.
 - {id: devsetup-checks/Linux, job: devsetup-checks, matrix: {os: Linux, runner: ubuntu-latest}, gate: true,
-   paths: [.github/actions/ci-proof-plan]}
+   paths: [.github/actions/ci-proof-plan, .github/actions/ci-test-reuse, .github/actions/ci-proof-save,
+           .github/actions/install-cosign]}
 - {id: devsetup-checks/Windows, job: devsetup-checks, matrix: {os: Windows, runner: windows-latest}, gate: true}
-# The Rust gate is keyed on the rust/ subtree only (source: rust), the scripts and files it reads outside it
-# (eng/loader-protocol.json is read at run time by a test, which dep-info cannot see), and the inputs outside
-# rust/ that its last passing run's dep-info named (checked by the plan against that proof's manifest).
-- id: rust-gate/macOS
+# Separate Rust proofs per runtime identifier (RID). The proof key includes the matrix, the rust/ tree,
+# the inputs below and the files outside rust/ reported by Cargo. A test reads loader-protocol.json at runtime. The gate
+# also runs the per-test results scripts, whose output its proof's artifact keeps, so they and every file they import
+# are inputs too (eng/rust-test-monikers.py, eng/rust-test-results.py and their imports). Its tools come from
+# .github/actions/install-pinned-rust, which runs eng/devsetup.sh (eng/devsetup.ps1 on Windows), and they from
+# eng/install-cargo-tool.sh and eng/download-pinned.sh at the eng/dev-tools.json pins, so those are inputs too.
+- id: rust-gate/osx-arm64
   job: rust-gate
-  matrix: {os: macOS, runner: macos-latest}
+  matrix: {rid: osx-arm64, runner: macos-latest}
   gate: true
   stages: [fast, dev, main]
   source: rust
-  paths: [eng/rust-checks.sh, eng/loader-protocol.json, eng/devsetup.sh, eng/devsetup.ps1, eng/dev-tools.json]
+  paths: &rust-inputs [eng/rust-checks.sh, eng/loader-protocol.json, eng/devsetup.sh, eng/devsetup.ps1, eng/dev-tools.json,
+                       eng/install-cargo-tool.sh, eng/download-pinned.sh, eng/rust-test-monikers.py, eng/rust-test-results.py, eng/test-results.py, eng/rerun-unstable-tests.py,
+                       eng/coverage_record.py, eng/ledger-history.py, eng/work/workitem.py,
+                       .github/actions/ci-proof-plan/yaml_tool.py]
   artifacts:
-    - {name: evidence-rust-macOS, for: release}
-- id: rust-gate/Windows
+    - {name: evidence-rust-osx-arm64, for: release, origin: true, ledger: true, tests: true, attempt: true}
+- id: rust-gate/osx-x64
   job: rust-gate
-  matrix: {os: Windows, runner: windows-latest}
+  matrix: {rid: osx-x64, runner: macos-15-intel}
+  gate: true
+  stages: [fast, dev, main]
+  source: rust
+  paths: *rust-inputs
+  artifacts:
+    - {name: evidence-rust-osx-x64, for: release, origin: true, ledger: true, tests: true, attempt: true}
+- id: rust-gate/win-x64
+  job: rust-gate
+  matrix: {rid: win-x64, runner: windows-latest}
   gate: true
   source: rust
-  paths: [eng/rust-checks.sh, eng/loader-protocol.json, eng/devsetup.sh, eng/devsetup.ps1, eng/dev-tools.json]
+  paths: *rust-inputs
   artifacts:
-    - {name: evidence-rust-Windows, for: release}
-- id: rust-gate/Linux
+    - {name: evidence-rust-win-x64, for: release, origin: true, ledger: true, tests: true, attempt: true}
+- id: rust-gate/win-arm64
   job: rust-gate
-  matrix: {os: Linux, runner: ubuntu-24.04-arm}
+  matrix: {rid: win-arm64, runner: windows-11-arm}
   gate: true
   source: rust
-  paths: [eng/rust-checks.sh, eng/loader-protocol.json, eng/devsetup.sh, eng/devsetup.ps1, eng/dev-tools.json]
+  paths: *rust-inputs
   artifacts:
-    - {name: evidence-rust-Linux, for: release}
+    - {name: evidence-rust-win-arm64, for: release, origin: true, ledger: true, tests: true, attempt: true}
+- id: rust-gate/linux-arm64
+  job: rust-gate
+  matrix: {rid: linux-arm64, runner: ubuntu-24.04-arm}
+  gate: true
+  source: rust
+  paths: *rust-inputs
+  artifacts:
+    - {name: evidence-rust-linux-arm64, for: release, origin: true, ledger: true, tests: true, attempt: true}
+- id: rust-gate/linux-x64
+  job: rust-gate
+  matrix: {rid: linux-x64, runner: ubuntu-24.04}
+  gate: true
+  source: rust
+  paths: *rust-inputs
+  artifacts:
+    - {name: evidence-rust-linux-x64, for: release, origin: true, ledger: true, tests: true, attempt: true}
 # desktop-capability.yml requires its own run's version and linux-media (linux-x64) jobs, so they run with it.
 - id: gpu-linux
   job: gpu-linux
@@ -133,11 +219,13 @@
   upstream: [linux-media/linux-x64]
   forces: [linux-media/linux-x64]
   artifacts:
-    - {name: diagnostics-linux, for: release}
+    - {name: diagnostics-linux, for: release, origin: true}
+    - {name: hardware-tests-linux-x64, for: release, origin: true, attempt: true}
 - id: gpu-windows
   job: gpu-windows
   gate: true
   stages: [fast, dev, main]
   version: true
   artifacts:
-    - {name: diagnostics-windows, for: release}
+    - {name: diagnostics-windows, for: release, origin: true}
+    - {name: hardware-tests-win-x64, for: release, origin: true, attempt: true}

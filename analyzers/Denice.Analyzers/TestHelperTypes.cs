@@ -56,6 +56,11 @@ internal static class TestHelperTypes
     internal const string FakeEnvironmentTypeName = "FakeEnvironment";
 
     /// <summary>
+    /// The attribute <c>Denice.TestHelpers.ChecksAttribute</c>, naming a requirement a test checks. DN0124 reads its moniker.
+    /// </summary>
+    internal const string ChecksTypeName = "ChecksAttribute";
+
+    /// <summary>
     /// Gets a value indicating whether <paramref name="type"/> is the <c>Denice.TestHelpers</c> type named
     /// <paramref name="typeName"/>, matched by namespace + name AND the declaring assembly
     /// (<see cref="TestAssembly.TestHelpersName"/>) through <see cref="WellKnownType.IsInAssembly"/>, so a type merely

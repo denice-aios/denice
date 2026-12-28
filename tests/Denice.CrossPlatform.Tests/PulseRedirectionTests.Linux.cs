@@ -42,6 +42,23 @@ public sealed class PulseRedirectionTests
     }
 
     [Fact]
+    public void Release_RecordsAFailureLeavingTheMixer_AndNeverThrowsIntoChromium()
+    {
+        // Released without a disconnect, the stream leaves the mixer in its own Dispose; that leave fails here.
+        using TestLayer t = Install();
+        t.Use<IMixer>(new LeaveFailingMixer(_core));
+        nint stream = NewStream(Context, PulsePlaybackStream.Float32, MixerCore.SampleRate, 2);
+        Assert.Equal(0, _engine.ConnectPlayback(stream, "denice_explicit", null, StartCorked));
+        Assert.Equal(1, _core.RegisteredSources);
+
+        _engine.Release(stream);
+
+        Assert.Equal(0, _redirection.OpenStreams);
+        Assert.Null(_engine.Taken(stream));
+        Assert.Contains(LeaveFailingMixer.Failure, _core.Failure, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Resolve_HandsOutReplacementsOnlyForRedirectedNamesTheRealLibraryProvides()
     {
         using TestLayer t = Install();

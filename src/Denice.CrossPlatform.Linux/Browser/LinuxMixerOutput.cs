@@ -78,7 +78,7 @@ internal sealed class LinuxMixerOutput : IMixerOutput, IPulsePlaybackSource
 
         _stream = pulse.OpenPlayback(_connection, MixPlayback, this, clock);
         MixerOutputStart.WaitForFirstCycle(() => Cycles, clock);
-        AudioTrace.Note("DENICE mixer output: libpulse playback stream on the default sink, 48 kHz float stereo");
+        ServiceLookup.Get<IAudioTrace>().Note("DENICE mixer output: libpulse playback stream on the default sink, 48 kHz float stereo");
     }
 
     /// <inheritdoc />
@@ -87,7 +87,7 @@ internal sealed class LinuxMixerOutput : IMixerOutput, IPulsePlaybackSource
     /// <inheritdoc />
     public void Dispose()
     {
-        _device?.Stop();
+        _device?.Dispose();
         _device = null;
         if (_connection is not null)
         {

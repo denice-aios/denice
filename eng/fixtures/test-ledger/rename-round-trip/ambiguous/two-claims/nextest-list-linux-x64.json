@@ -1,0 +1,48 @@
+{
+  "rust-build-meta": {},
+  "rust-suites": {
+    "denice-core": {
+      "binary-id": "denice-core",
+      "kind": "lib",
+      "status": "listed",
+      "testcases": {
+        "session::tests::keeps_order": {
+          "filter-match": {
+            "status": "matches"
+          },
+          "ignored": false,
+          "kind": "test"
+        },
+        "session::tests::reopens_every_tab": {
+          "filter-match": {
+            "status": "matches"
+          },
+          "ignored": false,
+          "kind": "test"
+        },
+        "session::tests::reopens_tabs_again": {
+          "filter-match": {
+            "status": "matches"
+          },
+          "ignored": false,
+          "kind": "test"
+        }
+      }
+    },
+    "denice-entry::bin/denice-entry": {
+      "binary-id": "denice-entry::bin/denice-entry",
+      "kind": "lib",
+      "status": "listed",
+      "testcases": {
+        "tests::starts": {
+          "filter-match": {
+            "status": "matches"
+          },
+          "ignored": false,
+          "kind": "test"
+        }
+      }
+    }
+  },
+  "test-count": 4
+}

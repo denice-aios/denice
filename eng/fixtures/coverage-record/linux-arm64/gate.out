@@ -1,0 +1,7 @@
+PASS per-target linux-arm64 aggregate(Engine+Runtime+Updates+CrossPlatform+Boundaries+Desktop+Yaml+Scripting): 6790/7890 = 86.06% (min 75%)
+PASS per-target linux-arm64 Denice.CrossPlatform.Linux: 1569/2013 = 77.94% (min 75%)
+NOT COUNTED (no GPU hardware on this target) per-target linux-arm64 Denice.CrossPlatform.Linux.Native: 655 coverable lines (255/655 = 38.93% by the tests this target runs)
+PASS per-target linux-arm64 Denice.CrossPlatform.Posix: 160/200 = 80.00% (min 75%)
+FAIL per-target linux-arm64 Denice.CrossPlatform.Posix.Native: 7/12 = 58.33% (min 75%)
+::error::per-target linux-arm64 Denice.CrossPlatform.Posix.Native is below 75% line coverage.
+PASS per-target linux-arm64 Denice.Composition: 190/200 = 95.00% (min 75%)

@@ -1,0 +1,6 @@
+# GitHub accounts whose "/denice approve ..." comments count as the human developer's approval. An agent working
+# under one of these accounts never posts an approval (skill denice-work-definition); CI checks which account replied
+# and which exact text it approved, and cannot check who typed the reply (decision "approval", Dec 26, 2026).
+version: 1
+human-developers:
+  - tistocks

@@ -49,6 +49,45 @@ public class BinaryCategoriesTests
             references: []
         """;
 
+    [Fact]
+    public void IsLocatedOn_CountsOnlyBinariesTheOsCompositionRootReaches()
+    {
+        // Root is started on both OSes and calls Shared; Shared calls Linux only on linux-x64 and calls Root back (a cycle
+        // ends). Windows ships but nothing calls its Register; Linux's call to Windows is on win-x64, where Linux is not
+        // reached, so it does not reach Windows either.
+        BinaryCategories categories = BinaryCategories.Parse("""
+            binaries:
+              - name: Root
+                type: production
+                located: [A.IRoot]
+                registers: [linux-x64:Shared, win-x64:Shared]
+                startsOn: [linux-x64, win-x64]
+              - name: Shared
+                type: production
+                located: [A.IShared]
+                registers: [linux-x64:Linux, linux-x64:Root, win-x64:Root]
+                startsOn: []
+              - name: Linux
+                type: production
+                located: [A.ILinux]
+                registers: [win-x64:Windows]
+                startsOn: []
+              - name: Windows
+                type: production
+                located: [A.IWindows]
+                registers: []
+                startsOn: []
+            """);
+
+        Assert.True(categories.IsLocatedOn("linux-x64", "A.IRoot"));
+        Assert.True(categories.IsLocatedOn("win-x64", "A.IShared"));
+        Assert.True(categories.IsLocatedOn("linux-x64", "A.ILinux"));
+        Assert.False(categories.IsLocatedOn("win-x64", "A.ILinux"));
+        Assert.False(categories.IsLocatedOn("win-x64", "A.IWindows"));
+        Assert.False(categories.IsLocatedOn("linux-x64", "A.IWindows"));
+        Assert.False(categories.IsLocatedOn("osx-arm64", "A.IRoot"));
+    }
+
     [Theory]
     [InlineData("Denice.Engine", nameof(BinaryCategory.Production))]
     [InlineData("denice-core", nameof(BinaryCategory.Production))]

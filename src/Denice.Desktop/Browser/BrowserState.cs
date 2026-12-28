@@ -11,12 +11,13 @@ namespace Denice.Desktop.Browser;
 /// <summary>
 /// The browser's state and the rules CEF's callbacks apply to it, apart from the CEF handler shells that only translate
 /// each callback into one call here (<see cref="CefChromiumRuntime"/>): the live browser, the viewport, the current
-/// navigation's readiness and failure, the orb slot and the motion preference the page reports, the popup layer, and the first failure a native
+/// navigation's readiness and failure, the orb slot, the orb area and the motion preference the page reports, the popup layer, and the first failure a native
 /// callback contained for the main thread.
 /// </summary>
 internal sealed class BrowserState
 {
     private const string OrbReport = "denice:orb ";
+    private const string ScreenReport = "denice:screen ";
     private readonly Queue<string> _answers = new();
     private int _popupX;
     private int _popupY;
@@ -54,11 +55,31 @@ internal sealed class BrowserState
     /// <summary>Gets the orb's slot the main page last reported, in page points; null before its first report.</summary>
     internal SKRect? OrbSlot { get; private set; }
 
+    /// <summary>Gets the layout's orb area the main page last reported with the slot, in page points; null before its first report.</summary>
+    internal SKRect? OrbArea { get; private set; }
+
     /// <summary>Gets or sets the main-document URL most recently requested through Navigate or Start.</summary>
     internal Uri? Requested { get; set; }
 
     /// <summary>Gets or sets a value indicating whether the requested navigation has not started loading yet.</summary>
     internal bool Pending { get; set; }
+
+    /// <summary>
+    /// Gets the application-page revision whose screen connection the page reported established and not yet closed, or 0.
+    /// </summary>
+    internal long ScreenRevision { get; private set; }
+
+    /// <summary>Gets how many screen connections the pages reported established: each one a new connection.</summary>
+    internal int ScreenConnections { get; private set; }
+
+    /// <summary>Gets the application-page revision whose screen connection closed after it was established, or 0.</summary>
+    internal long ScreenLost { get; private set; }
+
+    /// <summary>
+    /// Gets how many main documents the browser has begun or lost: each main-frame load start and each end of the page's
+    /// process is a new count, so a page's objects belong to the count they were made under.
+    /// </summary>
+    internal int Documents { get; private set; }
 
     /// <summary>Gets or sets the clock timestamp probe lines count from (probe).</summary>
     internal long ProbeZero { get; set; }
@@ -86,6 +107,7 @@ internal sealed class BrowserState
         Pending = true;
         Ready = false;
         LoadError = null;
+        LeftScreen();
     }
 
     /// <summary>A load started; every main-document load that starts is the current navigation, whether DENICE or the page started it.</summary>
@@ -96,6 +118,7 @@ internal sealed class BrowserState
         {
             Pending = false;
             Ready = false;
+            Documents++;
         }
     }
 
@@ -148,16 +171,21 @@ internal sealed class BrowserState
     {
         Pending = false;
         Ready = false;
+        Documents++;
+        LeftScreen();
         LoadError = string.Create(CultureInfo.InvariantCulture, $"The page's process ended: {status}, exit code {exitCode} ({errorText}).");
     }
 
     /// <summary>
-    /// Reads one console message of the main page: the screen reports the orb's slot as "denice:orb x y size", in page
-    /// points; a page answers a question Denice asked it (<see cref="PageQuestions"/>) as "denice:answer ...", kept until
-    /// taken. A report the host acts on is consumed; any other message is left to Chromium's log.
+    /// Reads one console message of the main page: the screen reports the orb's slot and the layout's orb area it sits in as
+    /// "denice:orb x y size areaX areaY areaWidth areaHeight", in page points, and its screen connection as
+    /// "denice:screen revision connected" once the core has welcomed it and "denice:screen revision closed" when it closes,
+    /// with the application-page revision its address carries; a page answers a question Denice asked it
+    /// (<see cref="PageQuestions"/>) as "denice:answer ...", kept until taken. A report the host acts on is consumed; any
+    /// other message is left to Chromium's log.
     /// </summary>
     /// <param name="message">The console message.</param>
-    /// <returns><see langword="true"/> when the message was a valid orb report, or an answer.</returns>
+    /// <returns><see langword="true"/> when the message was a valid orb or screen report, or an answer.</returns>
     internal bool OnConsoleMessage(string message)
     {
         if (message is null)
@@ -171,22 +199,33 @@ internal sealed class BrowserState
             return true;
         }
 
+        if (message.StartsWith(ScreenReport, StringComparison.Ordinal))
+        {
+            return OnScreenReport(message[ScreenReport.Length..]);
+        }
+
         if (!message.StartsWith(OrbReport, StringComparison.Ordinal))
         {
             return false;
         }
 
         string[] parts = message[OrbReport.Length..].Split(' ');
-        if (parts.Length != 3
-            || !double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double x)
-            || !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double y)
-            || !double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double size)
-            || !double.IsFinite(x) || !double.IsFinite(y) || !double.IsFinite(size) || size < 0)
+        var numbers = new double[parts.Length];
+        for (int i = 0; i < parts.Length; i++)
+        {
+            if (!double.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out numbers[i]) || !double.IsFinite(numbers[i]))
+            {
+                return false;
+            }
+        }
+
+        if (numbers is not [double x, double y, double size, double areaX, double areaY, double areaWidth, double areaHeight] || size < 0 || areaWidth < 0 || areaHeight < 0)
         {
             return false;
         }
 
         OrbSlot = SKRect.Create((float)x, (float)y, (float)size, (float)size);
+        OrbArea = SKRect.Create((float)areaX, (float)areaY, (float)areaWidth, (float)areaHeight);
         return true;
     }
 
@@ -199,7 +238,7 @@ internal sealed class BrowserState
     /// <param name="browser">The created browser.</param>
     internal void OnAfterCreated(BrowserHandle browser) => Browser = browser;
 
-    /// <summary>CEF is about to close the browser: it is released and the browser is closed.</summary>
+    /// <summary>CEF is about to close the browser: it is released and the browser is closed, its page's screen connection with it.</summary>
     internal void OnBeforeClose()
     {
         if (Browser is { } closed)
@@ -208,6 +247,7 @@ internal sealed class BrowserState
         }
 
         Browser = null;
+        LeftScreen();
     }
 
     /// <summary>CEF delivered a paint, CPU or GPU: one readback Chromium had in flight has finished.</summary>
@@ -255,15 +295,38 @@ internal sealed class BrowserState
     /// <param name="callback">The synchronous managed callback.</param>
     internal void Contain(Action callback) => Contain(static action => action(), callback);
 
-    /// <summary>Contains a managed callback's exception at the native boundary without allocating, keeping it for the main loop.</summary>
+    /// <summary>
+    /// Contains a managed callback's exception at the native boundary, keeping it for the main loop: the callback is static and
+    /// is handed its argument, so no closure is made for it.
+    /// </summary>
     /// <typeparam name="T">The callback's argument.</typeparam>
     /// <param name="callback">The synchronous managed callback.</param>
     /// <param name="argument">Its argument.</param>
     internal void Contain<T>(Action<T> callback, T argument)
     {
+        ArgumentNullException.ThrowIfNull(callback);
         try
         {
             callback(argument);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            Failure = error.ToString();
+        }
+    }
+
+    /// <summary>
+    /// Contains a managed call's exception at the native boundary, keeping it for the main loop: the call carries its own
+    /// arguments (<see cref="IContainedCall"/>), so no closure is made for them: for the browser audio's per-packet calls.
+    /// </summary>
+    /// <typeparam name="TCall">The call's type.</typeparam>
+    /// <param name="call">The synchronous managed call.</param>
+    internal void Contain<TCall>(in TCall call)
+        where TCall : IContainedCall, allows ref struct
+    {
+        try
+        {
+            call.Run();
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
@@ -281,4 +344,42 @@ internal sealed class BrowserState
     }
 
     private static string WithoutFragment(string url) => url.IndexOf('#', StringComparison.Ordinal) is var hash and >= 0 ? url[..hash] : url;
+
+    // The page's screen connection report: "<revision> connected" or "<revision> closed", the revision greater than zero.
+    private bool OnScreenReport(string report)
+    {
+        string[] parts = report.Split(' ');
+        if (parts.Length != 2
+            || !long.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out long revision)
+            || revision <= 0)
+        {
+            return false;
+        }
+
+        switch (parts[1])
+        {
+            case "connected":
+                ScreenRevision = revision;
+                ScreenConnections++;
+                ScreenLost = 0;
+                return true;
+            case "closed":
+                if (ScreenRevision == revision)
+                {
+                    ScreenRevision = 0;
+                    ScreenLost = revision;
+                }
+
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    // The page left: its screen connection goes with it, and is not a connection lost after it was made.
+    private void LeftScreen()
+    {
+        ScreenRevision = 0;
+        ScreenLost = 0;
+    }
 }

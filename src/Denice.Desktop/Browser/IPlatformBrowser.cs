@@ -20,6 +20,12 @@ public interface IPlatformBrowser
     SKRect? OrbSlot { get; }
 
     /// <summary>
+    /// Gets the layout's orb area the main page last reported with the slot, in the page's points, or <see langword="null"/>
+    /// before its first report: where the orb may grow when a camera zooms.
+    /// </summary>
+    SKRect? OrbArea { get; }
+
+    /// <summary>
     /// Starts transparent GPU rendering into the registered <see cref="IPlatformBrowserFrameSink"/>, which must finish
     /// reading each borrowed surface before returning, with the mixed audio handed to the registered
     /// <see cref="IPlatformBrowserAudioSink"/>.
@@ -28,8 +34,7 @@ public interface IPlatformBrowser
     /// <param name="width">The width in pixels.</param>
     /// <param name="height">The height in pixels.</param>
     /// <remarks>
-    /// When Chromium's graphics run as their own process (setting webengine.gpuProcess, read here), the graphics process
-    /// announces itself and its state is reported to the status door.
+    /// Chromium's graphics always run as their own process: the graphics process announces itself and its state is reported to the status door.
     /// </remarks>
     void Start(Uri url, int width, int height);
 

@@ -9,6 +9,9 @@ use std::path::Path;
 fn this_platform_is_one_of_the_six_released() {
     let six = ["osx-arm64", "osx-x64", "win-arm64", "win-x64", "linux-arm64", "linux-x64"];
     assert!(six.contains(&rid()), "{}", rid());
+    if let Some(expected) = std::env::var_os("DENICE_EXPECT_RID") {
+        assert_eq!(expected, rid(), "Rust tests ran on the wrong target");
+    }
 }
 
 #[test]
