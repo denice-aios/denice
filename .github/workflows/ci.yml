@@ -2116,7 +2116,8 @@ jobs:
   # 2026: the jobs get the rights they need). A rerun for the same commit finds the records already written and adds none.
   work-complete:
     needs: [gate]
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/working' || github.ref == 'refs/heads/main') && needs.gate.result == 'success'
+    # By name, not the implicit success(), for the release job's reason: a skipped transitive need would skip it.
+    if: ${{ !cancelled() && github.event_name == 'push' && (github.ref == 'refs/heads/working' || github.ref == 'refs/heads/main') && needs.gate.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

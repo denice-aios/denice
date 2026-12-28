@@ -17,7 +17,7 @@ import tempfile
 import unittest
 import zipfile
 import zlib
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import outcome  # noqa: E402
@@ -1075,15 +1075,20 @@ class ProofSave(unittest.TestCase):
         cls.record = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cls.record)
 
-    def save(self, held, name, attempt=2, earlier=False):
+    def save(self, held, name, attempt=2, earlier=False, reads=1):
         """(exit code, the recorded name, stderr) of the save's call for `name` in that attempt of run 1, whose live
-        artifacts are `held` (None: GitHub did not answer): with --this-attempt unless `earlier`."""
+        artifacts are `held` (None: GitHub did not answer), or each read's answer in turn when `held` is a list: with
+        --this-attempt unless `earlier`. It reads them `reads` times, pausing THIS_ATTEMPT_PAUSE seconds before each
+        read after the first."""
+        answers = {"side_effect": held} if isinstance(held, list) else {"return_value": held}
         with patch.dict(os.environ, {"GITHUB_REPOSITORY": "test/repo"}), \
-                patch.object(self.record, "live_artifacts", return_value=held) as listed, \
+                patch.object(self.record, "live_artifacts", **answers) as listed, \
+                patch.object(self.record.time, "sleep") as paused, \
                 contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
             code = self.record.main(["newest", "--run", "1", "--prefix", name, "--attempt", str(attempt),
                                      *([] if earlier else ["--this-attempt"])])
-            listed.assert_called_once_with("test/repo", "1", self.record.gh_api)
+            self.assertEqual(listed.call_args_list, [call("test/repo", "1", self.record.gh_api)] * reads)
+            self.assertEqual(paused.call_args_list, [call(self.record.THIS_ATTEMPT_PAUSE)] * (reads - 1))
             return code, out.getvalue().strip(), err.getvalue()
 
     def test_a_save_asking_for_earlier_attempts_records_the_upload_of_the_attempt_that_made_it(self):
@@ -1104,10 +1109,34 @@ class ProofSave(unittest.TestCase):
         """The evidence upload only warns when it has no files, so attempt 2's job may have uploaded nothing: its proof
         never points at attempt 1's evidence, which may be a failed attempt's."""
         held = {"evidence-linux-x64-1", "evidence-linux-x64-3", "evidence-linux-x64", "hardware-tests-linux-x64-2"}
-        code, recorded, err = self.save(held, "evidence-linux-x64")
+        reads = self.record.THIS_ATTEMPT_READS
+        code, recorded, err = self.save(held, "evidence-linux-x64", reads=reads)
         self.assertEqual((code, recorded), (1, ""))
-        self.assertIn("run 1 holds no evidence-linux-x64-2 uploaded by attempt 2", err)
+        self.assertIn("run 1 holds no evidence-linux-x64-2 uploaded by attempt 2 (its artifacts read "
+                      f"{reads} times, {self.record.THIS_ATTEMPT_PAUSE} s apart)", err)
         self.assertEqual(self.save(held, "hardware-tests-linux-x64"), (0, "hardware-tests-linux-x64-2", ""))
+
+    def test_this_attempt_s_upload_listed_late_is_recorded_once_github_lists_it(self):
+        """Run 52322807547: evidence-linux-1 finalized 0.8 s before the save read the run's artifacts without it. The
+        save reads them again while that one upload is missing, and records it once it is listed; an earlier attempt's
+        upload or the bare name never stands in for it."""
+        late = {"evidence-linux-1", "evidence-linux", "coverage-linux-arm64"}
+        answers = [late - {"evidence-linux-1"}, late - {"evidence-linux-1"}, late]
+        self.assertEqual(self.save(answers, "evidence-linux", attempt=1, reads=3), (0, "evidence-linux-1", ""))
+        older = [{"evidence-linux-1", "evidence-linux"}] * 2 + [{"evidence-linux-1", "evidence-linux-2"}]
+        self.assertEqual(self.save(older, "evidence-linux", reads=3), (0, "evidence-linux-2", ""))
+
+    def test_a_read_github_does_not_answer_while_waiting_fails_the_save(self):
+        code, recorded, err = self.save([{"evidence-linux-1"}, None], "evidence-linux", reads=2)
+        self.assertEqual((code, recorded), (1, ""))
+        self.assertIn("the artifacts of run 1 could not be read", err)
+
+    def test_only_this_attempt_s_save_reads_the_artifacts_again(self):
+        """A save asking for earlier attempts takes the newest upload the run holds on the first read; it waits for
+        no particular one."""
+        code, recorded, err = self.save({"hardware-tests-linux-x64"}, "hardware-tests-linux-x64", earlier=True)
+        self.assertEqual((code, recorded), (1, ""))
+        self.assertIn("run 1 holds no hardware-tests-linux-x64-<attempt> up to attempt 2", err)
 
     def test_an_upload_the_run_does_not_hold_fails_a_save_asking_for_earlier_attempts(self):
         code, recorded, err = self.save({"hardware-tests-linux-x64", "hardware-tests-linux-x64-3", "evidence-linux-x64-2"},
