@@ -8,6 +8,7 @@ Usage: eng/test-check-recording.py
 """
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -15,6 +16,8 @@ import tempfile
 import unittest
 
 SCRIPT = Path(__file__).resolve().parent / "check-recording.py"
+WRITER = Path(__file__).resolve().parent / "write-diagnostics-sidecar.sh"
+NOT_WRITTEN = "is not a sidecar eng/write-diagnostics-sidecar.sh writes: "
 FEATURE = 482
 PULL_REQUEST = 501
 NOT_CONTAINED = f"the recording's build does not contain PR #{PULL_REQUEST}'s head"
@@ -126,6 +129,91 @@ class CheckRecordingTests(unittest.TestCase):
         code, lines, error = self.feature(path)
         self.assertEqual((code, lines), (2, []))
         self.assertIn("has no valid head_sha", error)
+
+    def written(self, **github):
+        """A sidecar eng/write-diagnostics-sidecar.sh writes of the recording, for a script in the repository that names
+        the Feature, run from a layout holding one version, with only the GitHub variables given."""
+        script = Path(self.repository, "diagnostics", "restore-tabs.yaml")
+        script.parent.mkdir(exist_ok=True)
+        script.write_text(f"features: [{FEATURE}]\n", encoding="utf-8")
+        layout = Path(self.work.name, "layout")
+        Path(layout, "versions", "0.2.104+abc1234").mkdir(parents=True, exist_ok=True)
+        path = Path(self.work.name, f"written-{self.id().rsplit('.', 1)[1]}-{len(github)}.json")
+        environment = {name: value for name, value in os.environ.items() if not name.startswith("GITHUB_")}
+        run = subprocess.run(["bash", str(WRITER), str(path), "linux", "linux-x64", str(self.repository),
+                              "diagnostics/restore-tabs.yaml", str(layout), str(self.recording), "PASS"],
+                             capture_output=True, text=True, check=False, env={**environment, **github})
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return path
+
+    def test_a_sidecar_the_writer_writes_passes(self):
+        """Every form the writer gives a field passes, null run, attempt and event outside GitHub Actions included."""
+        for name, github in (("in GitHub Actions", {"GITHUB_RUN_ID": "77", "GITHUB_RUN_ATTEMPT": "3",
+                                                     "GITHUB_EVENT_NAME": "push"}),
+                             ("outside GitHub Actions", {})):
+            with self.subTest(name):
+                self.assertEqual(self.check(self.written(**github), "--recording", str(self.recording))[:2], (0, []))
+
+    def test_a_field_the_writer_does_not_write_cannot_be_checked(self):
+        code, lines, error = self.check(self.sidecar(token="secret"))
+        self.assertEqual((code, lines), (2, []))
+        self.assertIn(NOT_WRITTEN + "it has the field 'token', which eng/write-diagnostics-sidecar.sh does not write",
+                      error)
+
+    def test_a_sidecar_without_a_field_the_checks_do_not_read_cannot_be_checked(self):
+        path = self.sidecar()
+        sidecar = json.loads(path.read_text(encoding="utf-8"))
+        del sidecar["event"]
+        path.write_text(json.dumps(sidecar), encoding="utf-8")
+        code, lines, error = self.check(path)
+        self.assertEqual((code, lines), (2, []))
+        self.assertIn(NOT_WRITTEN + "it has no valid event", error)
+
+    def test_a_field_not_in_the_writer_s_form_cannot_be_checked(self):
+        """One value of each kind of field in a form the writer never gives it."""
+        for fields, wanted in (
+                ({"os": "darwin"}, "its os 'darwin' is not macos, windows or linux"),
+                ({"os": "macos"}, "its os 'macos' is not the system of its rid 'linux-x64'"),
+                ({"rid": "linux-x86"}, "its rid 'linux-x86' is not a target such as osx-arm64"),
+                ({"script": "diagnostics/../secrets.yaml"},
+                 "its script 'diagnostics/../secrets.yaml' is not a script's path inside diagnostics/"),
+                ({"head_sha": "A" * 40}, f"its head_sha '{'A' * 40}' is not a commit id"),
+                ({"features": [str(FEATURE)]}, f"its features ['{FEATURE}'] is not a list of issue numbers"),
+                ({"version": "versions/0.2.104"}, "its version 'versions/0.2.104' is not a version folder's name"),
+                ({"run_attempt": "1"}, "its run_attempt '1' is not an attempt number or null"),
+                ({"event": "Pull Request"}, "its event 'Pull Request' is not a GitHub event name or null"),
+                ({"recording_sha256": "0" * 63}, f"its recording_sha256 '{'0' * 63}' is not a SHA-256 or null"),
+                ({"result": "pass"}, "its result 'pass' is not PASS or FAIL")):
+            with self.subTest(fields):
+                code, lines, error = self.check(self.sidecar(**fields))
+                self.assertEqual((code, lines), (2, []))
+                self.assertIn(NOT_WRITTEN + wanted, error)
+
+    def raw(self, content, name):
+        """A sidecar file holding exactly the bytes given (json.dumps never names a field twice, so a sidecar that does
+        is written as literal JSON text)."""
+        path = Path(self.work.name, f"raw-{self.id().rsplit('.', 1)[1]}-{name}.json")
+        path.write_bytes(content)
+        return path
+
+    def test_a_sidecar_naming_a_field_twice_cannot_be_checked(self):
+        """json.loads keeps a repeated field's last value, but ci.yml copies the file's bytes, earlier value and all: a
+        field named twice is refused even when its last value is valid, at any depth."""
+        written = self.sidecar().read_bytes()
+        for name, content, field in (("top-level", b'{"script": "SECRET-TOKEN", ' + written[1:], "script"),
+                                     ("nested", b'{"token": {"a": 1, "a": 2}, ' + written[1:], "a")):
+            with self.subTest(name):
+                code, lines, error = self.check(self.raw(content, name), "--recording", str(self.recording))
+                self.assertEqual((code, lines), (2, []))
+                self.assertIn(f"names the field '{field}' more than once", error)
+                self.assertNotIn("SECRET-TOKEN", error)
+
+    def test_a_field_named_twice_with_the_same_value_cannot_be_checked(self):
+        """The bytes are not a sidecar the writer writes even when both copies agree, so they are refused too."""
+        content = b'{"script": "diagnostics/restore-tabs.yaml", ' + self.sidecar().read_bytes()[1:]
+        code, lines, error = self.check(self.raw(content, "same"), "--recording", str(self.recording))
+        self.assertEqual((code, lines), (2, []))
+        self.assertIn("names the field 'script' more than once", error)
 
     def test_the_feature_arguments_go_together(self):
         code, _, error = self.check(self.sidecar(), "--feature", str(FEATURE))

@@ -618,6 +618,22 @@ UAT_ASSET = "diagnostics-{os}-{short}"
 SIDECAR_FIELD, LOG_FIELD = "sidecar", "log"
 
 
+def sidecar_refusal(raw, where):
+    """(the sidecar in `raw`, why the release refuses it): `raw` is the exact bytes the release would publish, parsed
+    strictly (eng/check-recording.py parse_sidecar: no field named twice, so the fields checked are the bytes'
+    only ones) and checked to be exactly one eng/write-diagnostics-sidecar.sh writes (check_sidecar), the parse and
+    check ci.yml runs before it copies a sidecar into the dist folder. The refusal is None when it is; the sidecar is
+    None when the bytes are not one JSON object. The release publishes a sidecar's bytes unchanged, so it refuses one
+    with anything else and never rewrites it."""
+    sidecar = None
+    try:
+        sidecar = validate.check_recording.parse_sidecar(raw, where)
+        validate.check_recording.check_sidecar(sidecar, where)
+    except validate.check_recording.CheckError as error:
+        return sidecar, f"{error}. The release publishes a recording's sidecar unchanged, so it publishes none that is not."
+    return sidecar, None
+
+
 def recording_units(catalog=CATALOG):
     """{unit: os}: each unit whose diagnostics-<os> recording goes with a release (the CI units' `for: release`): the
     systems whose recording the release job expects when the plan holds that unit."""
@@ -634,7 +650,8 @@ def build_log(dist, diagnostics, plan, provenance, commit, findings):
     diagnostic of the build that made it is published (DeniceCloud: "A standalone release diagnostic for the build log
     (check diagnostics/this-build) is distinct from a pending Feature recording"; revision 118: "A pending video must
     never be copied into public release assets as a side effect of packaging"): standalone_problems. Any other is left
-    out, with a note saying why. A published one's sidecar and result log diagnostics-<os>.txt are listed by hash in
+    out, with a note saying why; a sidecar that is not exactly one the writer writes fails the release
+    (sidecar_refusal). A published one's sidecar and result log diagnostics-<os>.txt are listed by hash in
     its entry (SIDECAR_FIELD, LOG_FIELD); a missing log fails the release ("Never publish an incomplete release. This
     includes ... required Diagnostics results"). So does each system whose recording the plan requires, because it ran
     or reused the unit that makes it (recording_units), and that the release does not publish: a reused unit's recording
@@ -645,7 +662,14 @@ def build_log(dist, diagnostics, plan, provenance, commit, findings):
     found, published = [], set()
     for sidecar in sorted(path for path in Path(dist).glob("diagnostics-*.json") if BUILD_LOG_SIDECAR.fullmatch(path.name)):
         os_name = BUILD_LOG_SIDECAR.fullmatch(sidecar.name)["os"]
-        data = read_json(sidecar)
+        try:
+            raw = sidecar.read_bytes()
+        except OSError as error:
+            raise validate.Unreadable(f"could not read {sidecar}: {error}") from error
+        data, refused = sidecar_refusal(raw, sidecar.name)
+        if refused:
+            findings.problems.append(refused)
+            continue
         video = Path(dist) / sidecar.with_suffix(".mp4").name
         uid = required.get(os_name, (None, None))[0]
         source, why = recording_origin(diagnostics, f"diagnostics-{os_name}", uid, units.get(uid) or {}, plan, data,
@@ -804,9 +828,14 @@ def uat_recordings(github, delivered, entries, brought, dist, findings):
 def publish_take(take, video, sidecar_bytes, sidecar, dist, findings):
     """Writes a verified take's video and its sidecar into the dist folder as UAT_ASSET; its recording entry, with the
     written sidecar listed by hash (SIDECAR_FIELD), or None with the problem when another take already has that name
-    (two hashes sharing their first 12 hex digits)."""
+    (two hashes sharing their first 12 hex digits) or the sidecar bytes it would write are not exactly a sidecar the
+    writer writes (sidecar_refusal): nothing is written then."""
     os_name, digest = take["artifact_os"], take["recording_sha256"]
     stem = UAT_ASSET.format(os=os_name, short=digest[:12])
+    written, refused = sidecar_refusal(sidecar_bytes, f"the sidecar of recording sha256:{digest}")
+    if refused:
+        findings.problems.append(refused)
+        return None
     if (Path(dist) / f"{stem}.mp4").exists():
         findings.problems.append(f"{stem}.mp4 is already the name of another recording in {dist}; the release cannot "
                                  f"publish sha256:{digest} under it.")
@@ -814,7 +843,7 @@ def publish_take(take, video, sidecar_bytes, sidecar, dist, findings):
     (Path(dist) / f"{stem}.mp4").write_bytes(video)
     (Path(dist) / f"{stem}.json").write_bytes(sidecar_bytes)
     return {"os": os_name, "asset": f"{stem}.mp4", "sha256": digest, "features": [],
-            "source": {"run": take["run_id"], "attempt": take.get("run_attempt"), "head": sidecar.get("head_sha")},
+            "source": {"run": take["run_id"], "attempt": take.get("run_attempt"), "head": written["head_sha"]},
             SIDECAR_FIELD: asset(dist, f"{stem}.json", findings, f"the sidecar of recording sha256:{digest}")}
 
 
@@ -822,11 +851,14 @@ def verify_take(github, take, feature, system, findings):
     """One approved take, if it is still on GitHub and is the approved file: the live diagnostics-<os> artifact of the
     run its sidecar names holds the sidecar of that attempt with the approved SHA-256, and beside it the video, whose own
     SHA-256 is the approved one. (video, sidecar bytes, sidecar), or None with the problem naming the Feature, the
-    system and the hash when the take has expired, is missing or does not match."""
+    system and the hash when the take has expired, is missing or does not match, or its sidecar is not exactly one the
+    writer writes (sidecar_refusal). A sidecar of the system whose bytes do not parse strictly cannot be told apart from
+    the take's, so when no other is the take the problem is its refusal."""
     os_name, digest, run, attempt = take["artifact_os"], take["recording_sha256"], take["run_id"], take.get("run_attempt")
     name = f"diagnostics-{os_name}"
     what = f"Feature #{feature}'s approved {system} recording sha256:{digest} (run {run} attempt {attempt})"
     listed = github.rest(f"actions/runs/{run}/artifacts?name={name}&per_page=100", f"the {name} artifacts of run {run}")
+    unparsed = []
     for artifact in listed.get("artifacts", []):
         if artifact.get("name") != name or artifact.get("expired"):
             continue
@@ -835,12 +867,15 @@ def verify_take(github, take, feature, system, findings):
             match = validate.SIDECAR.fullmatch(member)
             if match is None or match["os"] != os_name:
                 continue
-            try:
-                sidecar = json.loads(content)
-            except json.JSONDecodeError:
+            sidecar, refused = sidecar_refusal(content, f"{member} in artifact {artifact['id']}")
+            if sidecar is None:
+                unparsed.append(refused)
                 continue
-            if not isinstance(sidecar, dict) or (sidecar.get("recording_sha256"), sidecar.get("run_attempt")) != (digest, attempt):
+            if (sidecar.get("recording_sha256"), sidecar.get("run_attempt")) != (digest, attempt):
                 continue
+            if refused:
+                findings.problems.append(f"{what}: {refused}")
+                return None
             video = members.get(member[:-len(".json")] + ".mp4")
             if video is None:
                 findings.problems.append(f"{what}: artifact {artifact['id']} holds its sidecar but not its video. Rerun the "
@@ -852,6 +887,9 @@ def verify_take(github, take, feature, system, findings):
                                          "approved hash. Never release with a recording that is not the approved one.")
                 return None
             return video, content, sidecar
+    if unparsed:
+        findings.problems += [f"{what}: {refused}" for refused in unparsed]
+        return None
     findings.problems.append(f"{what} is no longer on GitHub: run {run} has no live {name} artifact holding it (expired or "
                              "missing). Rerun the script and get the replacement approved; the release takes no other "
                              "recording in its place.")

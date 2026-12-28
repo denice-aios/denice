@@ -109,12 +109,20 @@ def uat(github, head, feature=410, systems=("macos", "windows", "linux"), run=UA
         artifact = run * 10 + number
         github.artifacts.setdefault(run, []).append({"id": artifact, "name": f"diagnostics-{system}", "expired": False})
         github.zips[artifact] = {f"diagnostics-{system}.json": json.dumps({
-            "os": system, "script": "diagnostics/restore-tabs.yaml", "features": [feature], "head_sha": head,
-            "result": "PASS", "recording_sha256": digest,
+            "os": system, "rid": RECORDING_RIDS[system], "script": "diagnostics/restore-tabs.yaml", "script_blob": "0" * 40,
+            "features": [feature], "version": "0.2.104-internal+abc1234", "event": "pull_request", "head_sha": head,
+            "checkout_sha": head, "result": "PASS", "recording_sha256": digest,
             "run_id": run, "run_attempt": 1}).encode(), f"diagnostics-{system}.mp4": video,
             f"diagnostics-{system}.txt": b"PASS"}
         digests[system] = digest
     return digests
+
+
+def script_named_twice(content):
+    """A sidecar's bytes with its script named twice, a secret first and then its own (json.loads keeps the last), as
+    literal JSON text: json.dumps never names a field twice."""
+    assert content.startswith(b"{"), content
+    return b'{"script": "SECRET-TOKEN", ' + content[1:]
 
 
 def release_github(history, *nodes):
@@ -1270,6 +1278,31 @@ class BuildLog(unittest.TestCase):
         self.assertNotIn("diagnostics-linux.txt", out)
         self.assertNotIn("diagnostics-linux.mp4", [entry["asset"] for entry in document["recordings"]])
 
+    def test_a_sidecar_with_a_field_the_writer_does_not_write_fails_the_release(self):
+        """The release publishes a sidecar's bytes unchanged ("Only information approved for publication reaches the
+        user's browser"), so build_log refuses one carrying a field eng/write-diagnostics-sidecar.sh does not write,
+        through the check ci.yml runs (eng/check-recording.py check_sidecar), and nothing is written."""
+        code, out, document, _ = self.run_release(token="secret")
+        self.assertEqual(code, 1, out)
+        self.assertIn("PROBLEM diagnostics-macos.json is not a sidecar eng/write-diagnostics-sidecar.sh writes: it has "
+                      "the field 'token', which eng/write-diagnostics-sidecar.sh does not write. The release publishes a "
+                      "recording's sidecar unchanged, so it publishes none that is not.", out)
+        self.assertIsNone(document, "nothing is written")
+
+    def test_a_sidecar_naming_a_field_twice_fails_the_release(self):
+        """build_log publishes the sidecar file's bytes, so it parses those bytes strictly (eng/check-recording.py
+        parse_sidecar): a script named twice, whose last value is valid, is refused, and nothing is written."""
+        def repeat(evidence, commit):
+            evidence.build_log(commit)
+            path = evidence.dist / "diagnostics-macos.json"
+            path.write_bytes(script_named_twice(path.read_bytes()))
+        code, out, document, _ = self.run_release(repeat)
+        self.assertEqual(code, 1, out)
+        self.assertIn("PROBLEM diagnostics-macos.json names the field 'script' more than once. The release publishes a "
+                      "recording's sidecar unchanged, so it publishes none that is not.", out)
+        self.assertNotIn("SECRET-TOKEN", out)
+        self.assertIsNone(document, "nothing is written")
+
 
 class UatRecordings(unittest.TestCase):
     """Each delivered Feature's approved UAT take on every system it supports must still be on GitHub and be exactly
@@ -1340,6 +1373,121 @@ class UatRecordings(unittest.TestCase):
         code, out, document, _, _ = self.run_release(drop)
         self.assertEqual(code, 1, out)
         self.assertIn(f"artifact {UAT_RUN * 10 + 1} holds its sidecar but not its video.", out)
+
+    def test_an_approved_take_whose_sidecar_the_writer_does_not_write_fails(self):
+        """verify_take refuses an approved take whose sidecar carries a field eng/write-diagnostics-sidecar.sh does not
+        write (eng/check-recording.py check_sidecar): the release fails, and neither the take nor its sidecar is put in
+        the dist folder."""
+        def extra(github, history):
+            sidecar = json.loads(github.zips[UAT_RUN * 10 + 2]["diagnostics-linux.json"])
+            github.zips[UAT_RUN * 10 + 2]["diagnostics-linux.json"] = json.dumps(dict(sidecar, token="secret")).encode()
+        code, out, document, dist, _ = self.run_release(extra)
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"PROBLEM Feature #410's approved Linux recording sha256:[0-9a-f]{64} \(run 51200000100 "
+                              rf"attempt 1\): diagnostics-linux\.json in artifact {UAT_RUN * 10 + 2} is not a sidecar "
+                              r"eng/write-diagnostics-sidecar\.sh writes: it has the field 'token', which "
+                              r"eng/write-diagnostics-sidecar\.sh does not write\.")
+        self.assertEqual([name for name in dist if name.startswith("diagnostics-linux-")], [])
+        self.assertIsNone(document, "nothing is written")
+
+    def test_publish_take_writes_only_a_sidecar_the_writer_writes(self):
+        """publish_take writes the sidecar's bytes unchanged, so it checks those bytes (eng/check-recording.py
+        check_sidecar): a sidecar as eng/write-diagnostics-sidecar.sh writes it is published byte for byte; one with a
+        field the writer does not write is refused, and neither it nor its video is written."""
+        video = b"take of #410 on linux"
+        digest = hashlib.sha256(video).hexdigest()
+        take = {"artifact_os": "linux", "recording_sha256": digest, "run_id": UAT_RUN, "run_attempt": 1}
+        written = {"os": "linux", "rid": "linux-x64", "script": "diagnostics/restore-tabs.yaml", "script_blob": "0" * 40,
+                   "features": [410], "version": "0.2.104-internal+abc1234", "run_id": UAT_RUN, "run_attempt": 1,
+                   "event": "pull_request", "head_sha": "a" * 40, "checkout_sha": "b" * 40, "recording_sha256": digest,
+                   "result": "PASS"}
+        stem = release.UAT_ASSET.format(os="linux", short=digest[:12])
+        for name, sidecar, refused in (("the writer's fields", written, None),
+                                       ("an extra field", dict(written, token="secret"),
+                                        "it has the field 'token', which eng/write-diagnostics-sidecar.sh does not write")):
+            with self.subTest(name), tempfile.TemporaryDirectory() as dist:
+                content, findings = json.dumps(sidecar).encode(), release.Findings()
+                entry = release.publish_take(take, video, content, sidecar, dist, findings)
+                if refused is None:
+                    self.assertEqual(findings.problems, [])
+                    self.assertEqual((entry["asset"], (Path(dist) / f"{stem}.json").read_bytes()), (f"{stem}.mp4", content))
+                else:
+                    self.assertIsNone(entry)
+                    self.assertEqual(len(findings.problems), 1)
+                    self.assertIn(f"the sidecar of recording sha256:{digest} is not a sidecar "
+                                  f"eng/write-diagnostics-sidecar.sh writes: {refused}", findings.problems[0])
+                    self.assertEqual(sorted(Path(dist).iterdir()), [], "nothing is written")
+
+    def test_an_approved_take_whose_sidecar_names_a_field_twice_fails(self):
+        """verify_take parses the artifact's sidecar bytes strictly (eng/check-recording.py parse_sidecar), the bytes it
+        hands on to be published: a script named twice, whose last value is valid, fails the release, and neither the
+        take nor its sidecar is put in the dist folder."""
+        def repeat(github, history):
+            members = github.zips[UAT_RUN * 10 + 2]
+            members["diagnostics-linux.json"] = script_named_twice(members["diagnostics-linux.json"])
+        code, out, document, dist, _ = self.run_release(repeat)
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"PROBLEM Feature #410's approved Linux recording sha256:[0-9a-f]{64} \(run 51200000100 "
+                              rf"attempt 1\): diagnostics-linux\.json in artifact {UAT_RUN * 10 + 2} names the field "
+                              r"'script' more than once\.")
+        self.assertNotIn("SECRET-TOKEN", out)
+        self.assertEqual([name for name in dist if name.startswith("diagnostics-linux-")], [])
+        self.assertIsNone(document, "nothing is written")
+
+    def publishable_take(self):
+        """(take, video, sidecar): an approved take of #410 on Linux and its sidecar's fields."""
+        video = b"take of #410 on linux"
+        digest = hashlib.sha256(video).hexdigest()
+        take = {"artifact_os": "linux", "recording_sha256": digest, "run_id": UAT_RUN, "run_attempt": 1}
+        sidecar = {"os": "linux", "rid": "linux-x64", "script": "diagnostics/restore-tabs.yaml", "script_blob": "0" * 40,
+                   "features": [410], "version": "0.2.104-internal+abc1234", "run_id": UAT_RUN, "run_attempt": 1,
+                   "event": "pull_request", "head_sha": "a" * 40, "checkout_sha": "b" * 40, "recording_sha256": digest,
+                   "result": "PASS"}
+        return take, video, sidecar
+
+    def test_publish_take_writes_no_sidecar_naming_a_field_twice(self):
+        """publish_take parses the bytes it would write strictly (eng/check-recording.py parse_sidecar): a script named
+        twice, whose last value is valid, is refused, and neither the sidecar nor its video is written."""
+        take, video, sidecar = self.publishable_take()
+        with tempfile.TemporaryDirectory() as dist:
+            findings = release.Findings()
+            entry = release.publish_take(take, video, script_named_twice(json.dumps(sidecar).encode()), sidecar, dist,
+                                         findings)
+            self.assertIsNone(entry)
+            self.assertEqual(findings.problems, [
+                f"the sidecar of recording sha256:{take['recording_sha256']} names the field 'script' more than once. "
+                "The release publishes a recording's sidecar unchanged, so it publishes none that is not."])
+            self.assertEqual(sorted(Path(dist).iterdir()), [], "nothing is written")
+
+    def test_publish_take_publishes_the_writer_s_sidecar_byte_for_byte(self):
+        """A sidecar eng/write-diagnostics-sidecar.sh writes passes the strict parse and is published byte for byte."""
+        take, video, _ = self.publishable_take()
+        with tempfile.TemporaryDirectory() as work:
+            work = Path(work)
+            repository = work / "repository"
+            (repository / "diagnostics").mkdir(parents=True)
+            (repository / "diagnostics" / "restore-tabs.yaml").write_text("features: [410]\n")
+            for arguments in (("init", "--quiet"), ("config", "user.email", "test@example.invalid"),
+                              ("config", "user.name", "test"), ("config", "commit.gpgsign", "false"),
+                              ("commit", "--quiet", "--allow-empty", "-m", "base")):
+                subprocess.run(["git", "-C", str(repository), *arguments], capture_output=True, check=True)
+            (work / "layout" / "versions" / "0.2.104-internal+abc1234").mkdir(parents=True)
+            (work / "recording.mp4").write_bytes(video)
+            environment = {name: value for name, value in os.environ.items() if not name.startswith("GITHUB_")}
+            run = subprocess.run(["bash", str(HERE.parent / "write-diagnostics-sidecar.sh"), str(work / "sidecar.json"),
+                                  "linux", "linux-x64", str(repository), "diagnostics/restore-tabs.yaml",
+                                  str(work / "layout"), str(work / "recording.mp4"), "PASS"],
+                                 capture_output=True, text=True, check=False,
+                                 env={**environment, "GITHUB_RUN_ID": str(UAT_RUN), "GITHUB_RUN_ATTEMPT": "1",
+                                      "GITHUB_EVENT_NAME": "push"})
+            self.assertEqual(run.returncode, 0, run.stderr)
+            content = (work / "sidecar.json").read_bytes()
+            dist, findings = work / "dist", release.Findings()
+            dist.mkdir()
+            entry = release.publish_take(take, video, content, json.loads(content), dist, findings)
+            self.assertEqual(findings.problems, [])
+            self.assertEqual(entry["asset"], f"{release.UAT_ASSET.format(os='linux', short=take['recording_sha256'][:12])}.mp4")
+            self.assertEqual((dist / entry["asset"]).with_suffix(".json").read_bytes(), content, "published byte for byte")
 
     def test_a_missing_or_rejected_take_fails(self):
         def missing(github, history):
