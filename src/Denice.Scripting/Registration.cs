@@ -8,8 +8,9 @@ using Denice.Scripting.Values;
 namespace Denice.Scripting;
 
 /// <summary>
-/// Registers the script language's own services: the facts a script reads, from the status door, and what its actions do
-/// (showing a Diagnostics card, opening and closing Diagnostics, pausing).
+/// Registers the script language's own services: the facts a script reads, from the status door, what its actions do
+/// (showing a Diagnostics card, opening and closing Diagnostics, pausing), and the orb showings a script has asked for that
+/// have not ended.
 /// </summary>
 public static class Registration
 {
@@ -21,5 +22,6 @@ public static class Registration
         r.Shared<IScriptFacts>(_ => new StatusFacts());
         r.Shared<IDiagnosticsActions>(_ => new DiagnosticsActions());
         r.Shared<IPauseActions>(_ => new PauseActions());
+        r.Shared<OrbShowings>(_ => new OrbShowings());
     }
 }

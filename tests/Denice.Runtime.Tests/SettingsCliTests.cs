@@ -109,6 +109,7 @@ public sealed class SettingsCliTests : IDisposable
     [Theory]
     [InlineData("recording.outputPath", "out.mp4", "recording.outputPath cannot be saved: it has no persistent storage.")]
     [InlineData("recording.size", "1920x1080", "recording.size cannot be saved: it has no persistent storage.")]
+    [InlineData("orb.zoom", "200%", "orb.zoom cannot be saved: it has no persistent storage.")]
     [InlineData("updates.enabled", "false", "updates.enabled cannot be saved: it has no persistent storage.")]
     [InlineData("updates.channel", "internal", "updates.channel cannot be saved: its Server storage is not available.")]
     public void SettingsSet_OfASettingWithNoLocalStorage_IsRefused(string name, string value, string refusal)

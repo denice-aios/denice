@@ -80,6 +80,9 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
     public SKRect? OrbSlot => _state.OrbSlot;
 
     /// <inheritdoc />
+    public SKRect? OrbArea => _state.OrbArea;
+
+    /// <inheritdoc />
     public void Start(Uri url, int width, int height)
     {
         ArgumentNullException.ThrowIfNull(url);

@@ -4,6 +4,8 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.Scripting.Script;
 using Denice.Scripting.Values;
 
@@ -14,8 +16,9 @@ namespace Denice.Scripting.Actions;
 /// script's argument against it: <c>Line 5: parameter card: is os, cpu or message, not gpu.</c>. A parameter is one of a
 /// closed set of words, a number of seconds, a text, or a list or record an action's own typed reader reads
 /// (<see cref="Read{T}"/>); a parameter that goes only with one word of another parameter (the message of
-/// <c>card: message</c>) is needed with that word and refused without it. Its messages name it, or the part of it refused,
-/// as <c>parameter &lt;path&gt;:</c> and a refused value bare, as the script wrote it.
+/// <c>card: message</c>) is needed with that word and refused without it; a parameter that may be left out
+/// (<see cref="Optional"/>) takes its fallback when it is. Its messages name it, or the part of it refused, as
+/// <c>parameter &lt;path&gt;:</c> and a refused value bare, as the script wrote it.
 /// </summary>
 internal sealed class ActionParameter
 {
@@ -41,6 +44,22 @@ internal sealed class ActionParameter
     {
     }
 
+    private ActionParameter(ActionParameter parameter, object? fallback, string? apartFrom)
+        : this(parameter.Name, parameter.Type, parameter._read, parameter.Condition)
+    {
+        CanLeaveOut = true;
+        Fallback = fallback;
+        ApartFrom = apartFrom;
+    }
+
+    // A parameter named only to refuse: never read, for a call that gives it is refused before its value is.
+    private ActionParameter(string name, RefusedParameter refused)
+        : this(name, typeof(void), _ => throw new InvalidOperationException($"parameter {name}: is refused, never read."), condition: null)
+    {
+        CanLeaveOut = true;
+        RefusedBy = refused;
+    }
+
     /// <summary>Gets the parameter's name, as the script writes it under <c>with</c>.</summary>
     internal string Name { get; }
 
@@ -52,6 +71,24 @@ internal sealed class ActionParameter
     /// needed.
     /// </summary>
     internal ParameterCondition? Condition { get; }
+
+    /// <summary>Gets a value indicating whether a call may leave the parameter out, which then takes <see cref="Fallback"/>.</summary>
+    internal bool CanLeaveOut { get; }
+
+    /// <summary>Gets the value the action is called with when a call leaves the parameter out.</summary>
+    internal object? Fallback { get; }
+
+    /// <summary>
+    /// Gets the name of another parameter a call may not give with this one (<c>gradient:</c> apart from <c>colour:</c>), or
+    /// <see langword="null"/> when it goes with any.
+    /// </summary>
+    internal string? ApartFrom { get; }
+
+    /// <summary>
+    /// Gets what refuses the parameter whenever a call gives it (<see cref="Refusing"/>), or <see langword="null"/> for a
+    /// parameter the action takes. A refused parameter is never passed to the action's method.
+    /// </summary>
+    internal RefusedParameter? RefusedBy { get; }
 
     /// <summary>Gets the parameter as a message names it: <c>parameter card:</c>.</summary>
     internal string Called => $"parameter {Key}";
@@ -185,6 +222,78 @@ internal sealed class ActionParameter
         return new(name, typeof(T), literal => read(literal), condition: null);
     }
 
+    /// <summary>Makes a parameter that accepts the name of one of the orb's cameras (<see cref="IOrbCameras"/>), such as <c>main</c>.</summary>
+    /// <param name="name">The parameter's name.</param>
+    /// <returns>The parameter, taken as an <see cref="OrbCamera"/>.</returns>
+    internal static ActionParameter Camera(string name) => new(
+        name,
+        typeof(OrbCamera),
+        value => value.Kind == ScriptValueKind.Text
+            ? ServiceLookup.Get<IOrbCameras>().Cameras.FirstOrDefault(camera => string.Equals(camera.Name, value.ToString(), StringComparison.Ordinal))
+            : null,
+        value => Refused(Words.Or([.. ServiceLookup.Get<IOrbCameras>().Cameras.Select(camera => camera.Name)]))(value),
+        condition: null);
+
+    /// <summary>
+    /// Makes a parameter that accepts a zoom as a percentage of the original size greater than 0, such as <c>200%</c>
+    /// (2:1) or <c>100%</c> (today's size).
+    /// </summary>
+    /// <param name="name">The parameter's name.</param>
+    /// <returns>The parameter, taken as a <see cref="double"/> share: 2 for <c>200%</c>.</returns>
+    internal static ActionParameter Zoom(string name) => new(
+        name,
+        typeof(double),
+        value => value.Kind == ScriptValueKind.Text ? OrbCameraZoom.Share(value.ToString()) : null,
+        Refused("a percentage greater than 0 like 200%"),
+        condition: null);
+
+    /// <summary>
+    /// Makes a parameter an action names only to refuse: a call that gives it is refused at the Meaning gate with the reason
+    /// the value of another parameter gives, as <c>move:</c> of <c>orb.camera</c> is refused by its locked camera.
+    /// </summary>
+    /// <param name="name">The parameter's name.</param>
+    /// <param name="by">The parameter whose value gives the reason; one the action takes.</param>
+    /// <param name="reason">The reason for that parameter's value.</param>
+    /// <returns>The parameter, which a call may leave out.</returns>
+    internal static ActionParameter Refusing(string name, ActionParameter by, Func<object?, string> reason)
+    {
+        ArgumentNullException.ThrowIfNull(by);
+        return new(name, new RefusedParameter(by.Name, reason));
+    }
+
+    /// <summary>Makes a parameter that accepts a colour as <c>"#rrggbb"</c>.</summary>
+    /// <param name="name">The parameter's name.</param>
+    /// <returns>The parameter, taken as an <see cref="OrbSolidColour"/>.</returns>
+    internal static ActionParameter Colour(string name) =>
+        new(name, typeof(OrbSolidColour), value => value.Kind == ScriptValueKind.Text ? ParseColour(value.ToString()) : null, Refused("a colour like \"#6080ff\""), condition: null);
+
+    /// <summary>Makes a parameter that accepts a two-colour gradient from left to right, as <c>[ "#rrggbb", "#rrggbb" ]</c>.</summary>
+    /// <param name="name">The parameter's name.</param>
+    /// <returns>The parameter, taken as an <see cref="OrbGradient"/>.</returns>
+    internal static ActionParameter Gradient(string name) => new(
+        name,
+        typeof(OrbGradient),
+        value => value.Kind == ScriptValueKind.List && ScriptValue.ItemsOf(value, name) is [{ Kind: ScriptValueKind.Text } left, { Kind: ScriptValueKind.Text } right]
+            && ParseColour(left.ToString()) is { } from && ParseColour(right.ToString()) is { } to
+                ? new OrbGradient(from, to)
+                : null,
+        Refused("two colours like [ \"#6080ff\", \"#28e0cc\" ]"),
+        condition: null);
+
+    /// <summary>Gets this parameter as one a call may leave out, which then takes the fallback.</summary>
+    /// <param name="fallback">The value the action is called with when the call leaves the parameter out.</param>
+    /// <returns>The parameter.</returns>
+    internal ActionParameter Optional(object? fallback) => new(this, fallback, ApartFrom);
+
+    /// <summary>Gets this parameter, which a call may leave out, as one a call may not give with another.</summary>
+    /// <param name="other">The other parameter.</param>
+    /// <returns>The parameter.</returns>
+    internal ActionParameter Apart(ActionParameter other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        return new(this, Fallback, other.Name);
+    }
+
     /// <summary>Turns a script's argument into the value the action is called with.</summary>
     /// <param name="argument">The argument.</param>
     /// <returns>The value.</returns>
@@ -199,6 +308,12 @@ internal sealed class ActionParameter
     /// <returns>The value.</returns>
     /// <exception cref="ScriptException">The literal is not a value the parameter accepts (gate 3).</exception>
     internal object ValueOf(ArgumentLiteral literal) => _read(literal);
+
+    // A colour as "#rrggbb": a hash and six hexadecimal digits.
+    private static OrbSolidColour? ParseColour(string text) =>
+        text.Length == 7 && text[0] == '#' && int.TryParse(text.AsSpan(1), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out int rgb)
+            ? new OrbSolidColour((byte)(rgb >> 16), (byte)((rgb >> 8) & 0xFF), (byte)(rgb & 0xFF))
+            : null;
 
     // A number value as a decimal, or null for any other value.
     private static decimal? Number(ScriptValue value) =>

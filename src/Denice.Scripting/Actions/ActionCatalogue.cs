@@ -35,7 +35,8 @@ internal sealed class ActionCatalogue
             .Concat(PauseActions.Actions())
             .Concat(ComponentActions.Actions())
             .Concat(ApplicationActions.Actions())
-            .Concat(AudioActions.Actions());
+            .Concat(AudioActions.Actions())
+            .Concat(OrbActions.Actions());
 
     /// <summary>Finds an action by name.</summary>
     /// <param name="name">The name, such as <c>diagnostics.show</c>.</param>

@@ -14,7 +14,7 @@ namespace Denice.Desktop;
 /// its frames thread and that thread's wait, the browser mixer and its core, where every OS's audio redirection records its
 /// failures, the one CEF browser with its runtime, cache folder, view and contained audio sink, its application page's
 /// readiness, the Diagnostics module's calls into its page and the browser's Diagnostics over both,
-/// the crash of Chromium's graphics a diagnostics script asks of it and its matching wait (the graphics' Diagnostics), and the announcements and reporter of Chromium's
+/// the crash of Chromium's graphics a diagnostics script asks of it and its matching wait (the graphics' Diagnostics), the orb's display stack (IOrbDisplay) and its waiting showings, the orb's cameras (IOrbCameras) and the main camera they play, and the announcements and reporter of Chromium's
 /// graphics process (the OS's exit signal, IProcessExits, is the OS's own), the one reader of the OS's Reduce Motion
 /// setting (the setting and its change signal, IReduceMotionSetting, are the OS's own),
 /// the CEF library loader, the hold that keeps what a run whose browser did not close still retains undisposed at
@@ -61,6 +61,10 @@ public static class Registration
         r.Shared<ContainedAudioSinkMaker>(_ => state => new ContainedAudioSink(state));
         r.Shared<NoPageSpeech>(_ => new NoPageSpeech());
         r.Shared<MotionPreference>(_ => new MotionPreference());
+        r.Shared<OrbStack>(_ => new OrbStack());
+        r.Shared<IOrbDisplay>(_ => new OrbDisplay());
+        r.Shared<MainCamera>(_ => new MainCamera());
+        r.Shared<IOrbCameras>(_ => new OrbCameras());
         r.Shared<IRedirectionProbe>(_ => new NoRedirectionProbe());
         r.Shared<IAudioTrace>(_ => new AudioTrace());
         r.Add<IShutdownHold>(new DesktopShutdownHold());

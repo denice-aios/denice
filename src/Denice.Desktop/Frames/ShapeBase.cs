@@ -60,6 +60,12 @@ internal sealed class ShapeBase : IDisposable
     /// <summary>Gets the points of the base's curves, which a face hands to Skia each time it is drawn; 0 for a point or a string.</summary>
     internal int CurvePoints => _curves?.PointCount ?? 0;
 
+    /// <summary>
+    /// Gets the base's curves, or <see langword="null"/> for a point or a string. The base owns them: a caller uses them only
+    /// inside a method, as a figure's points are spread over a shape's outline (<see cref="OrbOutlines"/>), and keeps none.
+    /// </summary>
+    internal SKPath? Curves => _curves;
+
     /// <summary>Gets each contour flattened and thinned: the points it is drawn through.</summary>
     internal IReadOnlyList<Vector2[]> Rings { get; }
 
@@ -143,6 +149,15 @@ internal sealed class ShapeBase : IDisposable
     /// <returns>The base.</returns>
     internal static ShapeBase Symbol(string svg, SKMatrix units) => new(ShapeKind.Symbol, Parse(svg, units), SKPathFillType.EvenOdd, ShapeSurface.Plane);
 
+    /// <summary>Gets a symbol's art from curves: closed curves, holes by the even-odd rule, traced into the base's own.</summary>
+    /// <param name="path">The curves, in the base's units, y up, with no curve crossing another; the caller keeps and releases them.</param>
+    /// <returns>The base.</returns>
+    internal static ShapeBase Symbol(SKPath path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        return new(ShapeKind.Symbol, Traced(path), SKPathFillType.EvenOdd, ShapeSurface.Plane);
+    }
+
     /// <summary>
     /// Reads a base from its data: <c>{"kind": "circle", "radius": 1}</c>, <c>{"kind": "rectangle", "width": 2, "height": 1}</c>,
     /// <c>{"kind": "polygon", "points": [x, y, ...]}</c>, <c>{"kind": "line", "points": [...]}</c>,
@@ -204,14 +219,20 @@ internal sealed class ShapeBase : IDisposable
         return [.. Enumerable.Range(0, values.Length / 2).Select(at => new Vector2(values[at * 2], values[(at * 2) + 1]))];
     }
 
-    /// <summary>
-    /// Parses SVG path data into the base's units, read into its verbs, points and conic weights, and returns their
-    /// tracing: the same path traced segment by segment into the base's own.
-    /// </summary>
+    /// <summary>Parses SVG path data into the base's units and returns its tracing (<see cref="Traced"/>).</summary>
     private static Action<SKPathBuilder> Parse(string svg, SKMatrix units)
     {
         using SKPath path = SKPath.ParseSvgPathData(svg) ?? throw new InvalidDataException("A shape's SVG path data does not parse.");
         path.Transform(units);
+        return Traced(path);
+    }
+
+    /// <summary>
+    /// Reads a path into its verbs, points and conic weights, and returns their tracing: the same path traced segment by
+    /// segment into the base's own. The path stays its caller's.
+    /// </summary>
+    private static Action<SKPathBuilder> Traced(SKPath path)
+    {
         var verbs = new List<SKPathVerb>();
         var points = new List<SKPoint>();
         var weights = new List<float>();

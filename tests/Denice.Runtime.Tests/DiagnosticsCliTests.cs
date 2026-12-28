@@ -17,9 +17,10 @@ namespace Denice.Runtime.Tests;
 /// The <c>run.diagnosticsScript</c> setting (<c>gui --run.diagnosticsScript &lt;path&gt;</c>), given here by the test's
 /// settings as a test gives every setting: the script is read once and passes the four gates before any
 /// window, a failure names the file and the line and ends the launch with exit code 1 without opening the desktop, a
-/// relative path is read from the current directory, and the run starts only at the boot show's thump. A script that asks
-/// Denice to close (<c>application.stop</c>), or fails, asks for the normal shutdown whether or not it is recorded, and a
-/// run that failed makes the exit nonzero.
+/// relative path is read from the current directory, the settings its <c>settings</c> gives are the run's before the
+/// desktop opens and are never saved, and the run starts only at the boot show's thump. A script that asks Denice to close
+/// (<c>application.stop</c>), or fails, asks for the normal shutdown whether or not it is recorded, and a run that failed
+/// makes the exit nonzero.
 /// </summary>
 public sealed class DiagnosticsCliTests
 {
@@ -206,6 +207,26 @@ public sealed class DiagnosticsCliTests
             released.TrySetResult();
             diagnostics.Dispose();
         }
+    }
+
+    [Fact]
+    public async Task AScriptsOrbZoom_IsTheRunsFromBeforeTheDesktopOpens_AndNeverSaved()
+    {
+        string? zoomAtOpen = null;
+        string? providerAtOpen = null;
+        using Launch launch = Prepare((_, _) =>
+        {
+            SettingValue zoom = ServiceLookup.Get<ISettingsManager>().Describe(ServiceLookup.Get<ISettings>().Find("orb.zoom")!);
+            zoomAtOpen = zoom.Setting.Format(zoom.Value);
+            providerAtOpen = zoom.From.ToString();
+        });
+        string path = launch.Write("zoom.yaml", "language: denice-script/1\nsettings:\n  orb.zoom: 200%\nrun:\n  - end:\n");
+
+        _ = await launch.RunAsync(script: path);
+
+        zoomAtOpen.Should().Be("200%", "the first frame reads the script's orb.zoom");
+        providerAtOpen.Should().Be("diagnostics");
+        ServiceLookup.Get<IFileReader>().Exists(Path.Combine(ServiceLookup.Get<IUserDataFolder>().Path, "settings.yaml")).Should().BeFalse("a script's settings are never saved");
     }
 
     [Fact]

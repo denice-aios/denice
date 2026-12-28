@@ -62,7 +62,8 @@ public sealed class ApplicationServerTests
             .And.Contain(ScreenAssets.Text(ScreenAssets.LayoutDataJs))
             .And.Contain(ScreenAssets.Text(ScreenAssets.LayoutJs))
             .And.Contain(ScreenAssets.Text(ScreenAssets.HostJs))
-            .And.Contain("DeniceHost.orb(DeniceLayout.compute('none', innerWidth, innerHeight, { speech: false }).orb)")
+            .And.Contain("var g = DeniceLayout.compute('none', innerWidth, innerHeight, { speech: false });")
+            .And.Contain("DeniceHost.orb(g.orb, g.orbArea);")
             .And.NotContain("DeniceHost.motion", "the host reads the OS's Reduce Motion setting itself");
         html.IndexOf("window.DeniceLayoutData =", StringComparison.Ordinal).Should().BeLessThan(html.IndexOf("window.DeniceLayout =", StringComparison.Ordinal), "the layout numbers are set before layout.js runs");
         html.Should().NotContain("<script src", "the startup page loads without the server");

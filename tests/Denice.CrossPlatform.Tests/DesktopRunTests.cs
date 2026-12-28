@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Drawing;
+using System.Globalization;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Failures;
@@ -11,6 +12,8 @@ using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
 using Denice.Desktop.Settings;
 using Denice.Engine;
+using Denice.Scripting;
+using Denice.Settings;
 using Denice.TestHelpers;
 using FluentAssertions;
 using Microsoft.Extensions.Time.Testing;
@@ -23,7 +26,7 @@ namespace Denice.CrossPlatform.Tests;
 /// <summary>
 /// The one desktop run loop and its frames against a fake OS host and window, off the main thread, on every OS: start and
 /// stop order, 60 Hz frame gating, the ten-second browser close, retention after a browser that did not close, graphics
-/// failures captured in Chromium's callbacks and rethrown, the layout the window draws, the frames' route into the shared
+/// failures captured in Chromium's callbacks and rethrown, the layout the window draws (the orb as the main camera zooms it), the frames' route into the shared
 /// recording pipeline, the boot show's end on the start's timeline, the exit code, and the one statistics sentence. Each
 /// test begins its own fake host's layer (<see cref="FakeDesktopHost.Begin"/>).
 /// </summary>
@@ -544,6 +547,57 @@ public sealed class DesktopRunTests : IDisposable
     }
 
     [Fact]
+    public void TheOrbZoomSetting_DrawsEveryFrameAtIt_FromTheFirst_HeldInsideTheAreaThePageReports()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        var slot = SKRect.Create(128, 244, 272, 272);
+        var area = SKRect.Create(16, 16, 496, 728);
+        host.Window.PointSize = new SKSizeI(1280, 800);
+        host.Window.OnPump = _ =>
+        {
+            if (host.Window.Pumps == 2)
+            {
+                host.Script.OrbSlot = slot;
+                host.Script.OrbArea = area;
+            }
+        };
+        CloseWindowAfter(host, TimeSpan.FromMilliseconds(100));
+        host.Layer.Settings(settings => settings.Override(OrbSettings.Zoom, 2.0));
+
+        _ = Run(host, null);
+
+        SKRect none = LayoutNumbers.Screen.NoneOrbSlot(new SKSizeI(1280, 800))!.Value;
+        host.Window.Presented[0].OrbSlot.Should().Be(MainCamera.Grow(none, 2), "the first frame, the boot show's, is drawn at the zoom; before the page reports, 200% fits the None layout's area");
+        host.Window.Presented.Select(presented => presented.OrbSlot).Distinct().Should().BeSubsetOf(
+            [MainCamera.Grow(none, 2), MainCamera.Grow(slot, 248.0 / 136)], "no frame is drawn at today's size first");
+        host.Window.Presented[^1].OrbSlot.Should().Be(MainCamera.Grow(slot, 248.0 / 136), "the reported area holds the orb where it fills it");
+        host.Console.Output.Split('\n').Where(line => line.StartsWith("orb camera=", StringComparison.Ordinal)).Select(line => line[..line.IndexOf(" ms=", StringComparison.Ordinal)])
+            .Should().Equal("orb camera=main zoom=200%", "orb camera=main zoom=200% held=182% reason=fills-orb-area");
+    }
+
+    [Fact]
+    public void ADiagnosticsScriptsOrbZoom_IsTheFirstDrawnFramesZoom_ThroughTheDiagnosticsProvider()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.Window.PointSize = new SKSizeI(1280, 800);
+        CloseWindowAfter(host, TimeSpan.FromMilliseconds(100));
+
+        // The launch's own steps (DiagnosticsLaunch.Prepare): the script text passes the gates, and its settings are
+        // attached as the Diagnostics provider before the desktop opens. Nothing overrides orb.zoom.
+        ScriptProgram script = ScriptEngine.Create().Load("language: denice-script/1\nsettings:\n  orb.zoom: 200%\nrun:\n  - end:\n");
+        SettingInputs.AttachDiagnostics([.. script.Settings.Select(setting => new SettingInput(setting.Name, setting.Text, string.Create(CultureInfo.InvariantCulture, $"Line {setting.Line}")))])
+            .Should().BeEmpty();
+        ServiceLookup.Get<ISettingsManager>().Describe(OrbSettings.Zoom).From.Should().Be(new SettingsProviderId("diagnostics"));
+
+        _ = Run(host, null);
+
+        SKRect none = LayoutNumbers.Screen.NoneOrbSlot(new SKSizeI(1280, 800))!.Value;
+        host.Window.Presented.Should().NotBeEmpty();
+        host.Window.Presented[0].OrbSlot.Should().Be(MainCamera.Grow(none, 2), "the first frame drawn is at the script's 200%");
+        host.Window.Presented.Select(presented => presented.OrbSlot).Should().AllBeEquivalentTo(MainCamera.Grow(none, 2), "no frame is drawn at today's size");
+    }
+
+    [Fact]
     public void TheBootShowsThumpAndEndAreEachWrittenToTheStartsTimelineOnce_TheThumpFirst()
     {
         using var host = FakeDesktopHost.Begin(_clock);
@@ -591,6 +645,21 @@ public sealed class DesktopRunTests : IDisposable
 
         host.Window.Drawing.Should().BeFalse();
         host.Events.Should().ContainInOrder("begin drawing", "present", "end drawing");
+    }
+
+    [Fact]
+    public void WhenDrawingEnds_TheFramesDisposeTheOrbsStage_AndWithItTheBootShowsFigure()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        OrbFigure boot = OrbFigures.Of(BootLogo.Content(null, null));
+        ServiceLookup.Get<OrbStack>().Boot(boot, BootLogo.Content(null, null));
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        frames.Start(encoders: null);
+        OrbFigureTests.Released(boot).Should().BeFalse("the stage owns the boot show's figure while it plays");
+
+        frames.EndDrawing();
+
+        OrbFigureTests.Released(boot).Should().BeTrue("the frames dispose the stage after their last frame, and the stage what it holds");
     }
 
     [Fact]

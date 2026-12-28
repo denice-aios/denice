@@ -47,9 +47,14 @@ public sealed class OrbMotionTests
         }
 
         Farthest(stored.Opening.Shakes, baked.Opening.Shakes).Should().BeLessThan(Stored);
-        for (int clip = 0; clip < OrbOpening.BootClips; clip++)
+        for (int clip = 0; clip < OrbOpening.Clips; clip++)
         {
             Farthest(stored.Opening.Looks[clip], baked.Opening.Looks[clip]).Should().BeLessThan(Stored);
+        }
+
+        for (int track = 0; track < OrbOpening.FigureTracks; track++)
+        {
+            Farthest(stored.Opening.Figure[track], baked.Opening.Figure[track]).Should().BeLessThan(Stored);
         }
 
         stored.Opening.JitterVariations.Should().Be(baked.Opening.JitterVariations);
