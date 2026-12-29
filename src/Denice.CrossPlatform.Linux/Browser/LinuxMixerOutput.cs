@@ -45,7 +45,7 @@ internal sealed class LinuxMixerOutput : IMixerOutput, IPulsePlaybackSource
     /// <summary>Observes the PCM filled for the PulseAudio server's own buffer.</summary>
     /// <param name="left">The rendered left channel.</param>
     /// <param name="right">The rendered right channel.</param>
-    /// <param name="hostNanoseconds">The host timestamp passed to the mixer.</param>
+    /// <param name="hostNanoseconds">The host timestamp when PulseAudio requested these samples.</param>
     internal delegate void PulseRenderObserver(ReadOnlySpan<float> left, ReadOnlySpan<float> right, long hostNanoseconds);
 
     /// <summary>Gets or sets the optional diagnostic observer for completed PulseAudio renders.</summary>
@@ -137,13 +137,13 @@ internal sealed class LinuxMixerOutput : IMixerOutput, IPulsePlaybackSource
         }
 
         // PulseAudio requests consecutive frames and can request several chunks at once. The recording taps that
-        // sample sequence before submission to the sink. Keep the callback clock for scheduling the mix itself.
+        // sample sequence before submission to the sink. Schedule each chunk on the same continuous sample clock.
         long capture = _pulseCaptureThrough;
         _pulseFrames += chunk;
         _pulseCaptureThrough = _pulseCaptureOrigin + FrameClock.Nanoseconds(_pulseFrames, IMixer.SampleRate);
         Span<float> left = _left.AsSpan(0, chunk);
         Span<float> right = _right.AsSpan(0, chunk);
-        render.RenderCycle(left, right, host, capture, _pulseCaptureThrough);
+        render.RenderCycle(left, right, capture, capture, _pulseCaptureThrough);
         ObservePulseRender?.Invoke(left, right, host);
         for (int frame = 0; frame < chunk; frame++)
         {

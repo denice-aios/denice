@@ -105,6 +105,7 @@ public sealed class LinuxBrowserAudioMixerTests
 
         Assert.Equal(expected, recorded.ToArray());
         Assert.Equal(0, timeline.GapSamples);
+        Assert.Equal(0, core.Reanchors);
 
         void ExtendSilenceTo(long position) => recorded.AddRange(Enumerable.Repeat(0f, checked((int)position - recorded.Count)));
     }

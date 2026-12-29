@@ -23,9 +23,9 @@ namespace Denice.Desktop.Startup;
 internal sealed class StartupOwner : IDisposable
 {
     /// <summary>
-    /// How early the page's lead may reach the mixer before its due frame; the page is asked to play half of it ahead, so a
-    /// start latency up to the other half arrives in time: the bounded alignment's one parameter, pending each OS's
-    /// measurement of the browser's start latency. PROVISIONAL: 4,800 frames (0.1 s) is a placeholder, not a measured value.
+    /// How early the page's lead may reach the mixer before its due frame. The page gets three quarters of the
+    /// buffer for startup, leaving a quarter for early samples. On Linux a frame delay left only 31 ms of a
+    /// 50 ms request window, less than the time needed to start the stream.
     /// </summary>
     internal const int LeadArrivalBoundFrames = 4_800;
 
@@ -167,7 +167,7 @@ internal sealed class StartupOwner : IDisposable
             Plan(frames);
         }
 
-        if (_plan is { } plan && !_commanded && !_cancelled && frames.Seconds >= plan.LeadAt - (LeadArrivalBoundFrames / 2.0 / MixerCore.SampleRate))
+        if (_plan is { } plan && !_commanded && !_cancelled && frames.Seconds >= plan.LeadAt - (LeadArrivalBoundFrames * 0.75 / MixerCore.SampleRate))
         {
             _commanded = true;
             Line(string.Create(CultureInfo.InvariantCulture, $"lead state=commanded now-frame={ServiceLookup.Get<MixerCore>().FrameAt(FrameClock.Nanoseconds(ServiceLookup.Get<TimeProvider>().GetTimestamp()))} heard-from={_leadIn?.HeardFrom}"));

@@ -14,6 +14,7 @@ using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Settings;
 using Denice.Engine;
+using Denice.Engine.Messages;
 using Denice.TestHelpers;
 using Denice.Tests;
 using Xunit;
@@ -89,6 +90,10 @@ public sealed partial class DesktopGpuTests
         {
             IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
             RecoverySteps steps = recovery.Steps;
+
+            // Page readiness requires the same screen connection as a normal desktop launch.
+            ScreenChannel screen = ScreenChannel.Create(ServiceLookup.Get<IRandomGenerator>().NewGuid().ToString("N"), recovery.Observed.Stage);
+            using IDisposable attached = recovery.Session.Attach(screen.Endpoint());
             drive = Task.Run(() => DriveSpeechRecoveryAsync(steps));
             recovery.Observed.Stage("speech recovery run");
             _ = t.Settings(s => s.Override(BrowserSettings.DebugPort, SpeechRecoveryDebugPort).Run(null));
