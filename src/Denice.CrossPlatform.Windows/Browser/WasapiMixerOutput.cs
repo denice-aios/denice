@@ -129,6 +129,12 @@ internal sealed class WasapiMixerOutput : IMixerOutput
     internal static long OutputNanoseconds(long timestamp, long frequency, uint queuedFrames) =>
         FrameClock.Nanoseconds(timestamp, frequency) + (queuedFrames * 1_000_000_000L / IMixer.SampleRate);
 
+    // Report to the renderer that opened this output. The mixer also counts failures for startup.
+    private static bool RecordFailure(IMixerRender render, Exception error) =>
+        render is IMixer mixer
+            ? mixer.RecordFailure(CallbackSites.MixerRender, error)
+            : render.Failures.Record(CallbackSites.MixerRender, error);
+
     private long StartedCycles()
     {
         if (Volatile.Read(ref _startFailure) is { } failure)
@@ -172,7 +178,7 @@ internal sealed class WasapiMixerOutput : IMixerOutput
             _trace.Enter(StartStep.Opened);
             RenderUntilStopped(render, endpoint, ref stream);
         }
-        catch (Exception error) when (ServiceLookup.Get<IMixer>().RecordFailure(CallbackSites.MixerRender, error))
+        catch (Exception error) when (RecordFailure(render, error))
         {
             // Recorded for the main thread; before the first cycle the failure also ends Open with its cause.
             if (Cycles == 0)
@@ -205,7 +211,7 @@ internal sealed class WasapiMixerOutput : IMixerOutput
             {
                 _signals.DefaultChanged = false;
                 stream?.Dispose();
-                stream = Reopen(endpoint);
+                stream = Reopen(render, endpoint);
                 continue;
             }
 
@@ -218,14 +224,14 @@ internal sealed class WasapiMixerOutput : IMixerOutput
             if (FillCycle(render, stream) is { } failure)
             {
                 // AUDCLNT_E_DEVICE_INVALIDATED and every other stream failure: reopen on the current default endpoint.
-                ReportEndpointFailure(failure, string.Create(CultureInfo.InvariantCulture, $"the stream failed with 0x{failure.Status:x8}"));
+                ReportEndpointFailure(render, failure, string.Create(CultureInfo.InvariantCulture, $"the stream failed with 0x{failure.Status:x8}"));
                 stream.Dispose();
-                stream = Reopen(endpoint);
+                stream = Reopen(render, endpoint);
             }
         }
     }
 
-    private IRenderOutput? Reopen(IRenderEndpoint endpoint)
+    private IRenderOutput? Reopen(IMixerRender render, IRenderEndpoint endpoint)
     {
         _trace.ReopenAttempted();
         if (endpoint.TryOpen(IMixer.SampleRate, _signals.Wake, out IRenderOutput? reopened, out ComFailure failure))
@@ -234,18 +240,18 @@ internal sealed class WasapiMixerOutput : IMixerOutput
             return reopened;
         }
 
-        ReportEndpointFailure(failure, failure.Describe());
+        ReportEndpointFailure(render, failure, failure.Describe());
         return null;
     }
 
     // Every stream failure is the start's last one; only the first is reported to the render.
-    private void ReportEndpointFailure(ComFailure failure, string reason)
+    private void ReportEndpointFailure(IMixerRender render, ComFailure failure, string reason)
     {
         _trace.Failed(failure);
         if (!_endpointFailureReported)
         {
             _endpointFailureReported = true;
-            _ = ServiceLookup.Get<IMixer>().RecordFailure(CallbackSites.MixerRender, new AudioDeviceException("The Windows audio output lost its render endpoint (" + reason + "); it keeps reopening the default endpoint."));
+            _ = RecordFailure(render, new AudioDeviceException("The Windows audio output lost its render endpoint (" + reason + "); it keeps reopening the default endpoint."));
         }
     }
 
