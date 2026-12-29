@@ -16,7 +16,8 @@ namespace Denice.Tests;
 
 /// <summary>
 /// The forced crash of the web engine's graphics as a script runs it (diagnostics/graphics-crash.yaml, the specification's
-/// graphics-crash example): the message card, the OS card, the pause, the crash action, whose accepted request has the part
+/// graphics-crash example): the message card, the OS card, the wait for the graphics to be ready with no crash before it
+/// (#333: the crash lands only on graphics that are up), the pause, the crash action, whose accepted request has the part
 /// report Down through the status door, the matching wait with the crash's watch, during which the part is Up again, then
 /// the CPU card, the pause and the application's stop. The status door is the real one; the crash is a test trigger, the
 /// graphics' Diagnostics asks it as the desktop's does and answers the wait with the test's evidence, and the clock is fake,
@@ -34,10 +35,17 @@ public sealed class GraphicsCrashScriptTests : IDisposable
     private readonly FakeTimeProvider _time = new();
     private readonly RecordingConsole _console = new();
     private readonly Channel<TimeSpan> _timers = Channel.CreateUnbounded<TimeSpan>();
+    private readonly TimeProvider _clock;
     private readonly ComponentCalls _graphics;
     private TestLayer? _registered;
 
-    public GraphicsCrashScriptTests() => _graphics = new ComponentCalls(_time);
+    // One observed clock for the run and the graphics' waits, so a wait that waits out its timeout puts its timer where
+    // RunAsync advances it (as ComponentActionTests does).
+    public GraphicsCrashScriptTests()
+    {
+        _clock = ObservedClock.Create(_time, _timers.Writer);
+        _graphics = new ComponentCalls(_clock);
+    }
 
     public static TheoryData<string, string> Refusals() => new()
     {
@@ -63,8 +71,15 @@ public sealed class GraphicsCrashScriptTests : IDisposable
         using TestLayer t = Layer(trigger);
         Report(PartState.Up, "process 2 started");
 
-        // The web engine relaunches its graphics, which are Up again, while the wait observes their recovery.
-        _graphics.Recovering = () => Report(PartState.Up, "process 3 started");
+        // The graphics are Up before the readiness wait, which has no crash before it and changes nothing. The web engine
+        // relaunches them after the crash, Up again, while the recovery wait observes their recovery.
+        _graphics.Recovering = () =>
+        {
+            if (_graphics.WaitedAfter[^1] is not null)
+            {
+                Report(PartState.Up, "process 3 started");
+            }
+        };
         _graphics.Recovered = new RecoveryEvidence(IStatus.WebEngineGraphics, 1, 2, 5);
 
         RunSnapshot end = await RunAsync(_ => { });
@@ -74,15 +89,17 @@ public sealed class GraphicsCrashScriptTests : IDisposable
             "8 Passed",
             "12 Passed",
             "16 Passed",
-            "18 Passed",
+            "20 Passed",
             "22 Passed",
             "26 Passed",
             "30 Passed",
             "34 Passed",
-            "36 Passed");
+            "38 Passed",
+            "40 Passed");
         end.Steps.Select(step => step.Command).Should().Equal(
             "diagnostics.show card: message message: Display Graphics System Crash",
             "diagnostics.show card: os",
+            "webengine.graphics.wait timeout: 30",
             "pause seconds: 1",
             "webengine.graphics.crash",
             "webengine.graphics.wait timeout: 30",
@@ -92,7 +109,7 @@ public sealed class GraphicsCrashScriptTests : IDisposable
             "application.stop",
             "end");
         end.State.Should().Be(StepState.Passed);
-        _graphics.WaitedAfter.Should().Equal(_graphics.Watches.Should().ContainSingle().Subject);
+        _graphics.WaitedAfter.Should().Equal(null, _graphics.Watches.Should().ContainSingle().Subject);
         _log.Shown.Should().Equal(DiagnosticsCard.Message, DiagnosticsCard.Os, DiagnosticsCard.Cpu);
         _log.Messages.Should().Equal(Message);
         _log.Crashes.Should().Be(1);
@@ -100,6 +117,33 @@ public sealed class GraphicsCrashScriptTests : IDisposable
             "status part=webengine.graphics state=up reason=\"process 2 started\"",
             "status part=webengine.graphics state=down reason=\"process 2 ended\"",
             "status part=webengine.graphics state=up reason=\"process 3 started\"");
+    }
+
+    [Fact]
+    public async Task TheCrashScript_WhoseGraphicsAreNeverReady_FailsAtTheReadinessWait_AndNeverForcesTheCrash()
+    {
+        using TestLayer t = Layer(TestGraphicsCrashTrigger.Create(_log, () => Report(PartState.Down, "process 2 ended")));
+        _graphics.Missing = "a live graphics process";
+
+        RunSnapshot end = await RunAsync(_ => { });
+
+        end.State.Should().Be(StepState.Failed);
+        Listing(end).Should().Equal(
+            "3 Passed",
+            "8 Passed",
+            "12 Failed",
+            "16 Skipped",
+            "20 Skipped",
+            "22 Skipped",
+            "26 Skipped",
+            "30 Skipped",
+            "34 Skipped",
+            "38 Skipped",
+            "40 Skipped");
+        end.Reason.Should().Be("webengine.graphics did not recover within 30 seconds; still missing: a live graphics process");
+        _log.Crashes.Should().Be(0, "the crash comes only after the graphics are ready");
+        _graphics.Watches.Should().BeEmpty();
+        _graphics.WaitedAfter.Should().ContainSingle().Which.Should().BeNull();
     }
 
     [Fact]
@@ -151,7 +195,7 @@ public sealed class GraphicsCrashScriptTests : IDisposable
             .Use(TestDiagnosticsDisplay.Showing(_log))
             .Use(trigger)
             .Use(TestComponentDiagnostics.Graphics(_graphics, () => ServiceLookup.Get<IGraphicsCrashTrigger>().Request()))
-            .Use<TimeProvider>(ObservedClock.Create(_time, _timers.Writer))
+            .Use(_clock)
             .Use(TestRunRecorder.Create(_log))
             .Use(_console.Console);
     }

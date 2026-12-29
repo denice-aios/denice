@@ -10,6 +10,10 @@ run:
     with:
       card: os
 - call:
+    action: webengine.graphics.wait
+    with:
+      timeout: 30
+- call:
     action: pause
     with:
       seconds: 1

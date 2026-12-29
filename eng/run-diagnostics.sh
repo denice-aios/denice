@@ -16,8 +16,8 @@
 # application.stop and end close Denice, which finishes the recording. Passes when Denice exits 0, the MP4 is over 1 KB, the start's timeline has
 # first-frame, ready and show-finished, the run Passed, the log meets eng/check-diagnostics-log.sh's rules (every step
 # Passed, and Denice ended its services at
-# shutdown once with no Dispose failing, within 1000 ms; for diagnostics/graphics-crash.yaml also one forced crash of webengine.graphics, its one down and then up, its
-# one wait with its recovery result and the recovered page's answered check, the orb degraded between them and normal again before the end, and the CPU card shown
+# shutdown once with no Dispose failing, within 1000 ms; for diagnostics/graphics-crash.yaml also one wait for webengine.graphics to be ready, up before the crash,
+# with its readiness result, one forced crash of webengine.graphics, its one down and then up, its one wait with its recovery result and the recovered page's answered check, the orb degraded between them and normal again before the end, and the CPU card shown
 # after the up), and the video was recorded at RECORDING_SIZE.
 # The .txt and the .json are written whether it passes or not.
 # Every OS records at one size (Tim, #149: "Once they are the same size (and from now on they should stay so) we can then
