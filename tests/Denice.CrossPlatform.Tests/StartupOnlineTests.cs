@@ -13,6 +13,17 @@ namespace Denice.CrossPlatform.Tests;
 public sealed class StartupOnlineTests
 {
     [Fact]
+    public void ARecordingFixtureCanCreateItsTimelineBeforeTheDesktopStarts()
+    {
+        using TestLayer platform = TestLookup.BeginReal().Register(PlatformServices.Register);
+        TimeProvider clock = InstantWaitClock.Create();
+        using TestLayer fixture = QuietStartup.BeforeRecording().Use(clock);
+
+        ServiceLookup.Get<IStartupOnline>().Should().BeOfType<FakeStartupOnline>();
+        _ = QuietStartup.Create(clock);
+    }
+
+    [Fact]
     public void TheBoundOnlineSourceIsTheOwnersCoordinator_AndNothingPublishesARawSuccessTime()
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production);

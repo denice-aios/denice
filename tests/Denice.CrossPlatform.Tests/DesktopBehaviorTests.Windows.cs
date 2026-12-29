@@ -93,12 +93,8 @@ public sealed class DesktopBehaviorTests
         // ends with that error before any frame is presented or the browser starts, and the existing file is untouched. The
         // run's platform (the desktop, its window, encoder and mixer) is registered fresh on the test's layer, so this run
         // leaves production's shared services untouched.
-        using TestLayer t = TestLookup.BeginReal();
-        t.Register(PlatformServices.Register);
-
-        // The recorder must refuse the path before startup. Keep its timeline offline without constructing
-        // a startup plan from both the production platform and the fixture's second platform registration.
-        _ = t.Use(FakeStartupOnline.Create(new StartupOnlineSwitch()));
+        using TestLayer platform = TestLookup.BeginReal().Register(PlatformServices.Register);
+        using TestLayer t = QuietStartup.BeforeRecording();
         string directory = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-windows-recording-");
         try
         {

@@ -290,12 +290,8 @@ public sealed partial class DesktopGpuTests
         // No CEF frame is involved: the recorder (GStreamer, CUDA and the hardware encoder) is created before the mixer and
         // the browser start, and the existing destination refuses it. CEF is never loaded, so this runs in-process.
         // The platform is registered fresh on this test's layer, so the desktop it runs is this test's.
-        using TestLayer t = TestLookup.BeginReal();
-        t.Register(PlatformServices.Register);
-
-        // The recorder must refuse the path before startup. Keep its timeline offline without constructing
-        // a startup plan from both the production platform and the fixture's second platform registration.
-        _ = t.Use(FakeStartupOnline.Create(new StartupOnlineSwitch()));
+        using TestLayer platform = TestLookup.BeginReal().Register(PlatformServices.Register);
+        using TestLayer t = QuietStartup.BeforeRecording();
         string output = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
         ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(output);
         string existing = Path.Combine(output, "desktop-recording-existing.mp4");
