@@ -292,6 +292,10 @@ public sealed partial class DesktopGpuTests
         // The platform is registered fresh on this test's layer, so the desktop it runs is this test's.
         using TestLayer t = TestLookup.BeginReal();
         t.Register(PlatformServices.Register);
+
+        // The recorder must refuse the path before startup. Keep its timeline offline without constructing
+        // a startup plan from both the production platform and the fixture's second platform registration.
+        _ = t.Use(FakeStartupOnline.Create(new StartupOnlineSwitch()));
         string output = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
         ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(output);
         string existing = Path.Combine(output, "desktop-recording-existing.mp4");

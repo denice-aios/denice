@@ -141,7 +141,7 @@ internal sealed class MixerCore : IMixer
             Span<float> mixRight = right[..count];
             MixerClaim[] claims = Volatile.Read(ref _claims);
             WarmUp? warmUp = Volatile.Read(ref _warmUp);
-            long cycleFrame = PlaceCycle(hostNanoseconds, frames);
+            long cycleFrame = PlaceCycle(captureNanoseconds, frames) + (warmUp?.HostOffset(hostNanoseconds, captureNanoseconds) ?? 0);
             foreach (MixerClaim claim in claims)
             {
                 if (warmUp is null)
@@ -408,5 +408,13 @@ internal sealed class MixerCore : IMixer
     /// <summary>One attempt's warm-up in the mixer: its browser lead-in and its cue hit.</summary>
     /// <param name="LeadIn">The browser lead-in.</param>
     /// <param name="Hit">The cue hit.</param>
-    private sealed record WarmUp(BrowserLeadIn LeadIn, CueHit Hit);
+    private sealed record WarmUp(BrowserLeadIn LeadIn, CueHit Hit)
+    {
+        private long? _offset;
+
+        // PulseAudio's continuous sample clock can have fallen behind the host while the browser was opening.
+        // Align it once when the plan reaches the render thread. Later bunched callbacks still play consecutive samples.
+        internal long HostOffset(long host, long capture) =>
+            _offset ??= MixerClock.Frame(host) - MixerClock.Frame(capture);
+    }
 }

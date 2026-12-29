@@ -42,26 +42,23 @@ internal static class BootRecording
     private const double RoundedSlack = 0.0005;
 
     /// <summary>
-    /// Gets the earliest time ready can have reached the show on the recording's timeline, from the start's timeline: its
-    /// ready counted from its first frame. The run writes first-frame once the frames thread has presented, captured and
-    /// handed back the first frame, which takes a varying time after the frame clock's zero (0.1 to 0.75 s on the hosted Mac
-    /// runners), so the show's ready on the frame clock is never earlier than this, and may be later.
+    /// The timeline writes ready and thump together when the hit commits. The first frame is logged after it was
+    /// presented, so the elapsed time since that entry is a lower bound on the hit's position in the recording.
     /// </summary>
-    /// <param name="timeline">The start's timeline lines, <c>startup event=&lt;name&gt; ms=&lt;elapsed&gt;</c>.</param>
-    /// <returns>The earliest ready, in seconds of the recording.</returns>
-    internal static double EarliestReadySeconds(IReadOnlyCollection<string> timeline) =>
-        (Moment(timeline, "ready") - Moment(timeline, "first-frame")) / 1000;
+    /// <param name="timeline">The run's recorded startup events.</param>
+    /// <returns>The earliest possible hit in seconds of the recording.</returns>
+    internal static double EarliestReadySeconds(IReadOnlyCollection<string> timeline)
+    {
+        double ready = Moment(timeline, "ready");
+        Assert.Equal(ready, Moment(timeline, "thump"));
+        return (ready - Moment(timeline, "first-frame")) / 1000;
+    }
 
-    /// <summary>
-    /// Gets when the jitter started on the recording's timeline, as the run's frames planned it when ready reached the show
-    /// (the statistics' boot show sentence, on the frame clock the recording follows). Checks ready reached the show no
-    /// earlier than the start's timeline allows, and the jitter lies where the show's own rule puts it after that ready
-    /// (<see cref="BootShow.Ready"/>), within the statistics' rounding.
-    /// </summary>
+    /// <summary>Checks the planned jitter against the committed THUMP and the boot show's loop and lead lengths.</summary>
     /// <param name="statistics">The desktop's last frame statistics.</param>
-    /// <param name="earliestReady">The earliest ready the start's timeline allows (<see cref="EarliestReadySeconds"/>).</param>
+    /// <param name="earliestReady">The earliest possible THUMP in the recording.</param>
     /// <param name="log">Writes the evidence.</param>
-    /// <returns>The jitter's start, in seconds of the recording.</returns>
+    /// <returns>The jitter's start in seconds of the recording.</returns>
     internal static double JitterSeconds(string statistics, double earliestReady, Action<string> log)
     {
         ArgumentNullException.ThrowIfNull(statistics);
@@ -70,8 +67,8 @@ internal static class BootRecording
         Assert.True(show.Success, "The run's statistics do not say when ready reached the boot show: " + statistics);
         double ready = double.Parse(show.Groups["ready"].Value, CultureInfo.InvariantCulture);
         double jitter = double.Parse(show.Groups["jitter"].Value, CultureInfo.InvariantCulture);
-        log(string.Create(CultureInfo.InvariantCulture, $"Boot show ready at {ready:F3} s of the frame clock (the start's timeline allows {earliestReady:F3} s at the earliest); jitter at {jitter:F3} s."));
-        Assert.True(ready >= earliestReady - TimelineSlack, string.Create(CultureInfo.InvariantCulture, $"Ready reached the boot show at {ready:F3} s of the frame clock, before the start's timeline wrote it ({earliestReady:F3} s after its first frame)."));
+        log(string.Create(CultureInfo.InvariantCulture, $"Boot finish planned at {ready:F3} s, jitter at {jitter:F3} s, earliest THUMP at {earliestReady:F3} s."));
+        Assert.True(jitter >= earliestReady - TimelineSlack, string.Create(CultureInfo.InvariantCulture, $"Jitter at {jitter:F3} s precedes the committed THUMP ({earliestReady:F3} s after the first frame)."));
 
         // The show's rule (BootShow.Ready): the jitter leaves the sound its lead after ready, falls on a shared keyframe, and
         // is reached by the mark's loops, each of which may run up to LoopStepsMax steps, so it lies no later than one

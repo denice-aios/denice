@@ -62,6 +62,18 @@ public sealed class MixerWarmUpTests : IDisposable
     }
 
     [Fact]
+    public void AContinuousSampleClockBehindTheHostAtArming_KeepsTheLeadAndHitExactAcrossBunchedCallbacks()
+    {
+        var run = new WarmUpRun(_layer)
+        {
+            CaptureLag = 75_000_000,
+            Stamped = frame => frame == HeardFrom ? -10_000_000 : 0,
+        };
+        HeardExactly(run);
+        run.Reanchors.Should().Be(0);
+    }
+
+    [Fact]
     public void ASilentPage_WithTheNativeMixerPlaying_LosesTheEvidenceAndWithholdsTheHit()
     {
         var run = new WarmUpRun(_layer);
@@ -729,6 +741,8 @@ public sealed class MixerWarmUpTests : IDisposable
         /// <summary>Gets or sets what each cycle's host moment is off by, in nanoseconds, from the cycle's frame (its stamp's jitter).</summary>
         internal Func<long, long> Stamped { get; set; } = static _ => 0;
 
+        internal long CaptureLag { get; init; }
+
         internal LeadSource PageStream(long startFrame, int mutedFromLeadFrame = int.MaxValue, int corruptLeadFrame = -1)
         {
             var page = new LeadSource(startFrame, mutedFromLeadFrame, corruptLeadFrame);
@@ -750,7 +764,10 @@ public sealed class MixerWarmUpTests : IDisposable
             var right = new float[Cycle];
             while (_mixed.Count < endFrame)
             {
-                _mixer.RenderCycle(left, right, MixerClock.Nanoseconds(_mixed.Count) + Stamped(_mixed.Count));
+                long timestamp = MixerClock.Nanoseconds(_mixed.Count);
+                long host = timestamp + Stamped(_mixed.Count);
+                long capture = CaptureLag == 0 ? host : timestamp - CaptureLag;
+                _mixer.RenderCycle(left, right, host, capture, capture);
                 _mixed.AddRange(left);
             }
 

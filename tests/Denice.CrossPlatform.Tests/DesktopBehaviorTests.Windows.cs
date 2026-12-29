@@ -95,6 +95,10 @@ public sealed class DesktopBehaviorTests
         // leaves production's shared services untouched.
         using TestLayer t = TestLookup.BeginReal();
         t.Register(PlatformServices.Register);
+
+        // The recorder must refuse the path before startup. Keep its timeline offline without constructing
+        // a startup plan from both the production platform and the fixture's second platform registration.
+        _ = t.Use(FakeStartupOnline.Create(new StartupOnlineSwitch()));
         string directory = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-windows-recording-");
         try
         {
@@ -109,6 +113,7 @@ public sealed class DesktopBehaviorTests
             Exception? failure = Record.Exception(() => desktop.RunAndShutDown(run => run.Run(session, QuietStartup.Create(clock))));
 
             Assert.NotNull(failure);
+            Assert.IsNotType<ServiceRegistrationException>(failure);
             Assert.Equal("existing recording", ServiceLookup.Get<IFileReader>().ReadAllText(existing));
             Assert.Contains("Rendered 0 frames;", desktop.LastFrameStatistics, StringComparison.Ordinal);
             RecordingAssert.NoError(desktop.LastRecordingError);

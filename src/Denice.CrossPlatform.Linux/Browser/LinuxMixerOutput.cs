@@ -143,7 +143,7 @@ internal sealed class LinuxMixerOutput : IMixerOutput, IPulsePlaybackSource
         _pulseCaptureThrough = _pulseCaptureOrigin + FrameClock.Nanoseconds(_pulseFrames, IMixer.SampleRate);
         Span<float> left = _left.AsSpan(0, chunk);
         Span<float> right = _right.AsSpan(0, chunk);
-        render.RenderCycle(left, right, capture, capture, _pulseCaptureThrough);
+        render.RenderCycle(left, right, host, capture, _pulseCaptureThrough);
         ObservePulseRender?.Invoke(left, right, host);
         for (int frame = 0; frame < chunk; frame++)
         {
