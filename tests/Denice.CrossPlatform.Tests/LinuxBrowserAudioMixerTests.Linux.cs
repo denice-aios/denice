@@ -129,6 +129,29 @@ public sealed class LinuxBrowserAudioMixerTests
         Assert.False(mixer.IsStarted);
     }
 
+    [Theory]
+    [InlineData(240, null)]
+    [InlineData(100, "The ALSA default device took 100 of 240 frames; the rest of the cycle was not played.")]
+    [InlineData(0, "The ALSA default device took 0 of 240 frames; the rest of the cycle was not played.")]
+    [InlineData(-32, "The ALSA default device refused a write (-32).")]
+    public void TheDeviceOutput_CountsAShortZeroOrRefusedWriteAsAnOutputFailure_AndAFullWriteAsNone(long firstWrite, string? failure)
+    {
+        // Full, short, zero and refused first writes: every frame the device did not take is a confirmed output loss for the
+        // mixer output check, recorded once; a full write records nothing.
+        using TestLayer t = Begin().RecordsCallbackFailures();
+        _server.Installed = false;
+        _device.FirstWrite = firstWrite;
+        var mixer = new BrowserMixer();
+
+        mixer.Start(_clock);
+        Assert.True(SpinWait.SpinUntil(() => _device.Writes >= 2, TimeSpan.FromSeconds(10)), "the device took a second write");
+        mixer.Dispose();
+
+        MixerCore core = ServiceLookup.Get<MixerCore>();
+        Assert.Equal(failure is null ? 0 : 1, core.OutputFailures);
+        Assert.Equal(failure, core.OutputFailure);
+    }
+
     [Fact]
     public void Start_WhenTheOutputCannotStart_ThrowsAndReleasesIt()
     {
@@ -361,10 +384,13 @@ public sealed class LinuxBrowserAudioMixerTests
         private static NotSupportedException Unused() => new("The mixer output does not use this PulseAudio call.");
     }
 
-    /// <summary>An ALSA default device that opens, takes 48 kHz float stereo and accepts every write.</summary>
+    /// <summary>An ALSA default device that opens, takes 48 kHz float stereo and accepts every write after the first.</summary>
     private sealed class TestDevice : IAlsaPcm
     {
         private long _writes;
+
+        /// <summary>Gets or sets what the first write returns, frames taken or a negative error; null takes every frame.</summary>
+        internal long? FirstWrite { get; set; }
 
         internal int Opened { get; private set; }
 
@@ -381,11 +407,8 @@ public sealed class LinuxBrowserAudioMixerTests
 
         public int SetParams(Handle pcm, int format, int access, uint channels, uint rate, bool resample, uint latency) => 0;
 
-        public long WriteInterleaved(Handle pcm, ReadOnlySpan<float> interleaved, int channels)
-        {
-            _ = Interlocked.Increment(ref _writes);
-            return interleaved.Length / channels;
-        }
+        public long WriteInterleaved(Handle pcm, ReadOnlySpan<float> interleaved, int channels) =>
+            Interlocked.Increment(ref _writes) == 1 && FirstWrite is { } first ? first : interleaved.Length / channels;
 
         public int Recover(Handle pcm, int failure) => 0;
 

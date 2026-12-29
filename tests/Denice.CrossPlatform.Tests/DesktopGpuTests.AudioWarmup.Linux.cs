@@ -190,28 +190,25 @@ public sealed partial class DesktopGpuTests
     /// The start's timeline with the prepared scenario's preparation started once, as the screen's page is ready: the
     /// original point during boot, on the page the script then runs on, before the boot show's thump starts the script.
     /// </summary>
-    private sealed class PreparedAtReady(IStartupTimeline timeline, Action prepare) : IStartupTimeline
+    private sealed class PreparedAtReady : IStartupTimeline
     {
-        private int _prepared;
+        private readonly IStartupTimeline _timeline;
 
-        public void FirstFrame() => timeline.FirstFrame();
-
-        public void Ready()
+        public PreparedAtReady(IStartupTimeline timeline, Action prepare)
         {
-            timeline.Ready();
-            if (Interlocked.Exchange(ref _prepared, 1) == 0)
-            {
-                prepare();
-            }
+            _timeline = timeline;
+            ServiceLookup.Get<IStartupOnline>().WhenOnline(_ => prepare());
         }
 
-        public void FellBack() => timeline.FellBack();
+        public long? OnlineAtNanoseconds => _timeline.OnlineAtNanoseconds;
 
-        public void Failed() => timeline.Failed();
+        public void FirstFrame() => _timeline.FirstFrame();
 
-        public void Thump() => timeline.Thump();
+        public void FellBack() => _timeline.FellBack();
 
-        public void ShowFinished() => timeline.ShowFinished();
+        public void Failed() => _timeline.Failed();
+
+        public void ShowFinished() => _timeline.ShowFinished();
     }
 
     /// <summary>

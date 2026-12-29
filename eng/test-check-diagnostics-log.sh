@@ -48,7 +48,11 @@ DENICE interface: http://127.0.0.1:49581/
 status part=webengine.graphics state=up reason="gpu process 31215 drawing the page for 1 s" ms=9274
 probe page timer=3 raf=41 browser-ms=5817
 probe page probe script run browser-ms=6143
+startup owner lead status=Proven received=109440 first-stream=100 first-frame=2000 heard-from=2000 misaligned-by=0 cycle-frames=0 reanchors=0 largest-drift=0 ms=9700
+startup owner waiting="online" ms=9753
 startup event=ready ms=9754
+startup event=thump ms=9754
+startup owner online attempt=1 boundary-frame=111440 boundary-ns=2321666666 transition-ms=9754 animation-turn-shown=true animation-behind-ms=8.3 animation-allowed-ms=33.3 animation-longest-gap-ms=50.0 lead-received=109440 lead-status=Proven run=00000000-0000-0000-0000-000000000001 evidence="webengine.graphics: gpu process 31215 after 0 loss(es); webserver.application: server revision 1 with a ready address; webengine.page: page revision 1; browser audio: lead stream 100 heard from frame 2000, 109440 frames; mixer output: 812 cycles rendered, no output failure since the mixer started" ms=9755
 probe page timer=1 raf=0 browser-ms=8211
 probe page timer=2 raf=0 browser-ms=8212
 probe page timer=3 raf=4 browser-ms=9248
@@ -133,7 +137,11 @@ status part=webengine.graphics state=up reason="gpu process 31215 drawing the pa
 page check state=asked ms=9275
 page check state=answered pointer=960,540 ms=9310
 status part=webengine.page state=up reason="page revision 1 loaded, connected, drawing and answering" ms=9311
+startup owner lead status=Proven received=109440 first-stream=100 first-frame=2000 heard-from=2000 misaligned-by=0 cycle-frames=0 reanchors=0 largest-drift=0 ms=9700
+startup owner waiting="online" ms=9753
 startup event=ready ms=9754
+startup event=thump ms=9754
+startup owner online attempt=1 boundary-frame=111440 boundary-ns=2321666666 transition-ms=9754 animation-turn-shown=true animation-behind-ms=8.3 animation-allowed-ms=33.3 animation-longest-gap-ms=50.0 lead-received=109440 lead-status=Proven run=00000000-0000-0000-0000-000000000001 evidence="webengine.graphics: gpu process 31215 after 0 loss(es); webserver.application: server revision 1 with a ready address; webengine.page: page revision 1; browser audio: lead stream 100 heard from frame 2000, 109440 frames; mixer output: 812 cycles rendered, no output failure since the mixer started" ms=9755
 startup event=show-finished ms=14926
 status part=webengine.graphics state=down reason="gpu process 31215 exited" ms=18840
 orb state=degraded ms=18930
@@ -247,6 +255,44 @@ expect fail "a service kept undisposed at shutdown fails" "1 service(s) kept und
 expect fail "a disposal over 1000 ms fails" "disposing the services at shutdown took 1001 ms, over 1000 ms" \
   "$(broken slow-shutdown 's/duration-ms=4$/duration-ms=1001/')"
 expect pass "a disposal of exactly 1000 ms passes" "" "$(broken edge-shutdown 's/duration-ms=4$/duration-ms=1000/')"
+
+# The start's own proof, which a log from before the start had an owner lacks.
+expect fail "a log with no owner lines, as an older Alpha's or pull request's, fails" \
+  "the start owner went online 0 time(s), not exactly once" "$(broken no-owner '/^startup owner /d')"
+expect fail "a start that went online twice fails" "the start owner went online 2 time(s), not exactly once" \
+  "$(broken two-onlines '/^startup owner online /p')"
+expect fail "a start online with its lead not proven fails" "the start went online with its lead Arriving, not Proven" \
+  "$(broken lead-arriving 's/lead-status=Proven/lead-status=Arriving/')"
+expect fail "a start online with no proven lead before it fails" "the start went online with no proven lead before it" \
+  "$(broken no-proven '/^startup owner lead status=Proven /d')"
+expect fail "a misaligned lead fails" "the proven lead was misaligned by 3 frames, not 0" \
+  "$(broken misaligned 's/misaligned-by=0/misaligned-by=3/')"
+expect fail "a boundary not the lead's length after it was heard fails" \
+  "the boundary frame 111441 is 109441 frames after the lead was heard from (2000), not the 109440 frames it received" \
+  "$(broken boundary-off 's/boundary-frame=111440/boundary-frame=111441/')"
+expect fail "a lead that received fewer frames than its length fails" \
+  "the boundary frame 111440 is 109440 frames after the lead was heard from (2000), not the 109439 frames it received" \
+  "$(broken short-lead 's/lead-received=109440/lead-received=109439/')"
+expect fail "an online line naming no evidence fails" "the start went online naming no evidence" \
+  "$(broken no-evidence 's/ run=.* ms=9755$/ ms=9755/')"
+expect fail "an online line naming no mixer output evidence fails" "the start went online naming no mixer output evidence" \
+  "$(broken no-mixer 's/; mixer output: [^"]*"/"/')"
+expect fail "an online line with a step's evidence unproven fails" "the start went online with a step's evidence unproven" \
+  "$(broken unproven 's/webengine.page: page revision 1/webengine.page: unproven/')"
+expect fail "a ready away from the transition's moment fails" "the start was ready at 9756 ms, not at its transition (9754 ms)" \
+  "$(broken late-ready 's/^startup event=ready ms=9754$/startup event=ready ms=9756/')"
+expect fail "a thump away from the transition's moment fails" "the start thumped at 9760 ms, not at its transition (9754 ms)" \
+  "$(broken late-thump 's/^startup event=thump ms=9754$/startup event=thump ms=9760/')"
+expect fail "a run with no thump fails" "the start thumped 0 time(s), not exactly once" \
+  "$(broken no-thump '/^startup event=thump /d')"
+expect fail "an online line naming no transition moment fails" "the start went online naming no transition moment" \
+  "$(broken no-transition 's/ transition-ms=9754//')"
+expect fail "an online line without the coin's turn shown finished fails" "the start went online without its final animation's turn shown finished" \
+  "$(broken no-turn 's/ animation-turn-shown=true//')"
+expect fail "an online line naming no final animation fails" "the start went online naming no final animation" \
+  "$(broken no-animation 's/ animation-behind-ms=8.3//')"
+expect fail "an ended attempt fails" "the start owner ended 1 attempt(s)" \
+  "$(broken ended 's/^startup owner waiting="online" ms=9753$/startup owner attempt=1 state=lost cause=timeout step="browser audio" lead=unplanned ms=9753/')"
 
 # The part is data.
 sed -e 's/webengine\.graphics/audio.output/g' "$work/one-crash.log" > "$work/other-part.log"

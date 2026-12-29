@@ -74,7 +74,7 @@ internal sealed class MacMixerOutput : IMixerOutput, IAudioRenderTarget
         {
             ServiceLookup.Get<CoreAudioCycle>().Render(render, time, left, right);
         }
-        catch (Exception error) when (render.Failures.Record(CallbackSites.MixerRender, error))
+        catch (Exception error) when (render.RecordFailure(CallbackSites.MixerRender, error))
         {
             // Recorded for the main thread: a managed exception must not cross the Core Audio render callback.
         }

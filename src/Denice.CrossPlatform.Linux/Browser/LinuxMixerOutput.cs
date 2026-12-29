@@ -111,7 +111,7 @@ internal sealed class LinuxMixerOutput : IMixerOutput, IPulsePlaybackSource
     {
         // A write request's failure, on the libpulse mainloop thread: recorded for the main thread on the registered mixer
         // core's recorder, which BrowserMixer hands to Open as the render.
-        return ServiceLookup.Get<IMixer>().Failures.Record(CallbackSites.MixerRender, failure);
+        return ServiceLookup.Get<IMixer>().RecordFailure(CallbackSites.MixerRender, failure);
     }
 
     /// <inheritdoc />

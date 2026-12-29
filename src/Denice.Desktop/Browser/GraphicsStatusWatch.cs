@@ -46,6 +46,10 @@ internal sealed class GraphicsStatusWatch
     private PageKey? _checked;
     private Action? _cancelCheck;
     private Task? _checkAnswered;
+    private long? _freshFor;
+    private int _freshFrom;
+    private int _freshPaints;
+    private long? _freshSince;
 
     /// <summary>One pump: takes the page's answers, asks its next frame, and reports Up once its frames have flowed.</summary>
     /// <param name="state">The browser's state.</param>
@@ -69,11 +73,15 @@ internal sealed class GraphicsStatusWatch
         Follow(PageKey.Of(state, browser));
         TakeAnswers(state, browser, pointer, now);
         ReportPage(state);
-        bool graphicsAsk = !_up && Watch(state, browser, reporter.Current, now);
+
+        // The process is read once a pass: one announced later in the pass is the next pass's, after its loss is seen.
+        int process = reporter.Current;
+        bool graphicsAsk = !_up && Watch(state, browser, process, now);
+        bool freshAsk = _up && Freshen(state, browser, reporter, process, now);
         bool graphicsOk = _up || reporter.Announcements == 0;
         TakeCheck(now);
         bool pageAsk = PursuePage(browser, graphicsOk, now);
-        if ((graphicsAsk || pageAsk) && browser is not null && (_question == _answered || ServiceLookup.Get<TimeProvider>().GetElapsedTime(_askedAt, now) > Gap))
+        if ((graphicsAsk || pageAsk || freshAsk) && browser is not null && (_question == _answered || ServiceLookup.Get<TimeProvider>().GetElapsedTime(_askedAt, now) > Gap))
         {
             _question++;
             _askedAt = now;
@@ -152,6 +160,7 @@ internal sealed class GraphicsStatusWatch
         if (_since is { } since && clock.GetElapsedTime(since, _lastAnswer) >= Flowing && state.Paints > _paintsAtProcess)
         {
             _up = true;
+            ServiceLookup.Get<GraphicsProcessReporter>().Drew(process, now);
             ServiceLookup.Get<IStatus>().Report(IStatus.WebEngineGraphics, PartState.Up, string.Create(CultureInfo.InvariantCulture, $"gpu process {process} drawing the page for {Flowing.TotalSeconds:0} s"));
             if (_recovering)
             {
@@ -159,6 +168,42 @@ internal sealed class GraphicsStatusWatch
                 StartCheck(browser);
             }
 
+            return false;
+        }
+
+        return true;
+    }
+
+    // While Up and a fresh drawing is wanted (a new attempt of the start), the page's frames are asked again: once frames
+    // asked after the want have flowed for Flowing, with a picture from the current process since, the drawing is reported
+    // afresh. Nothing is forced down for it; a gap over Gap starts its window again.
+    private bool Freshen(BrowserState state, BrowserHandle? browser, GraphicsProcessReporter reporter, int process, long now)
+    {
+        if (reporter.FreshWantedAfter is not { } after || browser is null || process == 0)
+        {
+            _freshFor = null;
+            return false;
+        }
+
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        if (_freshFor != after)
+        {
+            _freshFor = after;
+            _freshFrom = _question;
+            _freshPaints = state.Paints;
+            _freshSince = null;
+        }
+
+        if (_freshSince is not null && clock.GetElapsedTime(_lastAnswer, now) > Gap)
+        {
+            _freshSince = null;
+            _freshFrom = _question;
+        }
+
+        if (_freshSince is { } since && clock.GetElapsedTime(since, _lastAnswer) >= Flowing && state.Paints > _freshPaints)
+        {
+            reporter.Drew(process, now);
+            _freshFor = null;
             return false;
         }
 
@@ -179,6 +224,13 @@ internal sealed class GraphicsStatusWatch
         string revision = string.Create(CultureInfo.InvariantCulture, $"page revision {_page.Revision}");
         if (ServiceLookup.Get<ApplicationPageWatch>().IsReady)
         {
+            // A ready page is checked again where it stands when a fresh observation of it is wanted (a new attempt of the
+            // start); its readiness then carries the later check's moment.
+            if (browser is not null && graphicsOk && _checkAnswered is null && ServiceLookup.Get<ApplicationPageWatch>().FreshWanted)
+            {
+                StartCheck(browser);
+            }
+
             return false;
         }
 
@@ -279,6 +331,11 @@ internal sealed class GraphicsStatusWatch
 
         _answered = number;
         _since ??= now;
+        if (_freshFor is not null && number > _freshFrom)
+        {
+            _freshSince ??= now;
+        }
+
         if (number > _pageFrom)
         {
             _pageSince ??= now;

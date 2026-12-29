@@ -144,8 +144,9 @@ internal sealed class ApplicationPageFollower
         {
             _awaitingLoad = false;
             _pageRetry = FirstPageRetry;
+
+            // A loaded page is progress only: the start ends at the one transition to Online (StartupOwner), never here.
             FirstApplicationReady ??= now;
-            startup.Ready();
             return;
         }
 

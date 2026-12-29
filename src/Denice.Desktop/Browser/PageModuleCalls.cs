@@ -3,7 +3,9 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
+using Denice.Desktop.Startup;
 
 namespace Denice.Desktop.Browser;
 
@@ -26,6 +28,7 @@ internal sealed class PageModuleCalls
     private readonly Queue<PageCall> _asked = new();
     private readonly List<PageCall> _live = [];
     private readonly HashSet<Guid> _executions = [];
+    private readonly HashSet<Guid> _released = [];
 
     // The browser's thread's own: the calls submitted, by their callback identifier, and the page they went to.
     private readonly Dictionary<int, PageCall> _submitted = [];
@@ -77,6 +80,9 @@ internal sealed class PageModuleCalls
         List<PageCall> waiting;
         lock (_gate)
         {
+            // Released for good: a call of this execution asked later, even one that passed its cancellation check before
+            // this release took the lock, is refused, so a released execution is never reopened in the page.
+            _ = _released.Add(execution);
             if (!_executions.Remove(execution))
             {
                 return;
@@ -147,6 +153,11 @@ internal sealed class PageModuleCalls
         }
 
         Forget(call);
+        if (call.Operation is PageOperation.LeadPrepare or PageOperation.LeadStart)
+        {
+            LeadAnswered(call.Operation == PageOperation.LeadPrepare ? "prepare" : "start", success, json);
+        }
+
         if (!ReferenceEquals(state.Browser, _observed) || state.Documents != _documents || call.Page != _page)
         {
             call.Fail("The page was replaced before it answered.");
@@ -160,6 +171,28 @@ internal sealed class PageModuleCalls
         }
 
         call.Answer(answer!);
+    }
+
+    // The startup lead's timing on the run's clock. Only numbers the module itself measured are written, never the page's text.
+    private static void LeadAnswered(string step, bool success, string json)
+    {
+        double? received = null;
+        double? started = null;
+        try
+        {
+            JsonNode? value = JsonNode.Parse(json)?["result"]?["value"];
+            received = value?["receivedMs"] is JsonValue r && r.TryGetValue(out double receivedMs) ? receivedMs : null;
+            string done = string.Equals(step, "prepare", StringComparison.Ordinal) ? "preparedMs" : "startedMs";
+            started = value?[done] is JsonValue s && s.TryGetValue(out double doneMs) ? doneMs : null;
+        }
+        catch (JsonException)
+        {
+            // An answer that is not JSON has no timing; Answered refuses it with its own reason.
+            received = null;
+        }
+
+        string preparation = received is { } from && started is { } to ? (to - from).ToString("F1", CultureInfo.InvariantCulture) : "none";
+        PageLeadIn.Line($"{step}-answered success={(success ? "true" : "false")} page-ms={preparation}");
     }
 
     // Why an answer does not count, or null with the module's answer: DevTools' error, the expression's exception, or an
@@ -218,6 +251,11 @@ internal sealed class PageModuleCalls
 
         lock (_gate)
         {
+            if (_released.Contains(call.Execution))
+            {
+                return Task.FromException<PageAnswer>(new InvalidOperationException("The execution was released; it never calls the page again."));
+            }
+
             _ = _executions.Add(call.Execution);
             _live.Add(call);
             _asked.Enqueue(call);
@@ -288,7 +326,17 @@ internal sealed class PageModuleCalls
         }
 
         call.Submitted(_page, ApplicationPageRevision.In(state.Requested));
+        if (operation is PageOperation.LeadPrepare or PageOperation.LeadStart)
+        {
+            PageLeadIn.Line(operation == PageOperation.LeadPrepare ? "prepare-submitting" : "start-submitting");
+        }
+
         int id = view.Evaluate(_observed!, PageModule.Expression(operation, call.Arguments!));
+        if (operation is PageOperation.LeadPrepare or PageOperation.LeadStart)
+        {
+            PageLeadIn.Line(operation == PageOperation.LeadPrepare ? "prepare-submitted" : "start-submitted");
+        }
+
         if (id == 0)
         {
             call.Fail("DevTools did not accept the call (submission identifier 0).");

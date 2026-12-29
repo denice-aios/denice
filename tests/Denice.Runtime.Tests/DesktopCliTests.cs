@@ -97,7 +97,7 @@ public sealed class DesktopCliTests
         IPlatformDesktop desktop = FakeDesktop.Create(0, null, during: (_, _) => opened = true);
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
         t.Use(console.Console);
-        t.Use(desktop);
+        FakeDesktop.Install(t, desktop);
 
         int exit = await new Program(["gui", "--run.duration", seconds]).Run();
 
@@ -238,7 +238,7 @@ public sealed class DesktopCliTests
             home: home,
             variables: new Dictionary<string, string>(StringComparer.Ordinal) { ["LOCALAPPDATA"] = home }));
         t.Use(console.Console);
-        t.Use(desktop);
+        FakeDesktop.Install(t, desktop);
         return t;
     }
 
@@ -251,7 +251,7 @@ public sealed class DesktopCliTests
             home: home,
             variables: new Dictionary<string, string>(StringComparer.Ordinal) { ["LOCALAPPDATA"] = home }));
         t.Use(console.Console);
-        t.Use(desktop);
+        FakeDesktop.Install(t, desktop);
         t.Settings(s => s.Override(RunSettings.RecordingOutputPath, record ? "capture.mp4" : null));
 
         return await new Program(["gui"]).Run().ConfigureAwait(false);

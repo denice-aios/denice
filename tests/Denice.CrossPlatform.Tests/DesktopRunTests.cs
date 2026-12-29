@@ -11,6 +11,7 @@ using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
 using Denice.Desktop.Settings;
+using Denice.Desktop.Startup;
 using Denice.Engine;
 using Denice.Scripting;
 using Denice.Settings;
@@ -35,13 +36,22 @@ public sealed class DesktopRunTests : IDisposable
     private const string Recording = "out.mp4";
     private const nint PageTexture = 0x1000;
     private const nint PopupTexture = 0x2000;
+
+    // The loss in the cancellation test comes after the finish is planned and before the hit, which lands at the latest at
+    // the show's latest jitter for a start proven at once.
+    private const double LossAt = 3.0;
+    private const double TheShowsLatestJitter = 7.0;
     private static readonly Uri StartupPage = new("data:text/html,startup");
     private readonly PacingClock _clock = new();
     private readonly IApplicationSession _session = FixedApplicationSession.Create(StartupPage);
     private readonly List<string> _startupLines = [];
-    private readonly IStartupTimeline _startup;
+    private readonly long _zero;
+    private IStartupTimeline? _timeline;
 
-    public DesktopRunTests() => _startup = new StartupTimeline(_clock.GetTimestamp(), _startupLines.Add, () => { });
+    public DesktopRunTests() => _zero = _clock.GetTimestamp();
+
+    // Made in the run's layer, on first use, so it follows that layer's transition to Online.
+    private IStartupTimeline TheStartup => _timeline ??= new StartupTimeline(_zero, _startupLines.Add, () => { });
 
     public void Dispose() => _clock.Dispose();
 
@@ -83,13 +93,13 @@ public sealed class DesktopRunTests : IDisposable
         CloseWindowAfter(host, TimeSpan.FromMilliseconds(50));
         _ = host.Layer.Settings(s => s.Run(Recording));
 
-        int exit = host.Desktop.Run(_session, _startup);
+        int exit = host.Desktop.Run(_session, TheStartup);
 
         exit.Should().Be(0);
         host.Events.Should().ContainInOrder("browser close", "encoder finish");
         host.Events.Should().NotContain(["browser shutdown", "speech stop", "audio release", "end drawing", "window close"], "CEF shuts down, and the desktop is released, only once the run's results are written");
         host.Encoder.Closes.Should().Be(1, "the recording is finished and released before CEF shuts down");
-        Action again = () => host.Desktop.Run(_session, _startup);
+        Action again = () => host.Desktop.Run(_session, TheStartup);
         again.Should().Throw<InvalidOperationException>().WithMessage("A prior desktop run has not finished shutdown*", "a run that was not shut down keeps its window");
 
         host.Desktop.Shutdown().Should().Be(0);
@@ -105,7 +115,7 @@ public sealed class DesktopRunTests : IDisposable
         using var host = FakeDesktopHost.Begin(_clock);
         CloseWindowAfter(host, TimeSpan.FromMilliseconds(50));
         _ = host.Layer.Settings(s => s.Run(Recording));
-        int exit = host.Desktop.Run(_session, _startup);
+        int exit = host.Desktop.Run(_session, TheStartup);
         exit.Should().Be(0);
         int written = host.Encoder.AacInput.Writes.Count;
         host.Encoder.AacInput.Ended.Should().BeTrue("the recording finished once the page had closed");
@@ -602,18 +612,358 @@ public sealed class DesktopRunTests : IDisposable
     {
         using var host = FakeDesktopHost.Begin(_clock);
         host.Script.Ready = true;
+        FakeDesktopHost.ReportPartsUp();
         host.Window.OnPump = _ => Frames(host).OnAcceleratedFrame(new FakeFrame(PageTexture), CefColorType.Bgra8888, 1024, 768, 0, 0, 0, 0, popup: false);
         CloseWindowAfter(host, TimeSpan.FromSeconds(8));
 
         int exit = Run(host, recordingPath: null);
 
         exit.Should().Be(0);
-        _startupLines.Should().Contain(line => line.StartsWith("startup event=ready ms=", StringComparison.Ordinal), "the page was ready, so the show could play its jitter");
+        _startupLines.Should().Contain(line => line.StartsWith("startup event=ready ms=", StringComparison.Ordinal), "every step was proven and the boundary committed, so the show could play its jitter");
         _startupLines.Where(line => line.StartsWith("startup event=show-finished", StringComparison.Ordinal)).Should().ContainSingle("the run reports the show's end once, though it renders frames long after it");
         _startupLines.Where(line => line.StartsWith("startup event=thump", StringComparison.Ordinal)).Should().ContainSingle("the run reports the thump once, the moment a diagnostics run starts from");
         _startupLines.FindIndex(line => line.StartsWith("startup event=thump", StringComparison.Ordinal))
             .Should().BeLessThan(_startupLines.FindIndex(line => line.StartsWith("startup event=show-finished", StringComparison.Ordinal)), "the jitter starts before the show ends");
-        host.Sounds.Should().ContainSingle("the show's sound plays once").Which.Should().BeSameAs(HostSound.Inviting);
+        host.Sounds.Should().ContainSingle("the page's lead and the committed hit meet at their planned frames as the show's sound, once").Which.Should().BeSameAs(HostSound.Inviting);
+        host.LeadPage.Calls.Should().Equal(["prepare", "start", "release"], "the page prepares the lead once and starts it once, and its execution is released only when the run ends");
+    }
+
+    [Fact]
+    public void APageThatHasLoadedButIsNotProvenReady_NeverReleasesTheThumpOrItsCue()
+    {
+        // #335, the failed Apple Silicon Alpha of December 28: the page loaded at 9.654 s and the start was declared complete,
+        // the THUMP followed at 12.147 s, and the page first answered its pointer check at 16.451 s. Here the page loads and
+        // nothing proves it ready: no graphics Up, no answered page check, no server, no browser audio.
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.Script.Ready = true;
+        host.Window.OnPump = _ => Frames(host).OnAcceleratedFrame(new FakeFrame(PageTexture), CefColorType.Bgra8888, 1024, 768, 0, 0, 0, 0, popup: false);
+        CloseWindowAfter(host, TimeSpan.FromSeconds(8));
+
+        _ = Run(host, recordingPath: null);
+
+        _startupLines.Should().NotContain(line => line.StartsWith("startup event=thump", StringComparison.Ordinal), "a loaded page is a progress observation, never proof that the start is complete");
+        host.Sounds.Should().BeEmpty("the cue's hit is withheld until every required result is proven, and the lead-in is never the host's to play");
+    }
+
+    [Theory]
+    [InlineData((int)FakeLeadInPage.Playing.Silent, 0)]
+    [InlineData((int)FakeLeadInPage.Playing.Interrupted, 0)]
+    [InlineData((int)FakeLeadInPage.Playing.Exactly, 24_000)]
+    public void ABrowserLeadThatIsSilentInterruptedOrLate_WithTheHostOutputHealthy_NeverGoesOnline(int plays, int lateFrames)
+    {
+        // Every step but the browser's audio is proven and the mixer runs: only the page's lead fails, muted, cut off partway,
+        // or half a second later than its bound allows.
+        using var host = ProvenRun((FakeLeadInPage.Playing)plays, lateFrames, mixerRuns: true);
+
+        _startupLines.Should().NotContain(line => line.StartsWith("startup event=thump", StringComparison.Ordinal) || line.StartsWith("startup event=ready", StringComparison.Ordinal), "the warm-up was never proven, so the start never ends");
+        host.Window.Presented.Should().OnlyContain(presented => presented.Look.Jitter == 0, "no thump is shown for a start that did not commit");
+        host.LeadPage.Calls.Should().Equal(["prepare", "start", "release"], "the page is asked once, and the lost attempt releases it");
+        host.SilentFrom(TheShowsLatestJitter).Should().BeTrue("no hit, and nothing of the lead, is heard after the attempt was lost");
+    }
+
+    [Fact]
+    public void APageThatNeverPreparesTheLead_IsNeverAskedToStartIt_AndTheStartNeverEnds()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.Script.Ready = true;
+        host.LeadPage.Answers = false;
+        FakeDesktopHost.ReportPartsUp();
+        host.Window.OnPump = _ => Frames(host).OnAcceleratedFrame(new FakeFrame(PageTexture), CefColorType.Bgra8888, 1024, 768, 0, 0, 0, 0, popup: false);
+        CloseWindowAfter(host, TimeSpan.FromSeconds(8));
+
+        _ = Run(host, recordingPath: null);
+
+        host.LeadPage.Calls.Should().Equal(["prepare", "release"], "nothing is planned or started before the page has prepared the lead");
+        _startupLines.Should().NotContain(line => line.StartsWith("startup event=thump", StringComparison.Ordinal));
+        host.Window.Presented.Should().OnlyContain(presented => presented.Look.Jitter == 0);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AStartGoingOnline_HasItsFinalAnimationOnScreenAtTheDecision_AndOneMomentForReadyTheThumpAndItsEvent(bool reducedMotion)
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.Motion.On = reducedMotion;
+        host.Script.Ready = true;
+        FakeDesktopHost.ReportPartsUp();
+        host.Window.OnPump = _ => Frames(host).OnAcceleratedFrame(new FakeFrame(PageTexture), CefColorType.Bgra8888, 1024, 768, 0, 0, 0, 0, popup: false);
+        CloseWindowAfter(host, TimeSpan.FromSeconds(9));
+
+        _ = Run(host, recordingPath: null);
+
+        string online = OwnerLines(host).Should().ContainSingle(line => line.StartsWith("startup owner online attempt=1 ", StringComparison.Ordinal)).Subject;
+        OwnerNumber(online, "animation-behind-ms").Should().BeLessThanOrEqualTo(OwnerNumber(online, "animation-allowed-ms"), "the frames drawn reach the decision");
+        long transition = (long)OwnerNumber(online, "transition-ms");
+        _startupLines.Should().ContainSingle(line => line.StartsWith("startup event=ready ", StringComparison.Ordinal)).Which.Should().Be($"startup event=ready ms={transition}");
+        _startupLines.Should().ContainSingle(line => line.StartsWith("startup event=thump ", StringComparison.Ordinal)).Which.Should().Be($"startup event=thump ms={transition}");
+    }
+
+    [Fact]
+    public void FramesStalledFromTheFinishsPlanThroughTheHitsCycle_RefuseTheBoundary_NamingTheFinalAnimation_AndTheStartStaysOffline()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.Script.Ready = true;
+        FakeDesktopHost.ReportPartsUp();
+        host.Window.OnPump = _ =>
+        {
+            Frames(host).OnAcceleratedFrame(new FakeFrame(PageTexture), CefColorType.Bgra8888, 1024, 768, 0, 0, 0, 0, popup: false);
+
+            // The frames thread stops drawing once the finish is planned; the mixer goes on to the hit's cycle.
+            host.FrameRunner.Held |= host.Console.Output.Contains("startup owner finish state=planned", StringComparison.Ordinal);
+        };
+        CloseWindowAfter(host, TimeSpan.FromSeconds(9));
+
+        _ = Run(host, recordingPath: null);
+
+        string[] owner = OwnerLines(host);
+        string end = owner.Should().ContainSingle(line => line.Contains(" cause=", StringComparison.Ordinal)).Subject;
+        end.Should().StartWith("startup owner attempt=1 state=refused cause=animation-unfinished turn-shown=false behind-ms=", "no frame on screen showed the coin's turn finished, nor any frame near the decision");
+        end.Should().Contain(" step=\"the final animation\" lead=Proven ");
+        owner.Should().NotContain(line => line.StartsWith("startup owner online ", StringComparison.Ordinal));
+        _startupLines.Should().NotContain(line => line.StartsWith("startup event=ready", StringComparison.Ordinal) || line.StartsWith("startup event=thump", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AStallInTheFinishThatEndsBeforeTheDecision_IsMeasuredInTheOnlineEvent_AndDoesNotRefuseIt()
+    {
+        // The decision reads the frames on screen at its moment; a stall already over is reported, as a gap, not refused.
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.Script.Ready = true;
+        FakeDesktopHost.ReportPartsUp();
+        long? stalledAt = null;
+        host.Window.OnPump = _ =>
+        {
+            Frames(host).OnAcceleratedFrame(new FakeFrame(PageTexture), CefColorType.Bgra8888, 1024, 768, 0, 0, 0, 0, popup: false);
+            if (stalledAt is null && host.Console.Output.Contains("startup owner finish state=planned", StringComparison.Ordinal))
+            {
+                stalledAt = _clock.GetTimestamp();
+            }
+
+            host.FrameRunner.Held = stalledAt is { } at && _clock.GetElapsedTime(at) < TimeSpan.FromMilliseconds(300);
+        };
+        CloseWindowAfter(host, TimeSpan.FromSeconds(9));
+
+        _ = Run(host, recordingPath: null);
+
+        string online = OwnerLines(host).Should().ContainSingle(line => line.StartsWith("startup owner online attempt=1 ", StringComparison.Ordinal)).Subject;
+        OwnerNumber(online, "animation-longest-gap-ms").Should().BeGreaterThanOrEqualTo(300);
+    }
+
+    [Fact]
+    public void TheRunEndingBetweenTheHitsCommitAndTheLoopsNextPass_StillPublishesTheOneTransition_AtItsOwnMoment()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.Script.Ready = true;
+        FakeDesktopHost.ReportPartsUp();
+        host.Window.OnPump = _ => Frames(host).OnAcceleratedFrame(new FakeFrame(PageTexture), CefColorType.Bgra8888, 1024, 768, 0, 0, 0, 0, popup: false);
+
+        // The window closes in the pass whose browser pump rendered the hit's cycle: the loop breaks before the owner's tick.
+        bool committed = false;
+        Action render = host.Script.OnPump!;
+        host.Script.OnPump = () =>
+        {
+            render();
+            committed |= ServiceLookup.Get<StartupOwner>().Committed;
+        };
+        long started = _clock.GetTimestamp();
+        host.Window.OpenWhen = () => !committed && _clock.GetElapsedTime(started) < TimeSpan.FromSeconds(9);
+
+        _ = Run(host, recordingPath: null);
+
+        committed.Should().BeTrue();
+        string online = OwnerLines(host).Should().ContainSingle(line => line.StartsWith("startup owner online attempt=1 ", StringComparison.Ordinal), "the committed transition is still published, once").Subject;
+        long transition = (long)OwnerNumber(online, "transition-ms");
+        _startupLines.Should().Contain($"startup event=ready ms={transition}").And.Contain($"startup event=thump ms={transition}");
+    }
+
+    [Theory]
+    [InlineData("healthy")]
+    [InlineData("early")]
+    [InlineData("late")]
+    [InlineData("other-failure-first-then-late")]
+    public void AnOutputFailureBeforeTheTransition_LosesTheMixerOutputStep_AndNoOnlineThumpOrDiagnosticsStartFollows(string output)
+    {
+        // "early": the output device is lost before the start runs, before its steps begin. "late": a render failure once
+        // the finish is planned, after the step was proven and before the hit's boundary. "healthy": no output failure.
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.Script.Ready = true;
+        FakeDesktopHost.ReportPartsUp();
+        host.Window.OnPump = _ => Frames(host).OnAcceleratedFrame(new FakeFrame(PageTexture), CefColorType.Bgra8888, 1024, 768, 0, 0, 0, 0, popup: false);
+        int diagnosticsStarts = 0;
+        _timeline = new StartupTimeline(_zero, _startupLines.Add, () => { }, () => diagnosticsStarts++);
+        if (string.Equals(output, "early", StringComparison.Ordinal))
+        {
+            _ = ServiceLookup.Get<MixerCore>().RecordFailure(CallbackSites.MixerRender, new AudioDeviceException("The output device was lost."));
+        }
+
+        bool failed = false;
+        Action? pump = host.Script.OnPump;
+        host.Script.OnPump = () =>
+        {
+            pump?.Invoke();
+            if (!string.Equals(output, "healthy", StringComparison.Ordinal) && !string.Equals(output, "early", StringComparison.Ordinal) && !failed && OwnerLines(host).Any(line => line.StartsWith("startup owner finish state=planned", StringComparison.Ordinal)))
+            {
+                // "other-failure-first-then-late": a failure that is not the output's is the shared record's first, as a
+                // recording drop would be, before the output's own failure.
+                failed = true;
+                if (string.Equals(output, "other-failure-first-then-late", StringComparison.Ordinal))
+                {
+                    _ = ServiceLookup.Get<MixerCore>().RecordFailure(CallbackSites.Redirection, new RedirectionException("A browser stream failed."));
+                }
+
+                _ = ServiceLookup.Get<MixerCore>().RecordFailure(CallbackSites.MixerRender, new InvalidOperationException("The render failed."));
+            }
+        };
+        CloseWindowAfter(host, TimeSpan.FromSeconds(12));
+
+        _ = Run(host, recordingPath: null);
+
+        string[] owner = OwnerLines(host);
+        if (string.Equals(output, "healthy", StringComparison.Ordinal))
+        {
+            string online = owner.Should().ContainSingle(line => line.StartsWith("startup owner online ", StringComparison.Ordinal)).Subject;
+            online.Should().Contain("mixer output: ").And.Contain(" cycles rendered, no output failure since the mixer started");
+            _startupLines.Should().ContainSingle(line => line.StartsWith("startup event=thump", StringComparison.Ordinal), "one THUMP");
+            diagnosticsStarts.Should().Be(1);
+            return;
+        }
+
+        // Lost before the boundary, the attempt ends lost; lost inside the boundary's decision, the boundary is refused.
+        string end = string.Equals(output, "early", StringComparison.Ordinal)
+            ? "startup owner attempt=1 state=lost cause=lost-step step=\"mixer output\""
+            : "startup owner attempt=1 state=refused cause=unproven-step step=\"mixer output\"";
+        EndedOfflineNaming(host, end, diagnosticsStarts);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ALeadPageCallThatFails_LosesBrowserAudioByName_AndNoOnlineThumpOrDiagnosticsStartFollows(bool startFails)
+    {
+        // The page refuses its prepare call, or, with the lead prepared and planned, its start call: the page call's failure
+        // is the browser audio step's loss.
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.Script.Ready = true;
+        host.LeadPage.PrepareFails = !startFails;
+        host.LeadPage.StartFails = startFails;
+        FakeDesktopHost.ReportPartsUp();
+        host.Window.OnPump = _ => Frames(host).OnAcceleratedFrame(new FakeFrame(PageTexture), CefColorType.Bgra8888, 1024, 768, 0, 0, 0, 0, popup: false);
+        int diagnosticsStarts = 0;
+        _timeline = new StartupTimeline(_zero, _startupLines.Add, () => { }, () => diagnosticsStarts++);
+        CloseWindowAfter(host, TimeSpan.FromSeconds(9));
+
+        _ = Run(host, recordingPath: null);
+
+        EndedOfflineNaming(host, "startup owner attempt=1 state=lost cause=lost-step step=\"browser audio\" lead=", diagnosticsStarts);
+        string[] calls = startFails ? ["prepare", "start", "release"] : ["prepare", "release"];
+        host.LeadPage.Calls.Should().Equal(calls);
+    }
+
+    [Fact]
+    public void AStartStillWaitingWhenItsLimitPasses_EndsOnceNamingTheCheckItLacked_AndStaysOffline()
+    {
+        // A limit injected for the test: production fixes none.
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.StartupLimit = TimeSpan.FromSeconds(2);
+        host.Script.Ready = true;
+        host.LeadPage.Answers = false;
+        FakeDesktopHost.ReportPartsUp();
+        host.Window.OnPump = _ => Frames(host).OnAcceleratedFrame(new FakeFrame(PageTexture), CefColorType.Bgra8888, 1024, 768, 0, 0, 0, 0, popup: false);
+        CloseWindowAfter(host, TimeSpan.FromSeconds(8));
+
+        _ = Run(host, recordingPath: null);
+
+        string[] owner = OwnerLines(host);
+        string[] ends = [.. owner.Where(line => line.Contains(" state=", StringComparison.Ordinal) && line.Contains(" cause=", StringComparison.Ordinal))];
+        ends.Should().ContainSingle("the attempt ends once");
+        ends[0].Should().StartWith("startup owner attempt=1 state=lost cause=timeout step=\"browser audio\" lead=unplanned ms=", "the end names the check the start still lacked");
+        OwnerMilliseconds(ends[0]).Should().BeGreaterThanOrEqualTo(2000, "the limit counts from the attempt's begin, which is on or after the run clock's zero");
+        owner.Should().NotContain(line => line.StartsWith("startup owner online ", StringComparison.Ordinal), "a start that timed out stays offline");
+        _startupLines.Should().NotContain(line => line.StartsWith("startup event=thump", StringComparison.Ordinal));
+        host.LeadPage.Calls.Should().Equal(["prepare", "release"], "the timed-out attempt released the page's lead");
+        host.Window.Presented.Should().OnlyContain(presented => presented.Look.Jitter == 0);
+    }
+
+    [Fact]
+    public void AStartCommittedBeforeItsLimit_StaysOnline_AndTheLimitPassingLaterEndsNothing()
+    {
+        // A limit injected for the test: production fixes none. It passes after the commit, while the run goes on.
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.StartupLimit = TimeSpan.FromSeconds(7.5);
+        host.Script.Ready = true;
+        FakeDesktopHost.ReportPartsUp();
+        host.Window.OnPump = _ => Frames(host).OnAcceleratedFrame(new FakeFrame(PageTexture), CefColorType.Bgra8888, 1024, 768, 0, 0, 0, 0, popup: false);
+        CloseWindowAfter(host, TimeSpan.FromSeconds(9));
+
+        _ = Run(host, recordingPath: null);
+
+        string[] owner = OwnerLines(host);
+        string online = owner.Should().ContainSingle(line => line.StartsWith("startup owner online attempt=1 ", StringComparison.Ordinal)).Subject;
+        OwnerMilliseconds(online).Should().BeLessThan(7500, "the start committed before its limit");
+        owner.Should().NotContain(line => line.Contains(" cause=", StringComparison.Ordinal), "nothing ends a committed start");
+        _startupLines.Should().Contain(line => line.StartsWith("startup event=thump", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AStartLimitOfZeroOrLess_IsRefused()
+    {
+        foreach (TimeSpan limit in new[] { TimeSpan.Zero, TimeSpan.FromSeconds(-1) })
+        {
+            using TestLayer layer = TestLookup.Begin(Unfaked.Fail).Shared(_ => new StartupOwner(limit));
+            Action make = () => ServiceLookup.Get<StartupOwner>();
+            make.Should().Throw<Exception>().Where(error => error is ArgumentOutOfRangeException || error.InnerException is ArgumentOutOfRangeException, "a limit must be greater than zero");
+        }
+    }
+
+    [Fact]
+    public void AMixerThatNeverRuns_NeverCommits_SoNoThumpJitterOrDiagnosticsStart()
+    {
+        // The frames reach the jitter's moment with no audio cycle ever deciding it: the jitter only reads the decision.
+        using var host = ProvenRun(FakeLeadInPage.Playing.Exactly, 0, mixerRuns: false);
+
+        _startupLines.Should().NotContain(line => line.StartsWith("startup event=thump", StringComparison.Ordinal));
+        host.Window.Presented.Should().OnlyContain(presented => presented.Look.Jitter == 0, "the frames never commit the start themselves");
+    }
+
+    [Fact]
+    public void AStatusPartGoingDownAfterItsProof_BeforeTheHit_DoesNotHoldTheStart_OneThumpFollows()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.Script.Ready = true;
+        FakeDesktopHost.ReportPartsUp();
+        long started = _clock.GetTimestamp();
+        bool down = false;
+        host.Window.OnPump = _ =>
+        {
+            Frames(host).OnAcceleratedFrame(new FakeFrame(PageTexture), CefColorType.Bgra8888, 1024, 768, 0, 0, 0, 0, popup: false);
+            if (!down && _clock.GetElapsedTime(started) >= TimeSpan.FromSeconds(LossAt))
+            {
+                down = true;
+                ServiceLookup.Get<IStatus>().Report(IStatus.WebEnginePage, PartState.Down, "the renderer exited");
+            }
+        };
+        CloseWindowAfter(host, TimeSpan.FromSeconds(8));
+
+        _ = Run(host, recordingPath: null);
+
+        // The page proved ready for this start before its Down: the Down is the page status's to degrade and recover.
+        _startupLines.Should().ContainSingle(line => line.StartsWith("startup event=thump", StringComparison.Ordinal), "a later Down alone never holds the transition");
+        OwnerLines(host).Should().ContainSingle(line => line.StartsWith("startup owner online ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void TheBootShowNeverHandsTheMixerTheStaticAndHum_TheyMustComeFromThePage()
+    {
+        // #335: Lead-in 50's static and hum exist to prove the browser's audio path, so the application page plays them through
+        // Web Audio; the host may only ever play the hit, from the cue on, and only once the transition is committed.
+        using var host = FakeDesktopHost.Begin(_clock);
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        frames.Start(encoders: null);
+
+        _ = frames.PlanFinish(3, static () => true);
+
+        host.Sounds.Should().BeEmpty("planning the finish plays nothing: a host sound with a lead before its cue would substitute for the browser's static and hum");
     }
 
     [Fact]
@@ -998,6 +1348,34 @@ public sealed class DesktopRunTests : IDisposable
 
     private static IPlatformBrowserFrameSink Frames(FakeDesktopHost host) => host.FrameSink;
 
+    private static string[] OwnerLines(FakeDesktopHost host) =>
+        [.. host.Console.Output.Split('\n').Where(line => line.StartsWith("startup owner ", StringComparison.Ordinal))];
+
+    private static double OwnerNumber(string line, string name)
+    {
+        int at = line.IndexOf(" " + name + "=", StringComparison.Ordinal);
+        at.Should().BeGreaterThan(0, $"the line names {name}");
+        string rest = line[(at + name.Length + 2)..];
+        return double.Parse(rest[..rest.IndexOf(' ', StringComparison.Ordinal)], CultureInfo.InvariantCulture);
+    }
+
+    private static long OwnerMilliseconds(string line) =>
+        long.Parse(line[(line.LastIndexOf(" ms=", StringComparison.Ordinal) + 4)..], CultureInfo.InvariantCulture);
+
+    private FakeDesktopHost ProvenRun(FakeLeadInPage.Playing plays, int lateFrames, bool mixerRuns)
+    {
+        var host = FakeDesktopHost.Begin(_clock);
+        host.Script.Ready = true;
+        host.LeadPage.Plays = plays;
+        host.LeadPage.LateFrames = lateFrames;
+        host.MixerRuns = mixerRuns;
+        FakeDesktopHost.ReportPartsUp();
+        host.Window.OnPump = _ => Frames(host).OnAcceleratedFrame(new FakeFrame(PageTexture), CefColorType.Bgra8888, 1024, 768, 0, 0, 0, 0, popup: false);
+        CloseWindowAfter(host, TimeSpan.FromSeconds(8));
+        _ = Run(host, recordingPath: null);
+        return host;
+    }
+
     private void CloseWindowAfter(FakeDesktopHost host, TimeSpan open)
     {
         long started = _clock.GetTimestamp();
@@ -1007,6 +1385,19 @@ public sealed class DesktopRunTests : IDisposable
     private int Run(FakeDesktopHost host, string? recordingPath)
     {
         _ = host.Layer.Settings(s => s.Run(recordingPath));
-        return host.Desktop.RunAndShutDown(desktop => desktop.Run(_session, _startup));
+        return host.Desktop.RunAndShutDown(desktop => desktop.Run(_session, TheStartup));
+    }
+
+    // The start ended once, offline, naming the step in its end line: no online line, no ready or thump marker, no diagnostics
+    // start and no online frame.
+    private void EndedOfflineNaming(FakeDesktopHost host, string endStart, int diagnosticsStarts)
+    {
+        string[] owner = OwnerLines(host);
+        string end = owner.Should().ContainSingle(line => line.Contains(" cause=", StringComparison.Ordinal), "the attempt ends once").Subject;
+        end.Should().StartWith(endStart, "the end names the step that was lost");
+        owner.Should().NotContain(line => line.StartsWith("startup owner online ", StringComparison.Ordinal));
+        _startupLines.Should().NotContain(line => line.StartsWith("startup event=ready", StringComparison.Ordinal) || line.StartsWith("startup event=thump", StringComparison.Ordinal));
+        diagnosticsStarts.Should().Be(0, "the diagnostics run starts only from the thump");
+        host.Window.Presented.Should().OnlyContain(presented => presented.Look.Jitter == 0, "no online frame is drawn");
     }
 }

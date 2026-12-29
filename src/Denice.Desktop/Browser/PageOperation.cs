@@ -22,4 +22,13 @@ internal enum PageOperation
 
     /// <summary>Stops the execution's sources and closes its contexts.</summary>
     Release,
+
+    /// <summary>
+    /// Prepares the startup warm-up's lead from the samples the host gives: decodes them and loads them on a fresh, running
+    /// 48 kHz context, whose output stream opens now, so starting it costs nothing more.
+    /// </summary>
+    LeadPrepare,
+
+    /// <summary>Starts the prepared lead once, at once.</summary>
+    LeadStart,
 }

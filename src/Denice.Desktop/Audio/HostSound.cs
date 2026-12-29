@@ -40,6 +40,12 @@ internal sealed class HostSound
     /// <summary>Gets the left channel.</summary>
     internal ReadOnlySpan<float> Left => _left;
 
+    /// <summary>Gets the left channel before the cue: the lead, which the page plays.</summary>
+    internal ReadOnlySpan<float> LeadLeft => _left.AsSpan(0, CueFrame);
+
+    /// <summary>Gets the right channel before the cue.</summary>
+    internal ReadOnlySpan<float> LeadRight => _right.AsSpan(0, CueFrame);
+
     /// <summary>Gets the right channel.</summary>
     internal ReadOnlySpan<float> Right => _right;
 
@@ -110,6 +116,10 @@ internal sealed class HostSound
 
         return new HostSound(left, right, cue);
     }
+
+    /// <summary>Gets the sound from its cue on, lining up on its first frame: the hit, the only part the host plays.</summary>
+    /// <returns>The hit.</returns>
+    internal HostSound FromCue() => new(_left[CueFrame..], _right[CueFrame..], 0);
 
     private static bool Tag(ReadOnlySpan<byte> bytes, int offset, ReadOnlySpan<byte> tag) =>
         offset + 4 <= bytes.Length && bytes.Slice(offset, 4).SequenceEqual(tag);

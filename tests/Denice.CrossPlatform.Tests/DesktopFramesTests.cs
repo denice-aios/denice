@@ -3,6 +3,7 @@
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
+using Denice.Desktop.Startup;
 using FluentAssertions;
 using SkiaSharp;
 using Xilium.CefGlue;
@@ -171,6 +172,53 @@ public sealed class DesktopFramesTests : IDisposable
         statistics.Describe(null).Should().Contain(
             "then posted work + waiting for the next frame): 0.034-0.351 s 317 ms = 0 + 300 to screen + 0 + 0 + 17; ",
             "the longest interval comes first, and its time is the earlier frame's present followed by the wait for the next slot");
+    }
+
+    [Fact]
+    public void FreshFramesBeforeTheCoinsTurnEnds_ShowNoFinishedTurn_UntilAFrameOnScreenLaysItOut()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        frames.Start(encoders: null);
+        NextSlot(frames);
+        FinishPlan plan = frames.PlanFinish(frames.Seconds, static () => false) ?? throw new InvalidOperationException("The finish was not planned.");
+        IFinalAnimation animation = frames.FinalAnimation(plan);
+        double turnEnds = plan.JitterAt - BootShow.CoinStillSeconds;
+        while (frames.Seconds + 0.017 < turnEnds)
+        {
+            NextSlot(frames);
+        }
+
+        animation.BehindNanoseconds.Should().BeLessThanOrEqualTo(animation.AllowedBehindNanoseconds, "every slot is drawn on screen");
+        animation.TurnShown.Should().BeFalse("no frame has yet laid out the coin's turn finished");
+        frames.FinalAnimation(plan with { JitterAt = plan.JitterAt + 1 }).TurnShown.Should().BeFalse();
+
+        NextSlot(frames);
+        NextSlot(frames);
+
+        animation.TurnShown.Should().BeTrue("a frame on screen laid out the turn finished");
+        frames.FinalAnimation(plan with { JitterAt = plan.JitterAt + 1 }).TurnShown.Should().BeFalse("only its own plan's turn counts");
+    }
+
+    [Fact]
+    public void FramesDrawnOffScreenThroughTheCoinsTurnEnd_ShowNoFinishedTurn()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        frames.Start(encoders: null);
+        NextSlot(frames);
+        FinishPlan plan = frames.PlanFinish(frames.Seconds, static () => false) ?? throw new InvalidOperationException("The finish was not planned.");
+        IFinalAnimation animation = frames.FinalAnimation(plan);
+        host.Window.HoldGpu = true;
+
+        while (frames.Seconds < plan.JitterAt)
+        {
+            NextSlot(frames);
+        }
+
+        host.Window.Presented[^1].ToScreen.Should().BeFalse("the held-back GPU keeps every later slot off the screen");
+        animation.TurnShown.Should().BeFalse("slots drawn but never submitted to the screen show nothing");
+        animation.BehindNanoseconds.Should().BeGreaterThan(animation.AllowedBehindNanoseconds);
     }
 
     private static void Import(DesktopFrames frames, SKRect visible) =>

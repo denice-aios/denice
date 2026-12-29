@@ -26,6 +26,8 @@ internal static class PageModule
         [PageOperation.Close] = "close",
         [PageOperation.Arm] = "arm",
         [PageOperation.Release] = "release",
+        [PageOperation.LeadPrepare] = "leadPrepare",
+        [PageOperation.LeadStart] = "leadStart",
     };
 
     /// <summary>Gets the module's source.</summary>

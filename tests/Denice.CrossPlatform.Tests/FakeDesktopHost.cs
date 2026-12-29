@@ -8,6 +8,7 @@ using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
+using Denice.Desktop.Startup;
 using Denice.Engine;
 using Denice.TestHelpers;
 using SkiaSharp;
@@ -26,17 +27,21 @@ internal sealed class FakeDesktopHost : IDisposable
 {
     private const long NanosecondsPerSecond = 1_000_000_000;
     private const int DrainLimitSeconds = 60;
+    private const int Cycle = 480;
     private readonly TestLayer _layer;
     private readonly TimeProvider _clock;
     private readonly List<Heard> _heard = [];
+    private readonly List<float> _mixed = [];
     private readonly InlineFrameRunner _frames;
     private readonly LoggedOutput _output;
+    private long? _firstMixed;
 
     private FakeDesktopHost(TimeProvider clock)
     {
         _clock = clock;
         ThreadWait = new ClockThreadWait(clock);
         Script.Events = Events;
+        Script.OnPump = RenderToNow;
         Encoder.Events = Events;
         Window = new FakeDesktopWindow(Events);
         _frames = new InlineFrameRunner(Window);
@@ -63,8 +68,16 @@ internal sealed class FakeDesktopHost : IDisposable
             .Use<IDisplayThreadPriority>(Priority)
             .Use(Script.Browser())
             .Shared(_ => new ApplicationPageWatch())
+            .Shared(_ => new DesktopRunSession())
             .Use<IPageSpeech>(new LoggedSpeech(Events))
             .Use<IMixerOutput>(_output)
+            .Use<ILeadInPage>(LeadPage)
+            .Use(FixedGuidFactory.Create())
+            .Add<IStartupStep>(new StatusStep(IStatus.WebEngineGraphics))
+            .Add<IStartupStep>(new StatusStep(IStatus.WebServerApplication))
+            .Add<IStartupStep>(new StatusStep(IStatus.WebEnginePage))
+            .Add<IStartupStep>(new BrowserAudioStep())
+            .Add<IStartupStep>(new MixerOutputStep())
             .Use<IReduceMotionSetting>(Motion)
             .Use(ThreadsOnlyMachine.Create(new MachineFact<int>(4)))
             .Shared(_ => new MotionPreference())
@@ -75,6 +88,8 @@ internal sealed class FakeDesktopHost : IDisposable
             .Shared<IMixer>(l => l.Get<MixerCore>())
             .Shared(_ => new BrowserMixer())
             .Shared<IRunControl>(_ => new RunControl())
+            .Shared<StartupOwner>(_ => new StartupOwner(StartupLimit))
+            .Shared<IStartupOnline>(_ => new StartupOnline())
             .Use(Desktop)
             .Use(FrameSink)
             .Use(AudioSink);
@@ -104,6 +119,17 @@ internal sealed class FakeDesktopHost : IDisposable
     internal StatusLog Status { get; } = new();
 
     internal DesktopBrowserScript Script { get; } = new();
+
+    /// <summary>Gets the application page as it plays the start's warm-up lead in the browser.</summary>
+    internal FakeLeadInPage LeadPage { get; } = new();
+
+    /// <summary>Gets or sets a value indicating whether the audio output renders the mixer while the run goes on; off, no cycle runs.</summary>
+    internal bool MixerRuns { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets the time limit the run's start owner is made with, before the run begins; null, as in production, for none.
+    /// </summary>
+    internal TimeSpan? StartupLimit { get; set; }
 
     /// <summary>Gets the OS's Reduce Motion setting the run reads: off unless a test turns it on.</summary>
     internal FakeReduceMotionSetting Motion { get; } = new();
@@ -153,6 +179,18 @@ internal sealed class FakeDesktopHost : IDisposable
     }
 
     /// <summary>
+    /// Reports every status part Up, as the web engine's graphics, the application server and the page each report once they
+    /// work, so the start's steps other than the browser's audio are proven.
+    /// </summary>
+    internal static void ReportPartsUp()
+    {
+        foreach (string part in IStatus.Parts)
+        {
+            ServiceLookup.Get<IStatus>().Report(part, PartState.Up, "up in the test");
+        }
+    }
+
+    /// <summary>
     /// Begins a test's fake host: its layer is current for the rest of the test's flow, which disposes it. Its browser
     /// closes one pump after a close is requested.
     /// </summary>
@@ -163,6 +201,25 @@ internal sealed class FakeDesktopHost : IDisposable
         var host = new FakeDesktopHost(clock);
         host.Script.ClosesAfterPumps = 1;
         return host;
+    }
+
+    /// <summary>
+    /// Renders the mixer on, as <see cref="Sounds"/> does, until no host sound or warm-up hit is left, and says whether every
+    /// frame it mixed from a moment on is silent: nothing of a cancelled or failed start is heard after it, delayed or live.
+    /// </summary>
+    /// <param name="seconds">The moment, in seconds on the run's clock from the first mixed frame.</param>
+    /// <returns>Whether the mix is silent from then on.</returns>
+    internal bool SilentFrom(double seconds)
+    {
+        MixerCore mixer = ServiceLookup.Get<MixerCore>();
+        long first = _firstMixed ??= FrameClock.Nanoseconds(_clock.GetTimestamp());
+        while (!mixer.HostSoundsPlayed && _mixed.Count < MixerCore.SampleRate * DrainLimitSeconds)
+        {
+            RenderCycle(mixer, first);
+        }
+
+        int from = (int)Math.Min(_mixed.Count, seconds * MixerCore.SampleRate);
+        return CollectionsMarshal.AsSpan(_mixed)[from..].IndexOfAnyExcept(0f) < 0;
     }
 
     /// <summary>
@@ -186,34 +243,59 @@ internal sealed class FakeDesktopHost : IDisposable
         && candidate.Left.SequenceEqual(CollectionsMarshal.AsSpan(mixed).Slice(start, candidate.Frames));
 
     /// <summary>
-    /// Renders the mixer's cycles on the run's clock from now, as an output does, until no host sound is left to mix, and
-    /// adds each whole sound its mixed samples are, in order, with the moment its first frame played. No browser stream is
-    /// registered, so every mixed sample is a host sound's; the silence between them is the time before each one's moment.
+    /// Renders the mixer's cycles on the run's clock up to one cycle past now, as an output renders ahead of what it plays:
+    /// the browser's pump calls it on each pass of the run's loop, so its streams and the warm-up are mixed as time passes.
+    /// </summary>
+    private void RenderToNow()
+    {
+        if (!MixerRuns)
+        {
+            return;
+        }
+
+        long now = FrameClock.Nanoseconds(_clock.GetTimestamp());
+        long first = _firstMixed ??= now;
+        while (first + (_mixed.Count * NanosecondsPerSecond / MixerCore.SampleRate) <= now + (Cycle * NanosecondsPerSecond / MixerCore.SampleRate))
+        {
+            RenderCycle(ServiceLookup.Get<MixerCore>(), first);
+        }
+    }
+
+    private void RenderCycle(MixerCore mixer, long first)
+    {
+        var left = new float[Cycle];
+        var right = new float[Cycle];
+        mixer.RenderCycle(left, right, first + (_mixed.Count * NanosecondsPerSecond / MixerCore.SampleRate));
+        _mixed.AddRange(left);
+    }
+
+    /// <summary>
+    /// Renders the mixer's cycles on the run's clock on from what was rendered, as an output does, until no host sound and no
+    /// warm-up hit is left to mix, and adds each whole known sound its mixed samples are, in order, with the moment its first
+    /// frame played. Every sounding sample must belong to a known sound: Lead-in 50 is known whole, so the page's lead and
+    /// the hit after its cue are heard as it exactly when they meet at their planned frames.
     /// </summary>
     private void Drain(MixerCore mixer)
     {
         HostSound[] known = [HostSound.Inviting];
-        var left = new float[MixerCore.MaximumCycleFrames];
-        var right = new float[MixerCore.MaximumCycleFrames];
-        var mixed = new List<float>();
-        long first = FrameClock.Nanoseconds(_clock.GetTimestamp());
+        long first = _firstMixed ??= FrameClock.Nanoseconds(_clock.GetTimestamp());
         while (!mixer.HostSoundsPlayed)
         {
-            if (mixed.Count > MixerCore.SampleRate * DrainLimitSeconds)
+            if (_mixed.Count > MixerCore.SampleRate * DrainLimitSeconds)
             {
                 throw new InvalidOperationException($"The mixer's host sounds were not all played within {DrainLimitSeconds} s of the run's clock.");
             }
 
-            mixer.RenderCycle(left, right, first + (mixed.Count * NanosecondsPerSecond / MixerCore.SampleRate));
-            mixed.AddRange(left);
+            RenderCycle(mixer, first);
         }
 
+        _heard.Clear();
         int offset = 0;
         int sounding;
-        while ((sounding = CollectionsMarshal.AsSpan(mixed)[offset..].IndexOfAnyExcept(0f)) >= 0)
+        while ((sounding = CollectionsMarshal.AsSpan(_mixed)[offset..].IndexOfAnyExcept(0f)) >= 0)
         {
             int at = offset + sounding;
-            HostSound sound = Array.Find(known, candidate => Matches(mixed, candidate, at - candidate.Left.IndexOfAnyExcept(0f), offset))
+            HostSound sound = Array.Find(known, candidate => Matches(_mixed, candidate, at - candidate.Left.IndexOfAnyExcept(0f), offset))
                 ?? throw new InvalidOperationException($"The mixer played sound from frame {at} that is not a known host sound.");
             int start = at - sound.Left.IndexOfAnyExcept(0f);
             _heard.Add(new Heard(sound, first + (start * NanosecondsPerSecond / MixerCore.SampleRate)));

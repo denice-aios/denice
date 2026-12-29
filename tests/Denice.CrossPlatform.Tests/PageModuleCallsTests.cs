@@ -209,6 +209,22 @@ public sealed class PageModuleCallsTests
     }
 
     [Fact]
+    public async Task AReleasedExecution_IsNeverReopened_ACallAskedAfterItsReleaseIsRefusedAndNeverReachesThePage()
+    {
+        using TestLayer t = Begin();
+        Show(7);
+        ServiceLookup.Get<PageModuleCalls>().Release(Execution);
+        Pump();
+        int before = _view.Evaluations.Count;
+
+        Task<PageAnswer> late = ServiceLookup.Get<PageModuleCalls>().CallAsync(Execution, PageOperation.LeadPrepare, [], CancellationToken.None);
+        Pump();
+
+        (await FluentActions.Awaiting(() => late).Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Be("The execution was released; it never calls the page again.");
+        _view.Evaluations.Should().HaveCount(before, "nothing of a released execution is evaluated in the page again");
+    }
+
+    [Fact]
     public async Task ClosingTheBrowser_FailsEveryRequest_AndClosesTheObserver()
     {
         using TestLayer t = Begin();
