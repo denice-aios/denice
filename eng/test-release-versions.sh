@@ -413,46 +413,28 @@ gated pull_request refs/pull/16/merge working "$b" "$work/dev-pr.json" "$work/no
   || fail "a pull request to working reached the registry"
 [ ! -e "$work/dev-pr.json" ] || fail "a pull request to working wrote a version file"
 # The PR, its working queue and the permanent working push can all save version-<same sha>.
-# Exercise the real lookup with the queue file first and the permanent version last.
+# The real lookup must avoid the artifact store entirely, regardless of arrival order.
 yq -r '.runs.steps[] | select(.id == "find") | .run' "$here/../.github/actions/ci-version-file/action.yml" > "$work/find.sh"
 mkdir -p "$work/find/bin"
 cat > "$work/find/bin/gh" <<'GH'
 #!/usr/bin/env bash
 set -eu
 case "$*" in
-  *actions/artifacts*) jq -nc --argjson count "$COUNT" '[{artifacts:[range(1;$count+1) | {expired:false,created_at:.,workflow_run:{id:.,head_repository_id:1}}]}]' ;;
-  *actions/runs/*)
-    event=push branch=working sha=$PR_HEAD
-    case "$2" in
-      */1) event=merge_group ;;
-      */2) event=pull_request ;;
-      */3) sha=wrong ;;
-      */4) branch=feature ;;
-    esac
-    jq -nc --arg path "$WORKFLOW" --arg event "$event" --arg sha "$sha" --arg branch "$branch" \
-      '{path:$path,event:$event,head_sha:$sha,head_branch:$branch}' ;;
+  *actions/artifacts*|'run download '*) echo "unexpected artifact lookup" >&2; exit 1 ;;
   *tags\?*|*releases\?*) echo '[[]]' ;;
-  'run download '*)
-    dest="${!#}"
-    mkdir -p "$dest"
-    jq -nc --argjson id "$3" --arg hash "${PR_HEAD:0:7}" '{major_minor:"0.2",height:(if $id==5 then 42 else 41 end),hash:$hash}' > "$dest/version.json" ;;
   *) exit 2 ;;
 esac
 GH
 chmod +x "$work/find/bin/gh"
-find_promotion() {
-  env PATH="$work/find/bin:$PATH" COUNT="$1" WORKFLOW=.github/workflows/ci.yml REGISTRY="$registry" REPOSITORY=example/product \
-    REPOSITORY_ID=1 PR_HEAD="$b" BEFORE="" GITHUB_EVENT_NAME=pull_request VERSION_PREFIX=version- DENICE_RELEASE_BRANCH=fast \
-    RUNNER_TEMP="$work/find" GITHUB_OUTPUT="$work/find/output" GITHUB_STEP_SUMMARY="$work/find/summary" bash "$work/find.sh"
-}
 found_file="$work/find/ci-version-file/version.json"
-find_promotion 5 || fail "promotion file lookup"
-[ "$(jq .height "$found_file")" = 42 ] || fail "promotion used a temporary version"
-find_promotion 4 || fail "lookup without a working push"
-[ ! -e "$found_file" ] || fail "promotion kept a temporary version"
-gated pull_request refs/pull/16/merge fast "$b" "$found_file" > /dev/null || fail "registry recovery"
-[ "$(jq .height "$found_file")" = 42 ] || fail "registry recovery used a temporary version"
-ok "promotion ignores temporary versions before and after the working push saves its file"
+for target in fast dev main; do
+  env PATH="$work/find/bin:$PATH" WORKFLOW=.github/workflows/ci.yml REGISTRY="$registry" REPOSITORY=example/product \
+    REPOSITORY_ID=1 PR_HEAD="$b" BEFORE="" GITHUB_EVENT_NAME=pull_request VERSION_PREFIX=version- DENICE_RELEASE_BRANCH="$target" \
+    RUNNER_TEMP="$work/find" GITHUB_OUTPUT="$work/find/output" GITHUB_STEP_SUMMARY="$work/find/summary" bash "$work/find.sh" \
+    || fail "promotion to $target tried to read saved artifacts"
+  [ ! -e "$found_file" ] || fail "promotion copied a saved artifact"
+done
+ok "registered promotions never look up version artifacts"
 # Promotion pull requests and queues aimed at fast, dev and main with the head's version file expired: the step reads
 # the existing assignment back, without writing to the registry, and compute builds under it with both full commit ids.
 for case in "fast $fast" "dev $dev" "main $dev"; do
@@ -475,9 +457,15 @@ for case in "fast $fast" "dev $dev" "main $dev"; do
     [ "$(value patch "$out")" = 42 ] && [ "$(value hash "$out")" = "${b:0:7}" ] || fail "the $event build's number: $out"
     [ "$(value tested "$out")" = "$merged" ] || fail "the $event build's tested commit: $out"
   done
-  # A version file that is there is used as it is: the registry is not contacted (here it is unreachable).
-  gated pull_request refs/pull/16/merge "$target" "$b" "$work/gated-$target-pull_request.json" "$work/no-registry.git" > /dev/null 2>&1 \
-    || fail "a pull request aimed at $target with its version file contacted the registry"
+  # A saved file cannot substitute for registry verification, even if it happens to be correct.
+  for event in pull_request merge_group; do
+    file="$work/gated-$target-$event.json"
+    head=$b
+    if [ "$event" = merge_group ]; then head=$merged; fi
+    refused "a $event with a file but no registry" 1 gated "$event" refs/heads/test "$target" "$head" "$file" "$work/no-registry.git"
+    jq '.height = 41' "$file" > "$file.stale"
+    refused "a $event with a stale file" 1 gated "$event" refs/heads/test "$target" "$head" "$file.stale"
+  done
 done
 # A head with no assignment still fails, and its build is refused with no version file: a promotion never computes a
 # new number.
@@ -1112,7 +1100,7 @@ ok "working advances to 0.10, which follows 0.9.52 as a number, and a lower vers
 
 # The trusted job (release-number.yml, its workflow_run step), run as the workflow runs it from working's checkout, with
 # GitHub's evidence (eng/work/validate.py arrival, tested with a fake API in eng/work/test_validate.py) answered by a
-# stand-in that logs its arguments: a verified promotion and a synchronization are green and write nothing; a promotion
+# stand-in that logs its arguments: a verified promotion writes a receipt and a synchronization writes nothing; a promotion
 # that fails source, and an urgent fix without its proof, are red and write nothing; a verified urgent fix on main takes
 # the next number of main's series (0.9: 53, from the same counter, though working is on 0.10).
 yq -r '.jobs.assign.steps[] | select(.name | test("^Verify the push")) | .run' "$numbering" > "$work/trusted.sh"
@@ -1128,7 +1116,13 @@ trusted() { # trusted <branch> <commit> <evidence exit code>
 }
 out=$(trusted fast "$fast4" 0) || fail "a verified promotion turned the trusted job red"
 grep -qx -- "arrival --branch fast --sha $fast4 --kind promotion" "$work/arrival.log" \
-  && grep -q "is a promotion of 0.10.0: it takes no number here" <<< "$out" || fail "the promotion's no-op: $out $(cat "$work/arrival.log")"
+  && grep -q "is a promotion of 0.10.0: it takes no number here" <<< "$out" || fail "the promotion: $out $(cat "$work/arrival.log")"
+record_at "promotions/fast/$fast4.json" | jq -e --arg sha "$fast4" --arg source "$w4" \
+  '.commit == $sha and .integration == $source and .branch == "fast" and .run == "7003" and .attempt == "1"' > /dev/null \
+  || fail "the promotion did not record its merge and original assignment"
+receipt_tip=$(head_of)
+trusted fast "$fast4" 0 > /dev/null || fail "retrying the promotion"
+[ "$(head_of)" = "$receipt_tip" ] || fail "a retry changed the registry"
 out=$(trusted dev "$q1" 0) || fail "a synchronization turned the trusted job red"
 grep -q -- "--kind sync" "$work/arrival.log" && grep -q "is a sync of 0.9.51: it takes no number here" <<< "$out" \
   || fail "the synchronization's no-op: $out"
@@ -1143,7 +1137,7 @@ grep -q -- "--kind urgent-fix" "$work/arrival.log" || fail "the urgent fix was n
 trusted main "$urgent2" 0 > /dev/null || fail "a verified urgent fix was not numbered"
 [ "$(record_at assignments/0.9/53.json | jq -c '[.commit, .kind]')" = "[\"$urgent2\",\"emergency\"]" ] \
   || fail "the urgent fix after the minor advance did not take 0.9.53"
-ok "the trusted job: promotions and synchronizations are verified no-ops, a verified urgent fix takes 0.9.53, anything unproven fails"
+ok "the trusted job: only promotions have receipts, no allocation for a synchronization, a verified urgent fix takes 0.9.53, anything unproven fails"
 
 # A promotion that fails source fails for every reason, with urgent fixes' records in the registry, and never waits for
 # or becomes an emergency: another source branch, more than one carrying integration, a changed record, an unreachable
