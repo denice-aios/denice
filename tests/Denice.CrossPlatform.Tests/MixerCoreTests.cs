@@ -22,6 +22,22 @@ public sealed class MixerCoreTests
     private const int Frames = 256;
 
     [Fact]
+    public void BufferedOutput_RendersMissedCyclesOnlyThroughTheBufferDuration()
+    {
+        using var output = new FakeMixerOutput(bufferedTime: TimeSpan.FromMilliseconds(20));
+        TimeSpan due = output.Period;
+        Assert.Equal(1L, output.NextCycle(1, due + TimeSpan.FromMilliseconds(5)));
+        Assert.Equal(1L, output.NextCycle(1, due + TimeSpan.FromMilliseconds(20)));
+        Assert.Equal(0L, output.SkippedCycles);
+
+        // Check the actual delay before rounding it down to a whole number of cycles.
+        Assert.Equal(5L, output.NextCycle(1, due + TimeSpan.FromMilliseconds(20) + TimeSpan.FromTicks(1)));
+        Assert.Equal(4L, output.SkippedCycles);
+        Assert.Equal(6L, output.NextCycle(1, due + TimeSpan.FromMilliseconds(25)));
+        Assert.Equal(9L, output.SkippedCycles);
+    }
+
+    [Fact]
     public void RenderCycle_SumsSourcesAndSpeechAtUnityAndQueuesTheSameBlockForTheSink()
     {
         using TestLayer layer = Begin(new FakeTimeProvider());
