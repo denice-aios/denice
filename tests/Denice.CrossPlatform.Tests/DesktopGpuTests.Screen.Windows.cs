@@ -69,7 +69,9 @@ public sealed partial class DesktopGpuTests
 
         // The fixture child measures real time on the real clock; the browser's audio goes to the fixture's mixer output.
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
-        using var speakers = new FakeMixerOutput();
+
+        // Model the shared WASAPI buffer requested by RenderEndpoint. A longer stall still drops cycles.
+        using var speakers = new FakeMixerOutput(bufferedTime: TimeSpan.FromMilliseconds(20));
         _ = t.Use<IMixerOutput>(speakers).Settings(ScreenSlice.Settings).Settings(s => s.Run(recording));
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
         BootSeen seen = slice(t, clock, FixtureChildProcess.Stage, (application, startup) => desktop.RunAndShutDown(run => run.Run(application, startup)), () => desktop.LastFrameStatistics);
