@@ -18,6 +18,14 @@ cosign, and checked against the push that publishes it.
   release.py files <record>
       print each file the record lists (listed_files), one per line: the files the release step publishes beside the
       record and its bundle
+  release.py resume --published <folder> --assets <file> --dist <folder> --tag <tag> --tagged <sha> --commit <sha>
+                    --run <id>
+      a retry of a release this run already created (#319): print each file its published, signed
+      record lists that the release still lacks, for upload from dist, after checking that the record names this tag,
+      push commit and run, that the tag is on that commit, that every published file is one the record lists with its
+      sha256, and that each missing file in dist has the record's sha256; anything else is refused and nothing is
+      printed. --published holds the release's record and bundle as published, --assets the release's assets as GitHub
+      lists them ([{name, digest}]).
 
 --coverage holds the downloaded coverage-json-<rid> artifacts and --evidence the evidence artifacts (the targets' test
 results, the evidence-rust-<rid> artifacts and the one that carries the build's test-ledger.json), one folder per
@@ -1548,6 +1556,54 @@ def write_accepted(dist, build, features, recordings):
     Path(dist, ACCEPTED_RECORD).write_text(json.dumps(document, indent=1, sort_keys=True) + "\n", encoding="utf-8")
 
 
+def resume(args):
+    """(findings, the files to upload): see the module's resume command. The published record decides; this attempt's
+    own record never replaces it, and no published file is ever replaced."""
+    findings = Findings()
+    published = Path(args.published)
+    assets = {asset.get("name"): asset.get("digest") for asset in read_json(args.assets)}
+    for name in (RECORD, BUNDLE):
+        if name not in assets or not (published / name).is_file():
+            findings.problems.append(f"release {args.tag} has no published {name} to resume from")
+        elif assets[name] != f"sha256:{file_sha256(published / name)}":
+            findings.problems.append(f"the downloaded {name} is not the one release {args.tag} publishes")
+    if findings.problems:
+        return findings, []
+    document = read_json(published / RECORD)
+    build = document.get("build") if isinstance(document.get("build"), dict) else {}
+    if document.get("tag") != args.tag:
+        findings.problems.append(f"the published record names tag {document.get('tag')}, not {args.tag}")
+    if build.get("commit") != args.commit or args.tagged != args.commit:
+        findings.problems.append(f"release {args.tag} is of commit {build.get('commit')} (tag on {args.tagged}), not this "
+                                 f"push's {args.commit}")
+    if build.get("run") != args.run:
+        findings.problems.append(f"release {args.tag} was published by run {build.get('run')}, not this run {args.run}: "
+                                 "only the run that created a release resumes it")
+    listed = {}
+    for name, digest in listed_files(document):
+        if listed.setdefault(name, digest) != digest:
+            findings.problems.append(f"the published record lists {name} twice with different hashes")
+    for name, digest in sorted(assets.items()):
+        if name in (RECORD, BUNDLE):
+            continue
+        if name not in listed:
+            findings.problems.append(f"release {args.tag} publishes {name}, which its record does not list")
+        elif digest != f"sha256:{listed[name]}":
+            findings.problems.append(f"the published {name} is not the file its record lists")
+    missing = []
+    for name, digest in sorted(listed.items()):
+        if name in assets:
+            continue
+        path = Path(args.dist) / name
+        if not path.is_file():
+            findings.problems.append(f"{name}, listed by the published record and not yet published, is not in dist")
+        elif file_sha256(path) != digest:
+            findings.problems.append(f"{name} in dist is not the file the published record lists: it is never published")
+        else:
+            missing.append(name)
+    return findings, [] if findings.problems else missing
+
+
 def verify(args, identity, out):
     """The problems with a signed release record: its cosign signature with the expected identity, its build against
     the publishing push, and every file it lists against the dist folder. The record and its bundle are not in the
@@ -1622,6 +1678,14 @@ def main(argv=None, github=None, out=sys.stdout):
     keep.add_argument("--since-last-complete", action="store_true", help="read from the last completed push, as work-complete does")
     listing = commands.add_parser("files", help="print each file the record lists, one per line")
     listing.add_argument("record")
+    retry = commands.add_parser("resume", help="print each file a release this run created still lacks, after checks")
+    retry.add_argument("--published", required=True)
+    retry.add_argument("--assets", required=True)
+    retry.add_argument("--dist", required=True)
+    retry.add_argument("--tag", required=True)
+    retry.add_argument("--tagged", required=True)
+    retry.add_argument("--commit", required=True)
+    retry.add_argument("--run", required=True, type=int)
     for command in (write, check, keep):
         command.add_argument("--commit", required=True)
         command.add_argument("--run", required=True, type=int)
@@ -1636,6 +1700,13 @@ def main(argv=None, github=None, out=sys.stdout):
             for name, _digest in listed_files(read_json(args.record)):
                 print(name, file=out)
             return 0
+        if args.command == "resume":
+            findings, missing = resume(args)
+            for line in findings.problems:
+                print(f"PROBLEM {line}", file=sys.stderr)
+            for name in missing:
+                print(name, file=out)
+            return 1 if findings.problems else 0
         if args.command == "record":
             findings = record(args, github or validate.GitHub(), out)
         elif args.command == "preserve":

@@ -6,7 +6,8 @@ description: >
   indicator; a promotion from fast to dev or dev to main pins the released commit); 2. the commit's version file
   (version-<commit SHA>, kept like the build proofs: an artifact of this repository's ci.yml runs, 90 days from its last
   save, looked up by name), or the number it carries from a merge; 3. otherwise this is the commit's first run, which
-  computes a new number and writes the file. eng/compute-build-id.sh adds this run's channel; the hash is the commit's
+  computes a new number and writes the file unless promoting to fast, dev or main. Those promotions require a release
+  or saved version file. eng/compute-build-id.sh adds this run's channel; the hash is the commit's
   own SHA. The file is saved again under this run's commit.
   The commit: a pull request's head, a merge group's head, a push's commit.
   A pinned probe uses the published number when one exists, otherwise the commit's height (the same number across
@@ -27,6 +28,17 @@ inputs:
   github-token:
     description: Token with actions:read.
     required: true
+  registry:
+    description: >
+      The product's release-versions registry (#319, eng/release-versions.sh), as a Git remote. Empty keeps numbering
+      as before. Working reads the assignment release-number.yml makes. Promotions verify the assignment against the source;
+      a verified urgent fix into main reads its emergency record, and its synchronizations down the chain carry it.
+    required: false
+    default: ''
+  product:
+    description: The product's name in the registry (required with a registry; eng/release-versions-import.json).
+    required: false
+    default: ''
 outputs:
   height:
     value: ${{ steps.compute.outputs.height }}
@@ -43,6 +55,11 @@ outputs:
   commit:
     description: The commit the file belongs to (its artifact is version-<commit>).
     value: ${{ steps.find.outputs.commit }}
+  synced:
+    description: >
+      'true' when the commit is a pure synchronization of an urgent fix down the chain: it carries the fix's number and
+      delivers nothing (no release), since the fix was delivered on main.
+    value: ${{ steps.registry.outputs.synced }}
 runs:
   using: composite
   steps:
@@ -50,6 +67,7 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.github-token }}
+        REGISTRY: ${{ inputs.registry }}
         VERSION_PREFIX: ${{ inputs.probe == 'true' && 'probe-version-' || 'version-' }}
         REPOSITORY: ${{ github.repository }}
         REPOSITORY_ID: ${{ github.repository_id }}
@@ -65,6 +83,11 @@ runs:
         rm -rf "$dir" && mkdir -p "$dir"
         echo "commit=$commit" >> "$GITHUB_OUTPUT"
         echo "file=$dir/version.json" >> "$GITHUB_OUTPUT"
+
+        # A working push always uses its own assignment, never a temporary number carried from a PR.
+        if [ -n "$REGISTRY" ] && [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/working ]; then
+          exit 0
+        fi
 
         # find_file <sha>: copy the oldest unexpired version-<sha> of this repository's ci.yml runs to $dir/version.json (the
         # first run's file; every later save is the same file) and set found=true, or leave found empty when there is none.
@@ -172,10 +195,86 @@ runs:
             echo "carrying pull request #${numbers[$best]}'s number (head ${heads[$best]})"
             lookup "${heads[$best]}"
             if [ -n "$found" ]; then exit 0; fi
-            echo "::warning::pull request #${numbers[$best]}'s head ${heads[$best]} has no release and no version file (none saved, or expired); this run makes $commit's"
+            echo "::warning::pull request #${numbers[$best]}'s head ${heads[$best]} has no release and no version file (none saved, or expired)"
           fi
         fi
-        echo "### Version file: made here (the first run for $commit)" >> "$GITHUB_STEP_SUMMARY"
+        echo "### Version file: no existing file or release found for $commit" >> "$GITHUB_STEP_SUMMARY"
+    # The permanent number (#319): assigned once on working in merge order, and read back for a promotion, so an
+    # expired version file never renumbers a commit and a stale one is never trusted over the registry.
+    - id: registry
+      if: inputs.registry != ''
+      shell: bash
+      env:
+        REGISTRY: ${{ inputs.registry }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        PRODUCT: ${{ inputs.product }}
+        VERSION_FILE: ${{ steps.find.outputs.file }}
+        COMMIT: ${{ steps.find.outputs.commit }}
+        RELEASE: ${{ steps.find.outputs.release }}
+        EVENT: ${{ github.event_name }}
+        BEFORE: ${{ github.event.before }}
+        MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+      run: |
+        set -euo pipefail
+        destination="${DENICE_RELEASE_BRANCH:-}"
+        destination="${destination#refs/heads/}"
+        if [ "$EVENT" = push ] && [ "$GITHUB_REF" = refs/heads/working ]; then
+          # The number is taken by .github/workflows/release-number.yml, which runs beside this one and is never
+          # cancelled. The build waits for it (up to 40 reads, 30 seconds apart) and reads the permanent record with its
+          # read-only token: an assignment, or the record that a synchronization carries an urgent fix's number.
+          RELEASE_VERSIONS_WAIT=40x30 eng/release-versions.sh lookup "$REGISTRY" "$PRODUCT" "$COMMIT" > "$RUNNER_TEMP/assignment"
+        elif { [ "$EVENT" = push ] && [ "$GITHUB_REF" = "refs/heads/$destination" ]; } \
+          || [ "$EVENT" = pull_request ] || [ "$EVENT" = merge_group ]; then
+          case $destination in fast | dev | main) ;; *) exit 0 ;; esac
+          # The commit's shape decides, before the registry is read (eng/release-versions.sh classify): a commit that
+          # arrives as a promotion is only ever verified as one, so a promotion that fails is never numbered as anything
+          # else. A push's first parent is the branch's previous tip, a merge group's its base; a pull request's head
+          # brings itself (-).
+          previous=-
+          case $EVENT in push) previous=$BEFORE ;; merge_group) previous=$MERGE_GROUP_BASE ;; esac
+          kind=$(eng/release-versions.sh classify "$COMMIT" "$destination" "$previous")
+          case $kind in
+            urgent-fix)
+              # An urgent fix into main: its pull request and queue runs build under their own run's identity, with no
+              # number yet (compute, without the promotion guard); its push to main waits for the emergency record the
+              # trusted workflow writes once it has verified the fix, and fails without one.
+              if [ "$EVENT" != push ]; then echo "urgent=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+              rm -f "$VERSION_FILE" ;;   # a file found for it is its pull request's temporary number
+            sync)
+              # A synchronization's number is the urgent fix's, read again from the registry for every run: a file found
+              # for it is its pull request head's, whose hash is not this commit's.
+              rm -f "$VERSION_FILE" ;;
+            *)
+              # A promotion pull request or queue run reads the registry only when its head's version file has expired
+              # (DENICE_RELEASE_BRANCH is its base): read only, nothing allocated or pushed, and a head with no
+              # assignment still fails. Pull requests to working never come here.
+              if [ "$EVENT" != push ] && { [ -n "$RELEASE" ] || [ -e "$VERSION_FILE" ]; }; then exit 0; fi ;;
+          esac
+          # Only an urgent fix's missing record is waited for (up to 40 reads, 30 seconds apart); every other refusal fails
+          # at once.
+          # shellcheck disable=SC2086 # RELEASE is empty or one tag
+          RELEASE_VERSIONS_WAIT=40x30 eng/release-versions.sh verify "$REGISTRY" "$PRODUCT" "$COMMIT" "$destination" "$previous" \
+            $RELEASE > "$RUNNER_TEMP/assignment"
+          if grep -q '^historical=' "$RUNNER_TEMP/assignment"; then
+            echo "### Version: release $RELEASE predates the registry and keeps its number" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$kind" = sync ]; then echo "synced=true" >> "$GITHUB_OUTPUT"; fi
+        else
+          exit 0
+        fi
+        cat "$RUNNER_TEMP/assignment"
+        # compute takes the number and hash from this verified file. Only a redeploy (this destination's own release)
+        # keeps its release tag; an earlier channel's tag was cross-checked above and gives way to the file, so every
+        # attempt, first or retried, builds the same identity from the same file.
+        verified=true
+        case $destination in
+          fast) [[ $RELEASE == *-internal ]] && verified=false ;;
+          dev) [[ $RELEASE == *-pre-release ]] && verified=false ;;
+          main) [ -n "$RELEASE" ] && [[ $RELEASE != *-* ]] && verified=false ;;
+        esac
+        echo "verified=$verified" >> "$GITHUB_OUTPUT"
+        echo "### Version: registry assignment $(sed -n 's/^major_minor=//p' "$RUNNER_TEMP/assignment").$(sed -n 's/^height=//p' "$RUNNER_TEMP/assignment") (registry $(sed -n 's/^registry=//p' "$RUNNER_TEMP/assignment"))" >> "$GITHUB_STEP_SUMMARY"
     - id: compute
       shell: bash
       env:
@@ -184,7 +283,19 @@ runs:
         # The hash is the commit's own SHA: a release's commit, else this run's commit (never the temporary merge commit).
         NUMBER_COMMIT: ${{ steps.find.outputs.number_commit || steps.find.outputs.commit }}
         RELEASE: ${{ steps.find.outputs.release }}
-      run: eng/compute-build-id.sh "$CHANNEL" "$FILE" "$NUMBER_COMMIT" "$RELEASE"
+        # The commit this run checked out and tested: for a pull request, GitHub's merge of the head into its base.
+        TESTED_COMMIT: ${{ github.sha }}
+        # true when the registry step verified this run's number and wrote it as FILE (#319); empty with no registry.
+        VERIFIED: ${{ steps.registry.outputs.verified }}
+        # true for a pull request or queue run of an urgent fix into main, which has no number until it lands.
+        URGENT: ${{ steps.registry.outputs.urgent }}
+      run: |
+        release="$RELEASE"
+        if [ "$VERIFIED" = true ]; then release=""; fi
+        # The promotion guard (a promotion never computes a new number) is not for an urgent fix's own pull request or
+        # queue run: it builds under its run's identity, and only the emergency record numbers it.
+        if [ "$URGENT" = true ]; then unset DENICE_RELEASE_BRANCH; fi
+        eng/compute-build-id.sh "$CHANNEL" "$FILE" "$NUMBER_COMMIT" "$release"
     # Saved again under this run's commit on every run, so the file lives as long as the commit keeps running; the build
     # proofs' storage and retention (.github/actions/ci-proof-save).
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

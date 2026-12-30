@@ -29,6 +29,8 @@ public sealed class DeniceVersionTests
     [InlineData("1.0.0+999", "1.0.0+a")]
     [InlineData("1.0.0+a", "1.0.0+a.b")]
     [InlineData("1.0.0-pre-release+aaaaaaa", "1.0.0-pre-release.0+aaaaaaa")]
+    [InlineData("0.2.49-pr-12.90000000001.1+abc1234.tested-def5678", "0.2.49-pr-12.90000000001.2+abc1234.tested-def5678")]
+    [InlineData("0.2.49-pr-12.90000000001.2+abc1234.tested-def5678", "0.2.49+abc1234")]
     public void Order_PutsTheFirstBelowTheSecond(string lower, string higher)
     {
         DeniceVersion low = DeniceVersion.Parse(lower)!;

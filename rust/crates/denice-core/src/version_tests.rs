@@ -50,6 +50,15 @@ fn display_round_trips() {
 }
 
 #[test]
+fn a_pull_request_identity_is_a_version_its_retry_outranks() {
+    // eng/compute-build-id.sh pr-<number> in CI: -pr-<number>.<run>.<attempt>, +<head hash>.tested-<tested merge>.
+    let text = "0.2.49-pr-12.90000000001.1+abc1234.tested-def5678";
+    assert_eq!(v(text).to_string(), text);
+    assert!(v("0.2.49-pr-12.90000000001.2+abc1234.tested-def5678") > v(text));
+    assert!(v("0.2.49+abc1234") > v("0.2.49-pr-12.90000000001.2+abc1234.tested-def5678"));
+}
+
+#[test]
 fn rejects_non_versions() {
     assert!("versions".parse::<Version>().is_err());
     assert!("0.1.5.partial".parse::<Version>().is_err());
