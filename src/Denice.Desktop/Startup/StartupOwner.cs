@@ -23,9 +23,8 @@ namespace Denice.Desktop.Startup;
 internal sealed class StartupOwner : IDisposable
 {
     /// <summary>
-    /// How early the page's lead may reach the mixer before its due frame. The page gets three quarters of the
-    /// buffer for startup, leaving a quarter for early samples. On Linux a frame delay left only 31 ms of a
-    /// 50 ms request window, less than the time needed to start the stream.
+    /// How early the page's lead may reach the mixer before its due frame. Send the command at the start of
+    /// this window so a slow browser pump does not consume the time needed to deliver the first samples.
     /// </summary>
     internal const int LeadArrivalBoundFrames = 4_800;
 
@@ -167,10 +166,10 @@ internal sealed class StartupOwner : IDisposable
             Plan(frames);
         }
 
-        if (_plan is { } plan && !_commanded && !_cancelled && frames.Seconds >= plan.LeadAt - (LeadArrivalBoundFrames * 0.75 / MixerCore.SampleRate))
+        if (!_commanded && !_cancelled && _leadIn is { } lead && TimeToStart(lead, out long now))
         {
             _commanded = true;
-            Line(string.Create(CultureInfo.InvariantCulture, $"lead state=commanded now-frame={ServiceLookup.Get<MixerCore>().FrameAt(FrameClock.Nanoseconds(ServiceLookup.Get<TimeProvider>().GetTimestamp()))} heard-from={_leadIn?.HeardFrom}"));
+            Line(string.Create(CultureInfo.InvariantCulture, $"lead state=commanded now-frame={now} heard-from={lead.HeardFrom}"));
             IStartupEvidence? evidence = AudioEvidence();
             ServiceLookup.Get<ILeadInPage>().Start(_execution, reason => evidence?.ReportLost(reason), _attempt.Token);
         }
@@ -188,6 +187,12 @@ internal sealed class StartupOwner : IDisposable
 
     private static void Line(string text) =>
         ServiceLookup.Get<IConsole>().WriteLine(string.Create(CultureInfo.InvariantCulture, $"startup owner {text} ms={ServiceLookup.Get<IRunClock>().Milliseconds}"));
+
+    private static bool TimeToStart(BrowserLeadIn lead, out long now)
+    {
+        now = ServiceLookup.Get<MixerCore>().FrameAt(FrameClock.Nanoseconds(ServiceLookup.Get<TimeProvider>().GetTimestamp()));
+        return now >= lead.HeardFrom - LeadArrivalBoundFrames;
+    }
 
     private static double Milliseconds(long nanoseconds) => nanoseconds == long.MaxValue ? double.PositiveInfinity : nanoseconds / 1_000_000.0;
 

@@ -662,6 +662,17 @@ public sealed class DesktopRunTests : IDisposable
     }
 
     [Fact]
+    public void APreparedPageGetsTheArrivalWindowOnTheMixerClock()
+    {
+        using var host = ProvenRun(FakeLeadInPage.Playing.Exactly, 0, mixerRuns: true);
+        string command = Assert.Single(OwnerLines(host), line => line.Contains("lead state=commanded", StringComparison.Ordinal));
+        double advance = OwnerNumber(command, "heard-from") - OwnerNumber(command, "now-frame");
+
+        advance.Should().BeInRange(StartupOwner.LeadArrivalBoundFrames - (MixerCore.SampleRate / 50), StartupOwner.LeadArrivalBoundFrames);
+        _ = Assert.Single(_startupLines, line => line.StartsWith("startup event=thump", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void APageThatNeverPreparesTheLead_IsNeverAskedToStartIt_AndTheStartNeverEnds()
     {
         using var host = FakeDesktopHost.Begin(_clock);

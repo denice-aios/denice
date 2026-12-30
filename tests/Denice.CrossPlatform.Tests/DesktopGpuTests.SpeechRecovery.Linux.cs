@@ -407,7 +407,7 @@ public sealed partial class DesktopGpuTests
     private sealed class SpeechRecoveryRun : IDisposable
     {
         private readonly string _output;
-        private readonly FakeMixerOutput _speakers = new(record: true);
+        private readonly FakeMixerOutput _speakers = new(record: true, missedSlots: LinuxMissedSlots);
         private int _written;
 
         /// <summary>
