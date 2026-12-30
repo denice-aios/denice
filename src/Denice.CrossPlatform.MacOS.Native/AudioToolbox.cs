@@ -41,6 +41,13 @@ internal sealed unsafe partial class AudioToolbox : IAudioToolbox
     private const uint HostTimeValid = 2;
     private const int TimestampLongs = 8;
     private const int ParameterError = -50;
+    private const string CoreAudioLibrary = "/System/Library/Frameworks/CoreAudio.framework/CoreAudio";
+    private const uint NominalSampleRateProperty = 0x6E737274; // 'nsrt'
+    private const uint StreamsProperty = 0x73746D23; // 'stm#'
+    private const uint GlobalScope = 0x676C6F62; // 'glob'
+    private const uint DeviceOutputScope = 0x6F757470; // 'outp'
+    private const uint DeviceInputScope = 0x696E7074; // 'inpt'
+    private const uint MainElement = 0;
     private static IAudioUnitHookTarget? hooks;
 
     /// <summary>
@@ -101,6 +108,7 @@ internal sealed unsafe partial class AudioToolbox : IAudioToolbox
             ["_AudioOutputUnitStart"] = (nint)(delegate* unmanaged<nint, int>)&ReplaceStart,
             ["_AudioOutputUnitStop"] = (nint)(delegate* unmanaged<nint, int>)&ReplaceStop,
             ["_AudioComponentInstanceDispose"] = (nint)(delegate* unmanaged<nint, int>)&ReplaceDispose,
+            ["_AudioObjectGetPropertyData"] = (nint)(delegate* unmanaged<uint, PropertyAddress*, uint, void*, uint*, void*, int>)&ReplaceGetPropertyData,
         };
         string image = imageSuffix.TrimStart('/');
         IReadOnlyList<ReboundSlot> slots = ServiceLookup.Get<IImagePatcher>().RebindImage(imageSuffix, replacements)
@@ -359,6 +367,29 @@ internal sealed unsafe partial class AudioToolbox : IAudioToolbox
         return AudioUnitSetProperty(unit, property, scope, element, data, size);
     }
 
+    // The image's read of a device's nominal sample rate: the real read, then the rate the target gives. Chromium sizes its
+    // output streams by this read, so the target can have the browser render at the mixer's rate without touching the device.
+    [UnmanagedCallersOnly]
+    private static int ReplaceGetPropertyData(uint device, PropertyAddress* address, uint qualifierSize, void* qualifier, uint* size, void* data)
+    {
+        int status = AudioObjectGetPropertyData(device, address, qualifierSize, qualifier, size, data);
+        if (status == 0 && hooks is { } target && address != null && size != null && data != null && *size == sizeof(double)
+            && address->Selector == NominalSampleRateProperty && address->Scope == GlobalScope && address->Element == MainElement)
+        {
+            *(double*)data = target.OnNominalSampleRate(device, *(double*)data, StreamBytes(device, DeviceOutputScope) > 0 && StreamBytes(device, DeviceInputScope) == 0);
+        }
+
+        return status;
+    }
+
+    // The size of a device's stream list in one scope, or -1 when the query fails: zero only when it succeeded with no streams.
+    private static long StreamBytes(uint device, uint scope)
+    {
+        var address = new PropertyAddress(StreamsProperty, scope, MainElement);
+        uint size = 0;
+        return AudioObjectGetPropertyDataSize(device, &address, 0, null, &size) == 0 ? size : -1;
+    }
+
     [UnmanagedCallersOnly]
     private static int ReplaceStart(nint unit) =>
         hooks is { } target && target.TryStart(new AudioUnitReference(unit), out int status) ? status : AudioOutputUnitStart(unit);
@@ -393,6 +424,14 @@ internal sealed unsafe partial class AudioToolbox : IAudioToolbox
     [LibraryImport(Library)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static partial int AudioUnitSetProperty(nint unit, uint property, uint scope, uint element, void* data, uint size);
+
+    [LibraryImport(CoreAudioLibrary)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int AudioObjectGetPropertyData(uint device, PropertyAddress* address, uint qualifierSize, void* qualifier, uint* size, void* data);
+
+    [LibraryImport(CoreAudioLibrary)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int AudioObjectGetPropertyDataSize(uint device, PropertyAddress* address, uint qualifierSize, void* qualifier, uint* size);
 
     [LibraryImport(Library)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
@@ -442,4 +481,11 @@ internal sealed unsafe partial class AudioToolbox : IAudioToolbox
     /// <param name="FlagsMask">The flags mask.</param>
     [StructLayout(LayoutKind.Sequential)]
     private readonly record struct ComponentDescription(uint Type, uint SubType, uint Manufacturer, uint Flags, uint FlagsMask);
+
+    /// <summary>AudioObjectPropertyAddress.</summary>
+    /// <param name="Selector">The property.</param>
+    /// <param name="Scope">The scope.</param>
+    /// <param name="Element">The element.</param>
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly record struct PropertyAddress(uint Selector, uint Scope, uint Element);
 }

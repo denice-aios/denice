@@ -60,4 +60,15 @@ public interface IAudioUnitHookTarget
     /// <summary>Reports <c>AudioComponentInstanceDispose</c>, before the real unit is disposed.</summary>
     /// <param name="unit">The unit.</param>
     void OnDisposing(Handle unit);
+
+    /// <summary>
+    /// Reports the image reading a device's nominal sample rate (kAudioDevicePropertyNominalSampleRate, global scope, main
+    /// element) through <c>AudioObjectGetPropertyData</c>, after the real read succeeded, and gives the rate the image is
+    /// told. Only the image's read changes: the device and its setting stay as they are.
+    /// </summary>
+    /// <param name="device">The audio device.</param>
+    /// <param name="rate">The device's nominal sample rate, as the real read returned it.</param>
+    /// <param name="outputOnly">Whether both stream queries succeeded, with output streams and no input streams.</param>
+    /// <returns>The rate the image reads.</returns>
+    double OnNominalSampleRate(uint device, double rate, bool outputOnly);
 }

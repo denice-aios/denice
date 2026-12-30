@@ -158,6 +158,14 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// An output-only device reads as the mixer's rate, so Chromium renders its output at that rate and the stream reaches
+    /// the mixer as rendered, sample for sample, with no conversion. A device that also has input (a headset) keeps its own
+    /// rate, so Chromium's microphone parameters stay true; its output stream is converted as before.
+    /// </remarks>
+    public double OnNominalSampleRate(uint device, double rate, bool outputOnly) => outputOnly ? IMixer.SampleRate : rate;
+
+    /// <inheritdoc />
     public void OnDevice(Handle unit, uint device)
     {
         try
