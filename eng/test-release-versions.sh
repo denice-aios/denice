@@ -412,6 +412,47 @@ rm -f "$work/dev-pr.json"
 gated pull_request refs/pull/16/merge working "$b" "$work/dev-pr.json" "$work/no-registry.git" > /dev/null 2>&1 \
   || fail "a pull request to working reached the registry"
 [ ! -e "$work/dev-pr.json" ] || fail "a pull request to working wrote a version file"
+# The PR, its working queue and the permanent working push can all save version-<same sha>.
+# Exercise the real lookup with the queue file first and the permanent version last.
+yq -r '.runs.steps[] | select(.id == "find") | .run' "$here/../.github/actions/ci-version-file/action.yml" > "$work/find.sh"
+mkdir -p "$work/find/bin"
+cat > "$work/find/bin/gh" <<'GH'
+#!/usr/bin/env bash
+set -eu
+case "$*" in
+  *actions/artifacts*) jq -nc --argjson count "$COUNT" '[{artifacts:[range(1;$count+1) | {expired:false,created_at:.,workflow_run:{id:.,head_repository_id:1}}]}]' ;;
+  *actions/runs/*)
+    event=push branch=working sha=$PR_HEAD
+    case "$2" in
+      */1) event=merge_group ;;
+      */2) event=pull_request ;;
+      */3) sha=wrong ;;
+      */4) branch=feature ;;
+    esac
+    jq -nc --arg path "$WORKFLOW" --arg event "$event" --arg sha "$sha" --arg branch "$branch" \
+      '{path:$path,event:$event,head_sha:$sha,head_branch:$branch}' ;;
+  *tags\?*|*releases\?*) echo '[[]]' ;;
+  'run download '*)
+    dest="${!#}"
+    mkdir -p "$dest"
+    jq -nc --argjson id "$3" --arg hash "${PR_HEAD:0:7}" '{major_minor:"0.2",height:(if $id==5 then 42 else 41 end),hash:$hash}' > "$dest/version.json" ;;
+  *) exit 2 ;;
+esac
+GH
+chmod +x "$work/find/bin/gh"
+find_promotion() {
+  env PATH="$work/find/bin:$PATH" COUNT="$1" WORKFLOW=.github/workflows/ci.yml REGISTRY="$registry" REPOSITORY=example/product \
+    REPOSITORY_ID=1 PR_HEAD="$b" BEFORE="" GITHUB_EVENT_NAME=pull_request VERSION_PREFIX=version- DENICE_RELEASE_BRANCH=fast \
+    RUNNER_TEMP="$work/find" GITHUB_OUTPUT="$work/find/output" GITHUB_STEP_SUMMARY="$work/find/summary" bash "$work/find.sh"
+}
+found_file="$work/find/ci-version-file/version.json"
+find_promotion 5 || fail "promotion file lookup"
+[ "$(jq .height "$found_file")" = 42 ] || fail "promotion used a temporary version"
+find_promotion 4 || fail "lookup without a working push"
+[ ! -e "$found_file" ] || fail "promotion kept a temporary version"
+gated pull_request refs/pull/16/merge fast "$b" "$found_file" > /dev/null || fail "registry recovery"
+[ "$(jq .height "$found_file")" = 42 ] || fail "registry recovery used a temporary version"
+ok "promotion ignores temporary versions before and after the working push saves its file"
 # Promotion pull requests and queues aimed at fast, dev and main with the head's version file expired: the step reads
 # the existing assignment back, without writing to the registry, and compute builds under it with both full commit ids.
 for case in "fast $fast" "dev $dev" "main $dev"; do
