@@ -734,6 +734,22 @@ public sealed class WindowsBrowserAudioTests
     }
 
     [Fact]
+    public void ACyclesPlacementFollowsTheFramesWrittenWhileAnyAreQueued_AndStartsAgainAtItsStampWhenNoneWere()
+    {
+        using var output = new WasapiMixerOutput();
+        Assert.Equal(1_000_000_000L, output.Placement(1_000_000_000L, 0, 240));
+
+        // The next fill's stamp is 480 frames (10 ms) later than the frames written, with 240 still queued: the device played
+        // them in order, so the cycle follows the one before it.
+        Assert.Equal(1_005_000_000L, output.Placement(1_015_000_000L, 240, 240));
+        Assert.Equal(1_010_000_000L, output.Placement(1_005_000_000L, 240, 240));
+
+        // A fill that found nothing queued may follow silence the device played: it starts again at its own stamp.
+        Assert.Equal(1_050_000_000L, output.Placement(1_050_000_000L, 0, 240));
+        Assert.Equal(1_055_000_000L, output.Placement(1_070_000_000L, 240, 240));
+    }
+
+    [Fact]
     public void TheOutputPlaysTheDefaultEndpointInSharedEventDrivenAutoConvertedMode()
     {
         using TestLayer t = Begin();
