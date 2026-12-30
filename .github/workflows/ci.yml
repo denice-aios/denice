@@ -2121,16 +2121,80 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
-      contents: read
+      contents: write   # the unpublished draft holder of what this completion keeps
       issues: write
       pull-requests: read
       actions: read   # a completion record counts only when it names CI's push run on working or main, gate passed
+      id-token: write   # cosign keyless (ambient GitHub OIDC) signs the accepted record
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
       - run: bash eng/devsetup.sh install probe
+      - uses: ./.github/actions/install-cosign  # signs the accepted record
+      # keep what the merge gate accepted before any completion record is posted. It reads the same
+      # pull requests completion reads (--since-last-complete) and exits 1 on a problem and 3 when a completed Feature has
+      # no verified gate; either fails this step, so the completion step below never runs and this job fails, and the next
+      # push whose gate passes recovers this push's work from the last push whose work-complete succeeded.
+      - name: Keep the accepted UAT takes of the Features this push completes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          PUSH_BRANCH: ${{ github.ref_name }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/accepted"
+          python3 -IB eng/work/release.py preserve --dist "$RUNNER_TEMP/accepted" --base-sha "$BEFORE" --base "$BEFORE" \
+            --branch "$PUSH_BRANCH" --commit "$AFTER" --run "$RUN_ID" --attempt "$RUN_ATTEMPT" --since-last-complete \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "${PIPESTATUS[0]}"
+      # what preserve kept is signed with this workflow's identity, as the release signs its record,
+      # so a release can tell completion's record from any other. Preserve writes no record only when this push completes
+      # no Feature: then there is nothing to sign or keep.
+      - name: Sign the accepted record
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/accepted"
+          if [ ! -f accepted-record.json ]; then echo "this push completes no Feature; there is no accepted record to sign"; exit 0; fi
+          cosign sign-blob --yes --bundle accepted-record.json.cosign.bundle accepted-record.json
+      # the signed record, its bundle and every file preserve kept go into one unpublished draft
+      # release for this run and attempt, ci-accepted-<run>-<attempt> (eng/work/release.py KEPT_HOLDER), which the release
+      # job finds through the run and attempt of the Feature's Development record. Kept once, never replaced (as
+      # eng/ci-mirror-store.sh keeps its files): a holder of this name already there stops the job. The upload is read
+      # back: exactly one release has the name, it is still a draft, and it holds exactly these files, each with the
+      # SHA-256 GitHub recorded for it equal to the kept file's. It is never published, and eng/list-releases.sh leaves
+      # it out, so no release list or update channel ever names it. Completion is posted only after this step passes.
+      - name: Keep the accepted folder in its unpublished draft holder
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          AFTER: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/accepted"
+          if [ ! -f accepted-record.json ]; then echo "this push completes no Feature; nothing is kept"; exit 0; fi
+          HOLDER="ci-accepted-$RUN_ID-$RUN_ATTEMPT"
+          holders() { gh api --paginate "repos/$REPO/releases?per_page=100" --jq ".[] | select(.tag_name == \"$HOLDER\") | .id"; }
+          [ -z "$(holders)" ] || { echo "::error::$HOLDER is there already; a kept holder is never replaced" >&2; exit 1; }
+          gh release create "$HOLDER" --repo "$REPO" --draft --target "$AFTER" \
+            --title "Accepted UAT kept by run $RUN_ID attempt $RUN_ATTEMPT (never published)" \
+            --notes "What work-complete kept of the merge gate's accepted UAT (bug #316): the signed accepted-record.json and the files it lists. A holder for the release job; it is never published." \
+            ./*
+          id="$(holders)"
+          [ "$(wc -w <<< "$id")" -eq 1 ] || { echo "::error::GitHub lists $(wc -w <<< "$id") releases tagged $HOLDER, not one" >&2; exit 1; }
+          [ "$(gh api "repos/$REPO/releases/$id" --jq .draft)" = true ] || { echo "::error::$HOLDER is published; it must stay a draft" >&2; exit 1; }
+          gh api --paginate "repos/$REPO/releases/$id/assets?per_page=100" --jq '.[] | "\(.name) \(.digest)"' | sort > "$RUNNER_TEMP/stored.txt"
+          for file in *; do echo "$file sha256:$(sha256sum "$file" | cut -d' ' -f1)"; done | sort > "$RUNNER_TEMP/kept.txt"
+          if ! diff "$RUNNER_TEMP/kept.txt" "$RUNNER_TEMP/stored.txt"; then
+            echo "::error::$HOLDER does not hold exactly the kept files with their SHA-256 (kept <, stored >)" >&2
+            exit 1
+          fi
+          echo "kept $(wc -l < "$RUNNER_TEMP/kept.txt" | tr -d ' ') files in the unpublished draft $HOLDER"
       - name: Write the completion records this push earns
         env:
           GH_TOKEN: ${{ github.token }}
@@ -2828,11 +2892,14 @@ jobs:
   # the mac codesign seals; cosign verify-blob covers all six. The assets are packaged as zips (release-zip-layout):
   # one denice-v<version>-<rid>.zip per binary plus one evidence.zip with a subdirectory per OS/platform build.
   release:
-    needs: [version, plan, restore, gate, macos, windows, linux, ledger]
+    # a push to main can complete a Feature itself (a fix merged straight into main), so its release
+    # waits for that push's work-complete and goes on only when it succeeded, with what it kept in its draft holder. On
+    # fast and dev work-complete never runs, so there it must have been skipped.
+    needs: [version, plan, restore, gate, macos, windows, linux, ledger, work-complete]
     # Every need's result is checked by name instead of by the implicit success(): that also requires every TRANSITIVE
     # need to have succeeded, and the gate's GPU needs are skipped by design on some stages (gpu-windows outside
     # dev/main), which skipped the release on the first fast push (run 46448742849) though the gate was green.
-    if: ${{ !cancelled() && github.event_name == 'push' && needs.version.result == 'success' && needs.version.outputs.ship == 'true' && needs.gate.result == 'success' && needs.macos.result == 'success' && needs.windows.result == 'success' && needs.linux.result == 'success' && needs.ledger.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.restore.result) }}
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.version.result == 'success' && needs.version.outputs.ship == 'true' && needs.gate.result == 'success' && needs.macos.result == 'success' && needs.windows.result == 'success' && needs.linux.result == 'success' && needs.ledger.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.restore.result) && ((github.ref == 'refs/heads/main' && needs.work-complete.result == 'success') || (github.ref != 'refs/heads/main' && needs.work-complete.result == 'skipped')) }}
     runs-on: macos-latest
     # The archive's write identity (OIDC, a create-and-read-only role on the archive's container) is reachable only from
     # this environment, whose deployment branches are fast, dev and main. A pull request's code never runs here: the job
@@ -3117,7 +3184,11 @@ jobs:
       # test certificates and trust scripts of each OS still on its test certificate, evidence.zip, the recordings with
       # their sidecars and the build log's .txt, and each target's test results, the test ledger, hardware results and
       # coverage records, which it copies into dist. The record and its cosign bundle cannot list themselves and are
-      # left out of its hash list. A missing or failed target's file stops it. It is signed with this workflow's
+      # left out of its hash list. A missing or failed target's file stops it. each delivered
+      # Feature's UAT recordings are the ones its completion kept, which the record downloads into --kept from the
+      # unpublished draft holder its Development record's run and attempt name and checks against completion's signed
+      # accepted record (the job's contents: write lists drafts); a removed or altered kept file stops it, naming the
+      # file, and the Feature stays complete. It is signed with this workflow's
       # identity and checked before anything is published: the signature against this exact push, the build against
       # this run and attempt, every listed file against dist. The release step publishes only the files it lists.
       - name: Write and sign the release record
@@ -3129,7 +3200,7 @@ jobs:
           python3 -IB eng/work/release.py record --branch "$GITHUB_REF_NAME" --tag "$TAG" --version "$DENICE_ASSET_VERSION" \
             --commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
             --dist dist --coverage coverage-artifacts --evidence evidence-artifacts --plan plan-artifacts \
-            --diagnostics diagnostics-artifacts | tee -a "$GITHUB_STEP_SUMMARY"
+            --diagnostics diagnostics-artifacts --kept "$RUNNER_TEMP/kept" | tee -a "$GITHUB_STEP_SUMMARY"
           cosign sign-blob --yes --bundle dist/release-record.json.cosign.bundle dist/release-record.json
           python3 -IB eng/work/release.py verify --record dist/release-record.json \
             --bundle dist/release-record.json.cosign.bundle --dist dist \

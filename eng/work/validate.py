@@ -144,7 +144,7 @@ query($owner: String!, $name: String!, $number: Int!, $after: String) {
       }
       comments(first: 100, after: $after) {
         pageInfo { hasNextPage endCursor }
-        nodes { databaseId author { login } body createdAt lastEditedAt }
+        nodes { databaseId author { login ... on User { databaseId } ... on Bot { databaseId } } body createdAt lastEditedAt }
       }
     }
   }
@@ -176,7 +176,7 @@ query($owner: String!, $name: String!, $after: String) {
         number title body state issueType { name }
         comments(first: 100) {
           pageInfo { hasNextPage }
-          nodes { databaseId author { login } body createdAt lastEditedAt }
+          nodes { databaseId author { login ... on User { databaseId } ... on Bot { databaseId } } body createdAt lastEditedAt }
         }
       }
     }
@@ -556,7 +556,13 @@ class Reader:
         return self.artifact_members(artifact, lambda name: name == member).get(member)
 
     def evidence_file(self, named, head):
-        """(SHA-256 of the file an Evidence line names, None) or (None, why it cannot be used): the run's attempt must be
+        """(SHA-256 of the file an Evidence line names, None) or (None, why it cannot be used), as evidence_bytes reads
+        it."""
+        found, why = self.evidence_bytes(named, head)
+        return (None, why) if found is None else (hashlib.sha256(found).hexdigest(), None)
+
+    def evidence_bytes(self, named, head):
+        """(the bytes of the file an Evidence line names, None) or (None, why it cannot be used): the run's attempt must be
         CI's (.github/workflows/ci.yml) for the change under review, and the live artifact that attempt uploaded must
         hold the file. An Evidence line names the artifact as .github/ci-units.yml declares it; an artifact marked
         `attempt: true` there (attempt_artifacts) is uploaded as <name>-<attempt> by each attempt of the run that makes
@@ -581,7 +587,7 @@ class Reader:
         found = self.artifact_bytes(live[0]["id"], named.path)
         if found is None:
             return None, f"artifact {name} of run {named.run} holds no {named.path}"
-        return hashlib.sha256(found).hexdigest(), None
+        return found, None
 
     @functools.lru_cache(maxsize=None)
     def may_decide(self, login):
@@ -654,6 +660,34 @@ class GitHub(Reader):
         """Nothing: Denice's own releases are verified (released_requirements)."""
         return []
 
+    def draft_release(self, tag, folder):
+        """Downloads every asset of the one unpublished draft release tagged `tag` (a holder only CI writes,
+        eng/work/release.py KEPT_HOLDER) into the new folder `folder`, through the API, each checked against the SHA-256
+        GitHub recorded for its stored bytes (eng/ci-mirror-store.sh's discipline). None, or why not: GitHub lists no
+        release of that tag, more than one, or a published one, or an asset is not a plain file name or not the bytes
+        GitHub recorded. A draft is listed only for a token that may write the repository's contents."""
+        listed = [release for page in self.pages("releases", "the repository's releases") for release in page
+                  if release.get("tag_name") == tag]
+        if len(listed) != 1:
+            return f"GitHub lists {len(listed)} releases tagged {tag}, not one draft"
+        if listed[0].get("draft") is not True:
+            return f"the release tagged {tag} is published, not an unpublished draft"
+        Path(folder).mkdir(parents=True)
+        for asset in listed[0].get("assets") or []:
+            name = asset.get("name")
+            if not isinstance(name, str) or name in ("", ".", "..") or Path(name).name != name:
+                return f"the draft {tag} holds an asset named {name!r}, which is not a file name"
+            result = subprocess.run(["gh", "api", "-H", "Accept: application/octet-stream",
+                                     f"repos/{self.owner}/{self.name}/releases/assets/{asset.get('id')}"], capture_output=True)
+            if result.returncode != 0:
+                raise Unreadable(f"could not download {name} of the draft {tag}: "
+                                 f"{result.stderr.decode(errors='replace').strip()}")
+            digest = f"sha256:{hashlib.sha256(result.stdout).hexdigest()}"
+            if asset.get("digest") != digest:
+                return f"{name} in the draft {tag} downloads as {digest}, not the {asset.get('digest')} GitHub recorded for it"
+            (Path(folder) / name).write_bytes(result.stdout)
+        return None
+
     def post_comment(self, number, body):
         result = subprocess.run(["gh", "api", "-X", "POST", f"repos/{self.owner}/{self.name}/issues/{number}/comments",
                                  "-f", f"body={body}"], capture_output=True, text=True)
@@ -703,7 +737,7 @@ def issue_from_graphql(raw, repository=REPOSITORY):
         children=[Relative(n["number"], _type(n)) for n in (raw.get("subIssues") or {}).get("nodes") or []],
         blocked_by=[n["number"] for n in (raw.get("blockedBy") or {}).get("nodes") or []],
         comments=[Comment(c.get("databaseId") or 0, (c.get("author") or {}).get("login", ""), c.get("body") or "",
-                          c["createdAt"], c.get("lastEditedAt") is not None)
+                          c["createdAt"], c.get("lastEditedAt") is not None, (c.get("author") or {}).get("databaseId") or 0)
                   for c in (raw.get("comments") or {}).get("nodes") or []],
         work_approval=field_values.get(workitem.WORK_APPROVAL_FIELD),
         repository=tuple(repository),
@@ -1007,9 +1041,11 @@ def check_pull_request(github, body, opened_at, vocabulary, people, base_branch=
     if base_branch in COMPLETING_BRANCHES and not move:
         for feature, block in finishing.values():
             if not workitem.records(feature, github.ci_push_run):
-                uat = check_uat(github, feature, block, head, number, work.evidence)
+                uat, accepted = check_uat(github, feature, block, head, number, work.evidence)
                 problems += uat
-                finished.append(linked_check_entry(feature, block, people, number, evidence_verified=not uat))
+                entry = linked_check_entry(feature, block, people, number, evidence_verified=not uat)
+                entry["accepted"] = accepted
+                finished.append(entry)
     return problems, finished
 
 
@@ -1048,19 +1084,41 @@ def exempt_ids(evidence, requirements):
 
 
 def check_uat(github, feature, block, head, number, evidence=None):
-    """The UAT problems of the merge that finishes `feature` (section 10): each system's current recording of the
-    change (current_recordings) must have passed and be approved. The decisions are the ones maintainers and
-    administrators recorded on the Feature issue. CI reads both from GitHub, never from Denice.ai."""
+    """(problems, accepted): the UAT problems of the merge that finishes `feature` (section 10): each system's current
+    recording of the change (current_recordings) must have passed and be approved. The decisions are the ones
+    maintainers and administrators recorded on the Feature issue. CI reads both from GitHub, never from Denice.ai. When
+    there are none, `accepted` is exactly what passed (accepted_takes), for completion to keep; otherwise None."""
     where = f"pull request #{number}'s runs" if number else "this branch's pull request runs"
     if head is None:
-        return [f"#{feature.number}: UAT cannot be checked without the change's head commit."]
+        return [f"#{feature.number}: UAT cannot be checked without the change's head commit."], None
     current = current_recordings(github, feature, head, number, (block.get("demonstration") or {}).get("script"))
     decisions, _ = workitem.demonstration_decisions(feature, github.may_decide)
     alternative = None
     if (block.get("demonstration") or {}).get("kind") == "exception":
         named = (evidence or {}).get(feature.number)
         alternative = (named, *github.evidence_file(named, head)) if named else None
-    return workitem.uat_problems(feature, block, current, decisions, where, alternative)
+    problems = workitem.uat_problems(feature, block, current, decisions, where, alternative)
+    return problems, (None if problems else accepted_takes(block, head, current, decisions, alternative))
+
+
+def accepted_takes(block, head, current, decisions, alternative):
+    """What a passing UAT accepted, exactly, for completion to keep (bug #316): the head it judged and, for each system
+    the approved text names, the take (its recording's SHA-256, run and attempt, as its sidecar names them) with the
+    decision that approved it; or, for an approved exception, the agreed evidence file as CI read it. Called only when
+    uat_problems found nothing, so every system has an approved take."""
+    if (block.get("demonstration") or {}).get("kind") == "exception":
+        named = alternative[0]
+        return {"head": head, "exception": {"artifact": named.artifact, "path": named.path, "sha256": named.sha256,
+                                            "run_id": named.run, "run_attempt": named.attempt}}
+    takes = {}
+    for system in block.get("systems") or []:
+        take = current[workitem.RECORDING_OS[system]]
+        decision = decisions[take["recording_sha256"]]
+        takes[workitem.RECORDING_OS[system]] = {
+            "recording_sha256": take["recording_sha256"], "run_id": take.get("run_id"),
+            "run_attempt": take.get("run_attempt"),
+            "decision": {"by": decision.by, "by_id": decision.by_id, "comment": decision.comment, "at": decision.at}}
+    return {"head": head, "systems": sorted(takes), "takes": takes}
 
 
 def current_recordings(github, feature, head, number, script):
@@ -1075,8 +1133,8 @@ def current_recordings(github, feature, head, number, script):
     for the Feature on its system until a later attempt replaces it; an older approved take never stands behind it.
     Two attempts of one artifact (numbered folders of one probe, uploaded at one time) that are both current candidates
     are never told apart by their order or time: the system's recording is then unidentified too. A plan without a
-    script authorizes nothing (workitem.uat_problems). Work-check judges UAT by these, and the release publishes the
-    approved ones (eng/work/release.py uat_recordings)."""
+    script authorizes nothing (workitem.uat_problems). Work-check judges UAT by these; the gate's accepted takes among
+    them are what completion keeps and every release publishes (eng/work/release.py preserve, kept_recordings)."""
     since = git("show", "-s", "--format=%cI", head, what=f"read the date of {head}").strip()
     candidates = {}
     for attempt in github.recordings(head, since):
@@ -1205,7 +1263,7 @@ def brought_pulls(github, base_sha, head_sha, branch, carried=False, exclude=(),
         for pr in pulls:
             if pr["number"] not in numbers:
                 brought.pulls.append({**pr, "carried": carried, "move": moved is not None,
-                                      "own_changes": bool(moved and moved[3])})
+                                      "own_changes": bool(moved and moved[3]), "commit": commit})
                 numbers.add(pr["number"])
     return brought
 
@@ -1252,14 +1310,27 @@ def check_carried(github, pulls, enforcement):
     return problems, entries
 
 
-def completion_records(github, pulls, commit, run, attempt, people):
+def completion_pulls(github, branch, run, head, before, since_last_complete, out):
+    """The pull requests a completion job for the push `before`..`head` on `branch` reads: from the last completed push
+    with `since_last_complete` (completion_base), else from `before`."""
+    base = completion_base(github, branch, run, head, before, out) if since_last_complete else before
+    return brought_pulls(github, base, head, branch).pulls
+
+
+def completion_records(github, pulls, commit, run, attempt, people, again=None):
     """(issue number, comment) for every record the merged work earns and does not have yet, Tasks and Bugs first, then
-    each affected Feature. Running it again for the same commit finds the records already written and adds nothing."""
+    each affected Feature. Running it again for the same commit finds the records already written and adds nothing.
+    With `again` (a run), records that run posted count as not written, so a retried attempt of a push sees the same plan
+    its first attempt made, however much of it was posted."""
     completes = {entry.issue for pr in pulls for entry in pullrequest.read_work_block(pr["body"]).entries
                  if entry.role == "completes"}
     issues = {number: github.issue(number) for number in sorted(completes)}
-    trusted = github.ci_push_run
-    done = {n for n, issue in issues.items() if workitem.records(issue, trusted)}
+
+    def written(issue):
+        return bool(workitem.records(issue, lambda run_, commit_, attempt_: run_ != again
+                                     and github.ci_push_run(run_, commit_, attempt_)))
+
+    done = {n for n, issue in issues.items() if written(issue)}
     pending = []
     parents = set()
     for number, issue in issues.items():
@@ -1272,7 +1343,7 @@ def completion_records(github, pulls, commit, run, attempt, people):
             parents.add(number)
     for number in sorted(parents):
         feature = issues.get(number) or github.issue(number)
-        if feature.type != "Feature" or workitem.records(feature, trusted):
+        if feature.type != "Feature" or written(feature):
             continue
         if feature_finished(github, feature, completes, done, people, issues):
             pending.append((number, workitem.completion_record(feature, workitem.read_block(feature), commit, run, attempt)))
@@ -1441,11 +1512,9 @@ def main(argv=None, github=None, out=sys.stdout):
                   f"{len(problems)} problem(s): enforcement cannot start until every open issue passes", file=out)
             return 1 if problems else 0
         if args.command == "complete":
-            base_sha = args.base_sha
-            if args.since_last_complete:
-                base_sha = completion_base(github, args.branch, args.run, args.head_sha, args.base_sha, out)
-            pending = completion_records(github, brought_pulls(github, base_sha, args.head_sha, args.branch).pulls,
-                                         args.head_sha, args.run, args.attempt, people)
+            pulls = completion_pulls(github, args.branch, args.run, args.head_sha, args.base_sha, args.since_last_complete,
+                                     out)
+            pending = completion_records(github, pulls, args.head_sha, args.run, args.attempt, people)
             for number, comment in pending:
                 print(f"#{number}:\n{comment}\n", file=out)
                 if args.post:
