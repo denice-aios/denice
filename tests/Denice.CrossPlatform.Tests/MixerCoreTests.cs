@@ -299,14 +299,16 @@ public sealed class MixerCoreTests
         Assert.Equal(0, core.RegisteredSources);
     }
 
-    [Fact]
-    public void FakeOutput_StartsAfterItsFirstCycleAndStops()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FakeOutput_StartsAfterItsFirstCycleAndStops(bool buffered)
     {
         InstantWaitClock clock = InstantWaitClock.Create();
         using TestLayer layer = Begin(clock);
         var core = new MixerCore();
         _ = core.Register(new ConstantSource(0.5f, 0.5f));
-        using var output = new FakeMixerOutput();
+        using var output = new FakeMixerOutput(bufferedTime: buffered ? TimeSpan.FromMilliseconds(20) : null);
         output.Open(core, clock);
         Assert.True(core.Cycles >= 1);
         Assert.Throws<InvalidOperationException>(() => output.Open(core, clock));
