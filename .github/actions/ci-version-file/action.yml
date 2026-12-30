@@ -9,6 +9,7 @@ description: >
   computes a new number and writes the file unless promoting to fast, dev or main. Those promotions require a release
   or saved version file. eng/compute-build-id.sh adds this run's channel; the hash is the commit's
   own SHA. The file is saved again under this run's commit.
+  With a registry, promotions may only carry version files from a release-branch or working push of that exact commit.
   The commit: a pull request's head, a merge group's head, a push's commit.
   A pinned probe uses the published number when one exists, otherwise the commit's height (the same number across
   simultaneous launches). Probe version artifacts stay separate from ordinary CI version artifacts.
@@ -90,21 +91,31 @@ runs:
         fi
 
         # find_file <sha>: copy the oldest unexpired version-<sha> of this repository's ci.yml runs to $dir/version.json (the
-        # first run's file; every later save is the same file) and set found=true, or leave found empty when there is none.
+        # oldest eligible file, excluding temporary PR and queue numbers on promotion) and set found=true, or leave found empty when there is none.
         # Always called as a plain command, so set -e holds inside it: an API answer that cannot be read fails the step
         # instead of reading as "no file" (a new number would break the commit's version file).
         found=""
         find_file() {
-          local name="$VERSION_PREFIX$1" listing ids id path
+          local name="$VERSION_PREFIX$1" listing ids id run destination
           listing="$(gh api --paginate --slurp "repos/$REPOSITORY/actions/artifacts?name=$name&per_page=100")"
           ids="$(jq -r --argjson repo "$REPOSITORY_ID" '[.[].artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == $repo)]
                                                        | sort_by(.created_at) | .[].workflow_run.id' <<< "$listing")"
           for id in $ids; do
-            path="$(gh api "repos/$REPOSITORY/actions/runs/$id" --jq .path)"
-            if [ "$path" != "$WORKFLOW" ]; then
+            run="$(gh api "repos/$REPOSITORY/actions/runs/$id")"
+            if [ "$(jq -er .path <<< "$run")" != "$WORKFLOW" ]; then
               echo "run $id is not a $WORKFLOW run of $REPOSITORY"
               continue
             fi
+            # A working queue run saves a temporary version before the same SHA gets its permanent number.
+            # Promotion PRs can save another copy of that temporary version under the same name. Only the
+            # actual push owns the file. With no eligible file the registry step recovers the assignment.
+            destination="${DENICE_RELEASE_BRANCH:-}"
+            case ${destination#refs/heads/} in
+              fast|dev|main)
+                if [ -n "$REGISTRY" ] && ! jq -e --arg sha "$1" '
+                  .event == "push" and .head_sha == $sha and (.head_branch | IN("working", "fast", "dev", "main"))
+                ' <<< "$run" > /dev/null; then continue; fi ;;
+            esac
             rm -rf "$dir/download"
             gh run download "$id" --repo "$REPOSITORY" -n "$name" -D "$dir/download"
             mv "$dir/download/version.json" "$dir/version.json"
