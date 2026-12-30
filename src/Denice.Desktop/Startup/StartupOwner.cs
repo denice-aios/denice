@@ -255,7 +255,7 @@ internal sealed class StartupOwner : IDisposable
         string step = animation ? FinalAnimation : Named(waitingFor);
         string cause = (refused, step) switch
         {
-            (true, FinalAnimation) => string.Create(CultureInfo.InvariantCulture, $"{(_boundary!.AnimationTurnShown ? "animation-behind" : "animation-unfinished")} turn-shown={(_boundary.AnimationTurnShown ? "true" : "false")} behind-ms={Milliseconds(_boundary.AnimationBehindNanoseconds):F1} allowed-ms={Milliseconds(_boundary.AnimationAllowedNanoseconds):F1}"),
+            (true, FinalAnimation) => string.Create(CultureInfo.InvariantCulture, $"{(_boundary!.AnimationTurnShown ? "animation-behind" : "animation-unfinished")} turn-shown={(_boundary.AnimationTurnShown ? "true" : "false")} behind-ms={Milliseconds(_boundary.AnimationBehindNanoseconds):F1} allowed-ms={Milliseconds(_boundary.AnimationAllowedNanoseconds):F1} longest-gap-ms={Milliseconds(_boundary.AnimationLongestGapNanoseconds):F1}"),
             (true, FinalBoundary) => "missed-mixer-cycle",
             (true, _) => "unproven-step",
             (false, _) when _timedOut => "timeout",
