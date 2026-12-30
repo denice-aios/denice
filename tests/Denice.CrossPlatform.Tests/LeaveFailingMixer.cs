@@ -39,6 +39,6 @@ internal sealed class LeaveFailingMixer(IMixer real) : IMixer
 
     public void RenderCycle(Span<float> left, Span<float> right, long hostNanoseconds) => real.RenderCycle(left, right, hostNanoseconds);
 
-    public void RenderCycle(Span<float> left, Span<float> right, long hostNanoseconds, long captureNanoseconds, long silentThroughNanoseconds) =>
-        real.RenderCycle(left, right, hostNanoseconds, captureNanoseconds, silentThroughNanoseconds);
+    public void RenderCycle(Span<float> left, Span<float> right, long hostNanoseconds, long captureNanoseconds, long silentThroughNanoseconds, long? placementNanoseconds = null) =>
+        real.RenderCycle(left, right, hostNanoseconds, captureNanoseconds, silentThroughNanoseconds, placementNanoseconds);
 }

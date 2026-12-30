@@ -294,7 +294,9 @@ internal sealed unsafe partial class AudioToolbox : IAudioToolbox
             cycle.Begin(timestamp);
             try
             {
-                cycle.Target.Render(new AudioCycleTime(*(double*)timestamp, *(ulong*)(timestamp + 8)) { Cycle = cycle }, left, right);
+                // mFlags is the AudioTimeStamp's eighth long word, as Pull writes it: a sample time Core Audio did not set is none.
+                double? sampleTime = (*(uint*)(timestamp + (7 * sizeof(long))) & SampleTimeValid) != 0 ? *(double*)timestamp : null;
+                cycle.Target.Render(new AudioCycleTime(sampleTime, *(ulong*)(timestamp + 8)) { Cycle = cycle }, left, right);
             }
             finally
             {

@@ -40,6 +40,10 @@ internal sealed class MixerCore : IMixer
     private long _frameOffset;
     private int _reanchors;
     private long _largestDrift;
+    private long _hostOffset = long.MinValue;
+    private long _largestHostJump;
+    private long _nextPlacementFrame = long.MinValue;
+    private long _largestPlacementGap;
     private bool _sinkStarted;
     private bool _failureReported;
     private long _droppedReported;
@@ -99,6 +103,18 @@ internal sealed class MixerCore : IMixer
     internal long LargestDrift => Interlocked.Read(ref _largestDrift);
 
     /// <summary>
+    /// Gets the largest change, in frames, between one cycle and the next of how far its host time is from its placement:
+    /// how far the host stamps jumped against the output's own sample sequence.
+    /// </summary>
+    internal long LargestHostJump => Interlocked.Read(ref _largestHostJump);
+
+    /// <summary>
+    /// Gets the largest gap, in frames, between where a cycle's placement is and where the cycle before it ended on the
+    /// placement timeline: the largest skip (positive) or repeat (negative) of the output's own sample sequence.
+    /// </summary>
+    internal long LargestPlacementGap => Interlocked.Read(ref _largestPlacementGap);
+
+    /// <summary>
     /// Gets how many output failures were recorded since the mixer was made: a failed render, a lost output device or a
     /// failed output write, each at the MixerRender site through <see cref="RecordFailure"/>. Every one is counted, whichever
     /// failure the shared record kept first. Read from any thread, lock- and allocation-free.
@@ -126,7 +142,7 @@ internal sealed class MixerCore : IMixer
         RenderCycle(left, right, hostNanoseconds, hostNanoseconds, hostNanoseconds);
 
     /// <inheritdoc />
-    public void RenderCycle(Span<float> left, Span<float> right, long hostNanoseconds, long captureNanoseconds, long silentThroughNanoseconds)
+    public void RenderCycle(Span<float> left, Span<float> right, long hostNanoseconds, long captureNanoseconds, long silentThroughNanoseconds, long? placementNanoseconds = null)
     {
         // Real-time thread: no locks, no allocation; sources are read from an immutable snapshot.
         long cycle = Interlocked.Read(ref _cycles);
@@ -141,7 +157,9 @@ internal sealed class MixerCore : IMixer
             Span<float> mixRight = right[..count];
             MixerClaim[] claims = Volatile.Read(ref _claims);
             WarmUp? warmUp = Volatile.Read(ref _warmUp);
-            long cycleFrame = PlaceCycle(captureNanoseconds, frames) + (warmUp?.HostOffset(hostNanoseconds, captureNanoseconds) ?? 0);
+            long placement = placementNanoseconds ?? captureNanoseconds;
+            NoteJumps(hostNanoseconds, placement, frames);
+            long cycleFrame = PlaceCycle(placement, frames) + (warmUp?.HostOffset(hostNanoseconds, placement) ?? 0);
             foreach (MixerClaim claim in claims)
             {
                 if (warmUp is null)
@@ -366,6 +384,26 @@ internal sealed class MixerCore : IMixer
         _nextFrame = cycleFrame + frames;
         Volatile.Write(ref _frameOffset, cycleFrame - hostFrame);
         return cycleFrame;
+    }
+
+    // How far the host stamps and the placement moved apart from one cycle to the next, and how far the placement skipped:
+    // numbers a failed start reports, never used to place anything.
+    private void NoteJumps(long hostNanoseconds, long placementNanoseconds, int frames)
+    {
+        long placementFrame = MixerClock.Frame(placementNanoseconds);
+        long offset = MixerClock.Frame(hostNanoseconds) - placementFrame;
+        if (_hostOffset != long.MinValue && Math.Abs(offset - _hostOffset) > _largestHostJump)
+        {
+            Interlocked.Exchange(ref _largestHostJump, Math.Abs(offset - _hostOffset));
+        }
+
+        if (_nextPlacementFrame != long.MinValue && Math.Abs(placementFrame - _nextPlacementFrame) > Math.Abs(_largestPlacementGap))
+        {
+            Interlocked.Exchange(ref _largestPlacementGap, placementFrame - _nextPlacementFrame);
+        }
+
+        _hostOffset = offset;
+        _nextPlacementFrame = placementFrame + frames;
     }
 
     /// <summary>
