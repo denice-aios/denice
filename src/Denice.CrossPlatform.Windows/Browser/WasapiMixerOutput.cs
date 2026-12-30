@@ -129,6 +129,12 @@ internal sealed class WasapiMixerOutput : IMixerOutput
     internal static long OutputNanoseconds(long timestamp, long frequency, uint queuedFrames) =>
         FrameClock.Nanoseconds(timestamp, frequency) + (queuedFrames * 1_000_000_000L / IMixer.SampleRate);
 
+    // Report to the renderer that opened this output. The mixer also counts failures for startup.
+    private static bool RecordFailure(IMixerRender render, Exception error) =>
+        render is IMixer mixer
+            ? mixer.RecordFailure(CallbackSites.MixerRender, error)
+            : render.Failures.Record(CallbackSites.MixerRender, error);
+
     private long StartedCycles()
     {
         if (Volatile.Read(ref _startFailure) is { } failure)
@@ -172,7 +178,7 @@ internal sealed class WasapiMixerOutput : IMixerOutput
             _trace.Enter(StartStep.Opened);
             RenderUntilStopped(render, endpoint, ref stream);
         }
-        catch (Exception error) when (render.Failures.Record(CallbackSites.MixerRender, error))
+        catch (Exception error) when (RecordFailure(render, error))
         {
             // Recorded for the main thread; before the first cycle the failure also ends Open with its cause.
             if (Cycles == 0)
@@ -245,7 +251,7 @@ internal sealed class WasapiMixerOutput : IMixerOutput
         if (!_endpointFailureReported)
         {
             _endpointFailureReported = true;
-            _ = render.Failures.Record(CallbackSites.MixerRender, new AudioDeviceException("The Windows audio output lost its render endpoint (" + reason + "); it keeps reopening the default endpoint."));
+            _ = RecordFailure(render, new AudioDeviceException("The Windows audio output lost its render endpoint (" + reason + "); it keeps reopening the default endpoint."));
         }
     }
 

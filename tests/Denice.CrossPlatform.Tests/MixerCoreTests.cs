@@ -6,6 +6,7 @@ using Denice.CrossPlatform.Failures;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
+using Denice.Desktop.Startup;
 using Denice.TestHelpers;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -56,6 +57,52 @@ public sealed class MixerCoreTests
         Assert.Equal(1f, left[MixerCore.MaximumCycleFrames - 1]);
         Assert.Equal(0f, left[MixerCore.MaximumCycleFrames]);
         Assert.Equal(0f, right[^1]);
+    }
+
+    [Fact]
+    public void TheFirstCycleAtHostZero_IsPlacedWithoutAFailure()
+    {
+        using TestLayer layer = Begin(new FakeTimeProvider());
+        var core = new MixerCore();
+
+        core.RenderCycle(new float[Frames], new float[Frames], 0);
+
+        Assert.Null(core.Failure);
+        Assert.Equal(0, core.FrameAt(0));
+        Assert.Equal(0, core.Reanchors);
+        Assert.Equal(0, core.LargestDrift);
+    }
+
+    // A simulation of the Linux ALSA fallback's loop (LinuxAlsaOutput.Run): 240-frame cycles, a wait only while more than two
+    // cycles are written ahead of the clock, the wait ending one cycle ahead. Stamped at the render's own moment, cycles
+    // rendered back to back share a stamp, and the mixer places them again a whole cycle apart; stamped from the frames
+    // written, as the output now stamps them, the sequence never breaks. A simulation of the code's pacing, not a run on Linux.
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void TheAlsaFallbacksPacing_StampedFromTheFramesWritten_NeverBreaksTheSequence(bool fromFramesWritten, bool placedAgain)
+    {
+        using TestLayer layer = Begin(new FakeTimeProvider());
+        const int CycleFrames = 240;
+        var core = new MixerCore();
+        float[] left = new float[CycleFrames];
+        float[] right = new float[CycleFrames];
+        const long Origin = 1_000_000_000_000;
+        long elapsedFrames = 0;
+        for (long cycle = 0; cycle < 2_000; cycle++)
+        {
+            long ahead = (cycle * CycleFrames) - elapsedFrames;
+            if (ahead > 2 * CycleFrames)
+            {
+                elapsedFrames += ahead - CycleFrames;
+            }
+
+            long stampFrames = fromFramesWritten ? cycle * CycleFrames : elapsedFrames;
+            core.RenderCycle(left, right, Origin + (stampFrames * 1_000_000_000 / IMixer.SampleRate));
+        }
+
+        Assert.Null(core.Failure);
+        Assert.Equal(placedAgain, core.Reanchors > 0);
     }
 
     [Fact]
@@ -280,6 +327,91 @@ public sealed class MixerCoreTests
     }
 
     /// <summary>Begins the test's layer: the mixer records its callback failures and waits on the given clock.</summary>
+    [Fact]
+    public void ARecordingDropAlone_FailsTheRecording_AndCountsNoOutputFailure()
+    {
+        using TestLayer layer = Begin(new FakeTimeProvider());
+        var core = new MixerCore();
+        Overflow(core);
+
+        var log = new SinkLog();
+        core.DrainTo(LoggingSink.Create(log));
+
+        Assert.Single(log.Errors);
+        Assert.Contains("mixed audio blocks were dropped", log.Errors[0], StringComparison.Ordinal);
+        Assert.Equal("MixedQueue", Assert.IsType<CallbackFailure>(core.Failures.First).Site.ToString());
+        Assert.Equal(0, core.OutputFailures);
+        Assert.Null(core.OutputFailure);
+    }
+
+    [Fact]
+    public void ARecordingDropThenARenderFailure_CountsTheOutputFailure_ThoughTheDropIsTheFailureKeptFirst()
+    {
+        using TestLayer layer = Begin(new FakeTimeProvider());
+        var core = new MixerCore();
+        Overflow(core);
+        core.DrainTo(LoggingSink.Create(new SinkLog()));
+
+        _ = core.Register(new ThrowingSource());
+        core.RenderCycle(new float[Frames], new float[Frames], 0);
+
+        Assert.Contains("dropped", core.Failure, StringComparison.Ordinal);
+        Assert.Equal(1, core.OutputFailures);
+        Assert.Equal("source failed", core.OutputFailure);
+    }
+
+    [Fact]
+    public void TheMixerOutputStep_LosesAnOutputFailureRecordedBeforeItStarted_EvenBehindARecordingDrop()
+    {
+        var core = new MixerCore();
+        using TestLayer layer = Begin(new FakeTimeProvider()).Use(core);
+        Overflow(core);
+        core.DrainTo(LoggingSink.Create(new SinkLog()));
+        _ = core.RecordFailure(CallbackSites.MixerRender, new AudioDeviceException("The output device was lost."));
+        var step = new MixerOutputStep();
+        var evidence = new LoggedEvidence();
+
+        Task started = step.StartAsync(evidence, CancellationToken.None);
+
+        Assert.True(started.IsCompletedSuccessfully);
+        Assert.Equal(["lost: the mixer's output recorded 1 failure(s) since it started, first: The output device was lost."], evidence.Reports);
+        Assert.Equal("unproven", step.Proof);
+    }
+
+    [Fact]
+    public void TheMixerOutputStep_ProvenAfterARecordingDrop_LosesAnOutputFailureAtTheCommit_AndNotBefore()
+    {
+        var core = new MixerCore();
+        using TestLayer layer = Begin(new FakeTimeProvider()).Use(core);
+        Overflow(core);
+        core.DrainTo(LoggingSink.Create(new SinkLog()));
+        var step = new MixerOutputStep();
+        var evidence = new LoggedEvidence();
+
+        Assert.True(step.StartAsync(evidence, CancellationToken.None).IsCompletedSuccessfully);
+        step.CheckBeforeCommit();
+        Assert.Equal(["ready"], evidence.Reports);
+        Assert.StartsWith("2000 cycles rendered, no output failure since the mixer started", step.Proof, StringComparison.Ordinal);
+
+        _ = core.RecordFailure(CallbackSites.MixerRender, new AudioDeviceException("The Windows audio output lost its render endpoint."));
+        step.CheckBeforeCommit();
+        step.CheckBeforeCommit();
+
+        Assert.Equal(["ready", "lost: the mixer's output recorded a failure before the transition"], evidence.Reports);
+    }
+
+    // Renders sounding cycles until the mixed queue, never drained, has dropped blocks.
+    private static void Overflow(MixerCore core)
+    {
+        _ = core.Register(new ConstantSource(0.25f, 0.25f));
+        float[] left = new float[Frames];
+        float[] right = new float[Frames];
+        for (int cycle = 0; cycle < 2000; cycle++)
+        {
+            core.RenderCycle(left, right, cycle);
+        }
+    }
+
     private static TestLayer Begin(TimeProvider clock) =>
         TestLookup.Begin(Unfaked.Fail).RecordsCallbackFailures().Use(clock);
 
@@ -337,5 +469,15 @@ public sealed class MixerCoreTests
             Entered.Set();
             Release.Wait();
         }
+    }
+
+    /// <summary>A step's evidence handle that logs each report.</summary>
+    private sealed class LoggedEvidence : IStartupEvidence
+    {
+        internal List<string> Reports { get; } = [];
+
+        public void ReportReady() => Reports.Add("ready");
+
+        public void ReportLost(string reason) => Reports.Add("lost: " + reason);
     }
 }

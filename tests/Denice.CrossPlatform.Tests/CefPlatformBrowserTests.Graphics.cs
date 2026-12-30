@@ -47,6 +47,57 @@ public sealed partial class CefPlatformBrowserTests
     }
 
     [Fact]
+    public async Task TheGraphicsSeenDrawing_AreTheirEvidence_AndAFreshDrawingIsSeenWhenWanted_NeverDown()
+    {
+        using TestLayer layer = Begin();
+        using BrowserMixer mixer = StartMixer();
+        (CefPlatformBrowser browser, Task watched) = StartWithProcess41();
+        GraphicsProcessReporter reporter = ServiceLookup.Get<GraphicsProcessReporter>();
+        Load();
+        Pump(browser, TimeSpan.FromSeconds(1.2), answer: true, paint: true);
+        GraphicsDrawing first = reporter.Drawing!;
+        first.Target.Should().Be(new GraphicsTarget(41, 0), "the Up's own process, before any loss");
+
+        // Up and quiet, no frame is asked; a fresh drawing wanted asks them again, and the part is never reported down for it.
+        int asked = FrameQuestions;
+        long wanted = _clock.GetTimestamp();
+        reporter.WantFresh(wanted);
+        Pump(browser, TimeSpan.FromSeconds(0.5), answer: true, paint: true);
+        FrameQuestions.Should().BeGreaterThan(asked, "the page's frames are asked again");
+        reporter.Drawing.Should().Be(first, "half a second of frames is not yet a drawing");
+        Pump(browser, TimeSpan.FromSeconds(0.6), answer: true, paint: true);
+
+        reporter.Drawing!.Target.Should().Be(first.Target, "the same healthy process, seen drawing again");
+        reporter.Drawing.At.Should().BeGreaterThan(wanted);
+        reporter.FreshWantedAfter.Should().BeNull("the want was answered");
+        _status.Reports.Should().Equal("webengine.graphics up gpu process 41 drawing the page for 1 s");
+        int answered = FrameQuestions;
+        Pump(browser, TimeSpan.FromSeconds(1), answer: true, paint: true);
+        FrameQuestions.Should().Be(answered, "nothing more is asked once the want was answered");
+        await Close(browser, watched);
+    }
+
+    [Fact]
+    public async Task AFreshDrawingWanted_IsNotSeenFromFramesWithNoPictureSinceTheWant()
+    {
+        using TestLayer layer = Begin();
+        using BrowserMixer mixer = StartMixer();
+        (CefPlatformBrowser browser, Task watched) = StartWithProcess41();
+        GraphicsProcessReporter reporter = ServiceLookup.Get<GraphicsProcessReporter>();
+        Load();
+        Pump(browser, TimeSpan.FromSeconds(1.2), answer: true, paint: true);
+        GraphicsDrawing first = reporter.Drawing!;
+
+        long wanted = _clock.GetTimestamp();
+        reporter.WantFresh(wanted);
+        Pump(browser, TimeSpan.FromSeconds(1.5), answer: true, paint: false);
+
+        reporter.Drawing.Should().Be(first, "frames that answer with no new picture from the process are not a drawing");
+        reporter.FreshWantedAfter.Should().Be(wanted);
+        await Close(browser, watched);
+    }
+
+    [Fact]
     public async Task ABreakInThePagesFrames_LongerThanTheGap_StartsTheSecondOver()
     {
         using TestLayer layer = Begin();
@@ -96,6 +147,7 @@ public sealed partial class CefPlatformBrowserTests
         Pump(browser, OneFrame, answer: true, paint: true);
         _runtime.State!.OnBeforeClose();
         Pump(browser, OneFrame, answer: false, paint: false);
+        ServiceLookup.Get<GraphicsProcessReporter>().Drawing.Should().BeNull("the lost process's drawing is no evidence");
         Task second = ServiceLookup.Get<GraphicsProcessReporter>().Announced(42);
         Pump(browser, TimeSpan.FromSeconds(2), answer: false, paint: true);
         Assert.Equal(["webengine.graphics up gpu process 41 drawing the page for 1 s", "webengine.graphics down gpu process 41 exited 11"], _status.Reports);
@@ -103,6 +155,7 @@ public sealed partial class CefPlatformBrowserTests
         Load();
         Pump(browser, TimeSpan.FromSeconds(1.1), answer: true, paint: true);
         Assert.Equal("webengine.graphics up gpu process 42 drawing the page for 1 s", _status.Reports[^1]);
+        ServiceLookup.Get<GraphicsProcessReporter>().Drawing!.Target.Should().Be(new GraphicsTarget(42, 1), "the new process, after one loss");
         Assert.Equal(PageQuestions.Pointer(1, 0), _runtime.View.Scripts[^1]);
         PageCheckLines().Should().Equal("page check state=asked");
 

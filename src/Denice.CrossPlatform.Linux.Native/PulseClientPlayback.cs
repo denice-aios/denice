@@ -15,6 +15,7 @@ namespace Denice.CrossPlatform.Linux.Native;
 internal sealed class PulseClientPlayback(PulseConnection connection, PulsePlayback playback, IPulsePlaybackSource source) : IPulseStreamWriter
 {
     private readonly int _frameBytes = playback.Channels * sizeof(float);
+    private bool _writeRefusedReported;
 
     /// <summary>Gets the connection the stream is on.</summary>
     internal PulseConnection Connection { get; } = connection;
@@ -30,6 +31,13 @@ internal sealed class PulseClientPlayback(PulseConnection connection, PulsePlayb
             for (int frames = bytes / _frameBytes; frames > 0;)
             {
                 int written = ServiceLookup.Get<IPulseAudio>().StreamWriteInterleaved(stream, Math.Min(frames, playback.MaximumFramesPerFill) * _frameBytes, this);
+                if (written < 0 && !_writeRefusedReported)
+                {
+                    // The server gave no buffer or refused the write: a confirmed output write failure, offered once.
+                    _writeRefusedReported = true;
+                    _ = source.Failed(new InvalidOperationException("PulseAudio refused a playback write; the browser audio output could not be written."));
+                }
+
                 if (written <= 0)
                 {
                     return;

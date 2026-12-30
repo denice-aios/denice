@@ -134,7 +134,63 @@ globalThis.__deniceDiagnostics ??= (() => {
     }
   };
 
+  // The bytes of base64 text as little-endian 32-bit floats: the samples of one channel of a sound the host gives.
+  const floats = text => {
+    const bytes = Uint8Array.from(atob(text), ch => ch.charCodeAt(0));
+    if (bytes.length % 4 !== 0) {
+      throw new Error('the samples are not whole 32-bit floats');
+    }
+    return new Float32Array(bytes.buffer);
+  };
+
   const operations = {
+    // Plays the startup warm-up's lead, the static and hum before the thump, once, at once, on a fresh 48 kHz context of
+    // this execution, from the samples the host gives, and answers as soon as it is started; the host's release stops it
+    // and closes the context. A second lead in the same execution is refused.
+    // The startup lead in two steps, so the costly part never sits between the command to play and the planned moment:
+    // leadPrepare decodes the samples, opens and resumes a fresh 48 kHz context (its output stream opens now, playing
+    // silence) and loads the buffer; leadStart only starts it, at once.
+    async leadPrepare(args) {
+      const receivedMs = performance.now();
+      const held = own(args.execution);
+      if (held.lead) {
+        throw new Error('this execution already prepared its lead-in');
+      }
+      held.lead = { started: false };
+      const left = floats(args.left);
+      const right = floats(args.right);
+      if (left.length !== right.length || left.length === 0) {
+        throw new Error('the lead-in channels differ in length or are empty');
+      }
+      const c = await fresh(held);
+      const buffer = c.createBuffer(2, left.length, RATE);
+      buffer.copyToChannel(left, 0);
+      buffer.copyToChannel(right, 1);
+      const node = c.createBufferSource();
+      node.buffer = buffer;
+      node.connect(c.destination);
+      held.sources.add(node);
+      node.onended = () => held.sources.delete(node);
+      held.lead.node = node;
+      held.lead.context = c;
+      return answer(args.execution, { frames: left.length, receivedMs, preparedMs: performance.now(), state: c.state });
+    },
+
+    leadStart(args) {
+      const receivedMs = performance.now();
+      const held = own(args.execution);
+      if (!held.lead || !held.lead.node) {
+        throw new Error('this execution has no prepared lead-in');
+      }
+      if (held.lead.started) {
+        throw new Error('this execution already started its lead-in');
+      }
+      held.lead.started = true;
+      const at = held.lead.context.currentTime;
+      held.lead.node.start(at);
+      return answer(args.execution, { contextSeconds: at, receivedMs, startedMs: performance.now() });
+    },
+
     async tone(args) {
       const held = own(args.execution);
       const c = await fresh(held);

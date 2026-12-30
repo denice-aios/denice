@@ -6,6 +6,7 @@ using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Settings;
+using Denice.Desktop.Startup;
 
 namespace Denice.Desktop;
 
@@ -68,5 +69,7 @@ public static class Registration
         r.Shared<IRedirectionProbe>(_ => new NoRedirectionProbe());
         r.Shared<IAudioTrace>(_ => new AudioTrace());
         r.Add<IShutdownHold>(new DesktopShutdownHold());
+
+        Startup.Registration.Register(r);
     }
 }

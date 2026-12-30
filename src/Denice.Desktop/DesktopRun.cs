@@ -8,6 +8,7 @@ using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
 using Denice.Desktop.Settings;
+using Denice.Desktop.Startup;
 using SkiaSharp;
 using Xilium.CefGlue;
 
@@ -77,6 +78,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         }
 
         _shutdownPending = true;
+        ServiceLookup.Get<DesktopRunSession>().Follow(application);
         _recording.Reset();
         _graphics.Reset();
         _statistics.Reset();
@@ -336,9 +338,9 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     private void RunFrames(IDesktopWindow window, DesktopFrames frames, IFrameRunner frameThread, IApplicationSession application, IStartupTimeline startup)
     {
         var follower = new ApplicationPageFollower();
+        using StartupOwner owner = ServiceLookup.Get<StartupOwner>().Begin();
         bool firstFrameReported = ReportFirstFrame(frames, startup);
         bool showFinishedReported = false;
-        bool thumpReported = false;
         while (window.IsOpen && !ServiceLookup.Get<IPlatformBrowser>().IsClosed)
         {
             using (window.BeginIteration())
@@ -355,12 +357,6 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
                 FollowWindow(window, frames);
                 frames.ShowPendingStatus();
                 firstFrameReported = firstFrameReported || ReportFirstFrame(frames, startup);
-                if (!thumpReported && frames.Thumped)
-                {
-                    thumpReported = true;
-                    startup.Thump();
-                }
-
                 if (!showFinishedReported && frames.ShowFinished)
                 {
                     showFinishedReported = true;
@@ -368,10 +364,10 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
                 }
 
                 follower.Tick(frames.HasPage, application, startup);
-                if (follower.FirstApplicationReady.HasValue)
-                {
-                    frames.Ready();
-                }
+
+                // The start's one owner: it plans the finish once its steps are proven and writes the start's end once the
+                // boundary committed; a loaded page alone ends nothing.
+                owner.Tick(frames);
 
                 // The run's normal break point: code asked the run to end (a diagnostics script's application.stop or end).
                 if (ServiceLookup.Get<IRunControl>().EndRequested)

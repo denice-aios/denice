@@ -75,6 +75,7 @@ internal sealed class BootShow
     private readonly Queue<int> _plannedLoops = new();
     private readonly HostSound _sound;
     private double _jitterAt = double.PositiveInfinity;
+    private Func<bool>? _release;
     private bool _faster;
     private int _edge;
     private int _shellEdge;
@@ -167,12 +168,19 @@ internal sealed class BootShow
     /// first call counts.
     /// </summary>
     /// <param name="seconds">The time ready reached the show.</param>
-    internal void Ready(double seconds)
+    /// <param name="release">
+    /// What the jitter asks, at the return to the mark where it is due, before it starts: whether the start went online at
+    /// that moment. Until it answers yes the mark keeps looping, so a start that did not commit never shows the thump.
+    /// </param>
+    internal void Ready(double seconds, Func<bool> release)
     {
+        ArgumentNullException.ThrowIfNull(release);
         if (IsReady)
         {
             return;
         }
+
+        _release = release;
 
         Sound = _sound;
         OrbClip clip = _graph.Edges[_edge].Clip;
@@ -335,7 +343,7 @@ internal sealed class BootShow
     private void AtMark(int mark)
     {
         _clipStart = _stepStart;
-        if (_stepStart >= _jitterAt - 1e-9)
+        if (_stepStart >= _jitterAt - 1e-9 && _release is { } release && release())
         {
             _edge = _graph.FindEdge(OrbClip.JitterToStart, mark);
             _variation = Pick(_opening.JitterVariations);

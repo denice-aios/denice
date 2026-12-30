@@ -84,7 +84,7 @@ public sealed class ApplicationPageFollowerTests
         follower.Tick(hasFrame: true, session, startup);
         follower.FirstApplicationReady.Should().Be(readyAt);
         follower.ShowingApplication.Should().BeTrue();
-        startupLines.Should().Equal("startup event=main ms=0", "startup event=ready ms=" + (long)clock.GetElapsedTime(zero, readyAt).TotalMilliseconds);
+        startupLines.Should().Equal(["startup event=main ms=0"], "a loaded page is progress only: the start ends at the one transition to Online, never at the page's load");
     }
 
     [Fact]
@@ -99,7 +99,7 @@ public sealed class ApplicationPageFollowerTests
         int navigations = script.Navigations.Count;
         Poll();
         script.Navigations.Should().HaveCount(navigations, "the same status is not reloaded");
-        startupLines.Should().NotContain(line => line.StartsWith("startup event=fallback", StringComparison.Ordinal), "the start ended at ready");
+        startupLines.Should().Contain(line => line.StartsWith("startup event=fallback", StringComparison.Ordinal), "a loaded page did not end the start, so falling back after it is still part of the start");
     }
 
     [Fact]
@@ -229,6 +229,7 @@ public sealed class ApplicationPageFollowerTests
     {
         TestLayer layer = TestLookup.Begin(Unfaked.Fail).Use<TimeProvider>(clock).Use(script.Browser())
             .Use(RecordingStatus.Create(status))
+            .Use(FakeStartupOnline.Create(new StartupOnlineSwitch()))
             .Shared(_ => new ApplicationPageWatch());
         startup = new StartupTimeline(zero, startupLines.Add, () => { });
         follower = new ApplicationPageFollower();

@@ -178,7 +178,7 @@ public sealed class OrbCostTests(ITestOutputHelper output)
         {
             BootShow show = BootShow.Create();
             show.FollowMotion(reduced);
-            show.Ready(0);
+            show.Ready(0, static () => true);
             var poses = new List<OrbPose>();
             for (int frame = 0; frame < part.To; frame++)
             {

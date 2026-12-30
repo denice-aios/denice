@@ -60,6 +60,38 @@ public sealed partial class CefPlatformBrowserTests
     }
 
     [Fact]
+    public async Task AReadyPageWantedFresh_IsCheckedAgainWhereItStands_NeverDown()
+    {
+        using TestLayer layer = Begin();
+        using BrowserMixer mixer = StartMixer();
+        (CefPlatformBrowser browser, Task watched) = StartApplicationPage();
+        ConnectedAndChecked(browser);
+        Answer(PageQuestions.Listening + "1 3");
+        Pump(browser, OneFrame, answer: false, paint: false);
+        Answer(PageQuestions.PointerAnswered + "1 3 5 5");
+        Pump(browser, OneFrame, answer: false, paint: false);
+        ApplicationPageWatch page = ServiceLookup.Get<ApplicationPageWatch>();
+        PageReadiness first = page.Current!;
+
+        long wanted = _clock.GetTimestamp();
+        page.WantFresh(wanted);
+        page.FreshWanted.Should().BeTrue();
+        Pump(browser, OneFrame, answer: true, paint: true);
+        _runtime.View.Scripts[^1].Should().Be(PageQuestions.Pointer(2, Revision), "the ready page is checked again where it stands");
+        page.Current.Should().Be(first, "it stays ready while it is checked");
+        Answer(PageQuestions.Listening + "2 3");
+        Pump(browser, OneFrame, answer: false, paint: false);
+        Answer(PageQuestions.PointerAnswered + "2 3 5 5");
+        Pump(browser, OneFrame, answer: false, paint: false);
+
+        page.Current!.PageRevision.Should().Be(Revision);
+        page.Current.ReadyAt.Should().BeGreaterThan(wanted, "its readiness carries the later check's moment");
+        page.FreshWanted.Should().BeFalse();
+        _status.Reports.Should().NotContain(report => report.StartsWith("webengine.page down", StringComparison.Ordinal));
+        await Close(browser, watched);
+    }
+
+    [Fact]
     public async Task AnAnswerOfAnotherCheckOrRevision_IsNotTheChecks()
     {
         using TestLayer layer = Begin();

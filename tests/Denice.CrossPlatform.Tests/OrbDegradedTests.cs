@@ -156,7 +156,7 @@ public sealed class OrbDegradedTests
         using var host = FakeDesktopHost.Begin(_clock);
         DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
         frames.Start(encoders: null);
-        frames.Ready();
+        _ = frames.PlanFinish(frames.Seconds, static () => true);
         _clock.Advance(TimeSpan.FromSeconds(8));
         frames.Render();
         frames.ShowFinished.Should().BeTrue();
@@ -184,7 +184,7 @@ public sealed class OrbDegradedTests
         var passing = SKRect.Create(362, 200, 300, 300);
         frames.OrbSlot = spot;
         frames.Start(encoders: null);
-        frames.Ready();
+        _ = frames.PlanFinish(frames.Seconds, static () => true);
         _clock.Advance(TimeSpan.FromSeconds(8));
         frames.Render();
         int before = host.Window.Presented.Count;
@@ -210,7 +210,7 @@ public sealed class OrbDegradedTests
         using var host = FakeDesktopHost.Begin(_clock);
         DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
         frames.Start(encoders: null);
-        frames.Ready();
+        _ = frames.PlanFinish(frames.Seconds, static () => true);
         _clock.Advance(TimeSpan.FromSeconds(8));
         frames.Render();
         OrbLines(host).Should().BeEmpty("nothing is Down, so the orb is normal and nothing changed");

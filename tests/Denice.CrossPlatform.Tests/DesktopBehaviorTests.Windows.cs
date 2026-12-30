@@ -93,8 +93,8 @@ public sealed class DesktopBehaviorTests
         // ends with that error before any frame is presented or the browser starts, and the existing file is untouched. The
         // run's platform (the desktop, its window, encoder and mixer) is registered fresh on the test's layer, so this run
         // leaves production's shared services untouched.
-        using TestLayer t = TestLookup.BeginReal();
-        t.Register(PlatformServices.Register);
+        using TestLayer platform = TestLookup.BeginReal().Register(PlatformServices.Register);
+        using TestLayer t = QuietStartup.BeforeRecording();
         string directory = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-windows-recording-");
         try
         {
@@ -109,6 +109,7 @@ public sealed class DesktopBehaviorTests
             Exception? failure = Record.Exception(() => desktop.RunAndShutDown(run => run.Run(session, QuietStartup.Create(clock))));
 
             Assert.NotNull(failure);
+            Assert.IsNotType<ServiceRegistrationException>(failure);
             Assert.Equal("existing recording", ServiceLookup.Get<IFileReader>().ReadAllText(existing));
             Assert.Contains("Rendered 0 frames;", desktop.LastFrameStatistics, StringComparison.Ordinal);
             RecordingAssert.NoError(desktop.LastRecordingError);

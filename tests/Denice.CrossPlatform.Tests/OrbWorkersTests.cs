@@ -223,7 +223,7 @@ public sealed class OrbWorkersTests
     private static IEnumerable<Shown> Poses()
     {
         BootShow show = BootShow.Create();
-        show.Ready(1);
+        show.Ready(1, static () => true);
         for (int frame = 0; frame < 240; frame += 8)
         {
             yield return new Shown(frame * Frame, show.Advance(frame * Frame, anyDown: false));

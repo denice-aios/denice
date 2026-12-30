@@ -39,7 +39,7 @@ public sealed class BootShowTests
         BootShow show = Show();
         Play(show, 0, 0.3);
 
-        show.Ready(0.3);
+        show.Ready(0.3, static () => true);
 
         double earliest = Math.Max(BootShow.JitterFrom, BootShow.MarkFormed + WarmUp);
         show.JitterAt.Should().BeGreaterThanOrEqualTo(earliest - 1e-9, "the warm-up starts once Denice is ready and the coin has formed");
@@ -66,7 +66,7 @@ public sealed class BootShowTests
         BootShow show = BootShow.Create(sound);
         Play(show, 0, 0.3);
 
-        show.Ready(0.3);
+        show.Ready(0.3, static () => true);
 
         show.JitterAt.Should().BeApproximately(220.0 / 60, 1e-9, "the formed coin at frame 80, then 2.25 s of turns and stillness, to the next shared return to the mark");
         show.Sound.Should().BeSameAs(sound);
@@ -93,7 +93,7 @@ public sealed class BootShowTests
         Play(show, 0, ready);
         show.CoinTurnsAt(ready).Should().Be(0, "the coin is still before ready");
 
-        show.Ready(ready);
+        show.Ready(ready, static () => true);
 
         double thump = show.JitterAt;
         double turnsFrom = thump - BootShow.CoinStillSeconds - BootShow.CoinTurnSeconds;
@@ -124,7 +124,7 @@ public sealed class BootShowTests
         show.Sound.Should().BeNull("ready has not reached the show");
         show.SoundAt.Should().Be(double.PositiveInfinity);
 
-        show.Ready(8);
+        show.Ready(8, static () => true);
         show.JitterAt.Should().BeGreaterThanOrEqualTo(8 + WarmUp, "the sound's surge leads the jitter as on the page");
         show.JitterAt.Should().BeLessThan(8 + WarmUp + (4 * Step) + 1e-9, "the jitter starts at a return to the mark within a loop and a step");
         ShouldBeShared(show.JitterAt);
@@ -158,9 +158,9 @@ public sealed class BootShowTests
     public void OnlyTheFirstReadyCountsAndTheShowEndsOnce()
     {
         BootShow show = Show();
-        show.Ready(3);
+        show.Ready(3, static () => true);
         double soundAt = show.SoundAt;
-        show.Ready(5);
+        show.Ready(5, static () => true);
         show.JitterAt.Should().BeInRange(3 + WarmUp, 3 + WarmUp + (4 * Step) + 1e-9);
         show.SoundAt.Should().Be(soundAt);
 
@@ -194,7 +194,7 @@ public sealed class BootShowTests
         BootShow show = Show();
         Play(show, 0, ready);
 
-        show.Ready(ready);
+        show.Ready(ready, static () => true);
 
         ShouldBeShared(show.JitterAt);
         show.JitterAt.Should().BeGreaterThanOrEqualTo(Math.Max(BootShow.JitterFrom, Math.Max(ready, BootShow.MarkFormed) + WarmUp) - 1e-9);
@@ -211,7 +211,7 @@ public sealed class BootShowTests
         show.Advance(1.1).Faster.Should().BeTrue("Reduce Motion is off");
         show.FollowMotion(true);
         show.Advance(1.2).Faster.Should().BeFalse();
-        show.Ready(1.2);
+        show.Ready(1.2, static () => true);
         Play(show, 1.2, show.JitterAt + (BootShow.End - BootShow.JitterFrom));
         show.Finished.Should().BeTrue("the show plays the same in both");
     }
@@ -242,16 +242,16 @@ public sealed class BootShowTests
         frames.Render();
         host.Window.Presented[^1].Look.Morph.Should().Be(1, "the mark holds until ready");
         statistics.ShowReadySeconds.Should().BeNull("ready has not reached the show");
-        frames.Ready();
+        _ = frames.PlanFinish(frames.Seconds, static () => true);
         frames.ShowFinished.Should().BeFalse();
         BootShow planned = BootShow.Create();
         planned.Advance(0);
         planned.Advance(3);
-        planned.Ready(3);
+        planned.Ready(3, static () => true);
         statistics.ShowReadySeconds.Should().Be(3, "the statistics keep when ready reached the show on the frame clock");
         statistics.ShowJitterSeconds.Should().BeApproximately(planned.JitterAt, 1e-9, "and the jitter the show's rule puts after it");
         _clock.Advance(TimeSpan.FromSeconds(Frame));
-        frames.Ready();
+        frames.PlanFinish(frames.Seconds, static () => true).Should().BeNull("only the first plan counts");
         statistics.ShowReadySeconds.Should().Be(3, "only the first ready counts");
         int framesToJitter = (int)Math.Ceiling((planned.JitterAt - 3) / Frame) + 1;
         for (int frame = 0; frame < framesToJitter && !(host.Window.Presented[^1].Look.Jitter > 0); frame++)
@@ -260,8 +260,8 @@ public sealed class BootShowTests
             frames.Render();
         }
 
-        host.Window.Presented[^1].Look.Jitter.Should().BePositive("the jitter follows ready at the next return to the mark");
-        host.Sounds.Should().ContainSingle().Which.Should().BeSameAs(HostSound.Inviting);
+        host.Window.Presented[^1].Look.Jitter.Should().BePositive("the jitter follows ready at the next return to the mark once the start went online");
+        host.Sounds.Should().BeEmpty("the frames play nothing: the page plays the lead, and the hit follows only the start's commit");
 
         _clock.Advance(TimeSpan.FromSeconds(BootShow.End - BootShow.JitterFrom));
         frames.Render();
@@ -270,22 +270,41 @@ public sealed class BootShowTests
     }
 
     [Fact]
-    public void TheSoundStartsAtItsPlannedSampleThoughNoFrameIsDrawnAcrossIt()
+    public void TheFinishPlanGivesTheLeadsAndTheJittersMomentsOnTheFrameClockAndTheHostClock_AndPlaysNothing()
     {
         using var host = FakeDesktopHost.Begin(_clock);
         DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
         long origin = FrameClock.Nanoseconds(_clock.GetTimestamp());
         frames.Start(encoders: null);
         _clock.Advance(TimeSpan.FromSeconds(3));
-        frames.Ready();
-        int drawn = host.Window.Presented.Count;
+        FinishPlan plan = frames.PlanFinish(frames.Seconds, static () => true)!.Value;
         BootShow planned = BootShow.Create();
-        planned.Ready(3);
+        planned.Ready(3, static () => true);
 
-        host.SoundStarts.Should().ContainSingle("the mixer played the sound with no frame drawn after ready")
-            .Which.Should().BeCloseTo(origin + (long)Math.Round(planned.SoundAt * 1e9), 1_000_000_000 / MixerCore.SampleRate, "it starts at the sample of its planned moment on the frame clock, its lead before the jitter");
-        host.Sounds.Should().ContainSingle().Which.Should().BeSameAs(HostSound.Inviting);
-        host.Window.Presented.Should().HaveCount(drawn, "no frame was drawn across the planned moment");
+        plan.LeadAt.Should().BeApproximately(planned.SoundAt, 1e-9, "the lead is due its lead before the jitter");
+        plan.JitterAt.Should().BeApproximately(planned.JitterAt, 1e-9);
+        plan.LeadAtNanoseconds.Should().BeCloseTo(origin + (long)Math.Round(planned.SoundAt * 1e9), 1_000_000_000 / MixerCore.SampleRate, "on the host clock the mixer follows");
+        plan.JitterAtNanoseconds.Should().BeCloseTo(origin + (long)Math.Round(planned.JitterAt * 1e9), 1_000_000_000 / MixerCore.SampleRate);
+        host.Sounds.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AStartThatDidNotGoOnline_NeverShowsTheJitter_TheMarkKeepsLooping()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        frames.Start(encoders: null);
+        _clock.Advance(TimeSpan.FromSeconds(3));
+        FinishPlan plan = frames.PlanFinish(frames.Seconds, static () => false)!.Value;
+
+        for (double seconds = 3; seconds < plan.JitterAt + 6; seconds += Frame)
+        {
+            _clock.Advance(TimeSpan.FromSeconds(Frame));
+            frames.Render();
+            host.Window.Presented[^1].Look.Jitter.Should().Be(0, "no thump is shown for a start that did not commit");
+        }
+
+        frames.ShowFinished.Should().BeFalse();
     }
 
     [Theory]
@@ -305,7 +324,7 @@ public sealed class BootShowTests
         target.Canvas.Clear(SKColors.Black);
         BootShow show = Show();
         show.FollowMotion(!faster);
-        show.Ready(0);
+        show.Ready(0, static () => true);
 
         for (int frame = 0; frame < 3; frame++)
         {
@@ -341,7 +360,7 @@ public sealed class BootShowTests
         noShow.Should().Throw<ArgumentNullException>().WithParameterName("show");
 
         DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), Show());
-        Action early = frames.Ready;
+        Action early = () => frames.PlanFinish(0, static () => true);
         early.Should().Throw<InvalidOperationException>();
     }
 
