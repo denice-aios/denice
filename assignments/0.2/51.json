@@ -1,0 +1,10 @@
+{
+  "product": "denice",
+  "series": "0.2",
+  "patch": 51,
+  "commit": "112099f0563be811c2f68888880bd10aa555f423",
+  "tree": "9820659f7e68b165c60a478fdb297f7a0dd71cbb",
+  "predecessor": "b5169e9fbc31173547a723672691f8cafbf74be9",
+  "run": "52800336345",
+  "attempt": "1"
+}
