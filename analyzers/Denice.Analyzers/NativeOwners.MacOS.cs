@@ -44,6 +44,9 @@ internal static partial class NativeOwners
     /// <summary>The AudioToolbox framework.</summary>
     internal const string AudioToolbox = Frameworks + "AudioToolbox.framework/AudioToolbox";
 
+    /// <summary>The Core Audio framework (the HAL's audio objects: devices and their properties).</summary>
+    internal const string CoreAudio = Frameworks + "CoreAudio.framework/CoreAudio";
+
     /// <summary>The AVFAudio framework (the audio half of AVFoundation, home of the <c>AVSpeech*</c> classes).</summary>
     internal const string AVFAudio = Frameworks + "AVFAudio.framework/AVFAudio";
 
@@ -94,6 +97,11 @@ internal static partial class NativeOwners
             NativeOwnerEntry.Family(Foundation, objectiveCRuntime, "NSLog"),
             NativeOwnerEntry.WholeLibrary(CoreMedia, OwnerRow.Of(NativeNamespace, "ICoreMedia", inMacOsNative)),
             NativeOwnerEntry.WholeLibrary(AudioToolbox, OwnerRow.Of(NativeNamespace, "IAudioToolbox", inMacOsNative)),
+            NativeOwnerEntry.Family(
+                CoreAudio,
+                OwnerRow.Of(NativeNamespace, "IAudioToolbox", inMacOsNative),
+                "AudioObjectGetPropertyData",
+                "AudioObjectGetPropertyDataSize"),
             NativeOwnerEntry.WholeLibrary(AVFAudio, OwnerRow.Of(NativeNamespace, "ISpeechSynthesizerHook", inMacOsNative)),
             NativeOwnerEntry.Family(AppKit, OwnerRow.Of(NativeNamespace, "IAppKitApplication", inMacOsNative), "NSApplication"),
             NativeOwnerEntry.Family(

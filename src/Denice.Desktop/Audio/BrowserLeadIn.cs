@@ -40,6 +40,9 @@ internal sealed class BrowserLeadIn
     private int _returnedFrom;
     private long _firstArrived = -1;
     private long _firstStream = -1;
+    private long _firstSound = -1;
+    private int _firstSoundExact;
+    private long _lateLead = -1;
     private long _keptOutUntil = long.MinValue;
     private long _misalignedBy;
     private int _misalignedCycle;
@@ -117,6 +120,15 @@ internal sealed class BrowserLeadIn
     /// </summary>
     internal long FirstStream => Volatile.Read(ref _firstStream);
 
+    /// <summary>Gets the mixer frame of the first sounding frame of any stream registered after arming, or -1 before any.</summary>
+    internal long FirstSound => Volatile.Read(ref _firstSound);
+
+    /// <summary>Gets whether that first sounding frame was the lead's first sounding frame, bit-exact: 0 none yet, 1 exact, 2 not exact.</summary>
+    internal int FirstSoundExact => Volatile.Read(ref _firstSoundExact);
+
+    /// <summary>Gets the mixer frame at which the lead's first sound arrived after the evidence was lost, or -1 when it never did.</summary>
+    internal long LateLead => Volatile.Read(ref _lateLead);
+
     /// <summary>
     /// Gets how far the cycle that lost the lead as misaligned was from where the lead's next frame was due, in frames
     /// (positive: the cycle's place skipped frames, negative: it repeated them); zero before any.
@@ -147,6 +159,7 @@ internal sealed class BrowserLeadIn
     {
         int frames = Math.Min(left.Length, right.Length);
         NoteStream(claim, cycleFrame);
+        NoteFirstSound(claim, left[..frames], right[..frames], cycleFrame);
         if (Lost && OutOfMix(claim, left[..frames], right[..frames], cycleFrame))
         {
             return;
@@ -343,10 +356,31 @@ internal sealed class BrowserLeadIn
         }
 
         _stream = claim;
+        Volatile.Write(ref _lateLead, cycleFrame + from);
         _keptOutUntil = cycleFrame + from + (_expectedLeft.Length - _firstSounding);
         left.Clear();
         right.Clear();
         return true;
+    }
+
+    // Notes the first sounding frame of any stream registered after arming, and whether it is the lead's own: a failed
+    // start then says whether nothing sounded before the due frame or something other than the lead sounded first.
+    private void NoteFirstSound(MixerClaim claim, ReadOnlySpan<float> left, ReadOnlySpan<float> right, long cycleFrame)
+    {
+        if (claim.Sequence < _eligibleFrom || _firstSound >= 0)
+        {
+            return;
+        }
+
+        int from = FirstSounding(left, right);
+        if (from < 0)
+        {
+            return;
+        }
+
+        bool exact = Same(left[from], _expectedLeft[_firstSounding]) && Same(right[from], _expectedRight[_firstSounding]);
+        Volatile.Write(ref _firstSoundExact, exact ? 1 : 2);
+        Volatile.Write(ref _firstSound, cycleFrame + from);
     }
 
     // Notes the first cycle in which a stream registered after arming reached the mixer.

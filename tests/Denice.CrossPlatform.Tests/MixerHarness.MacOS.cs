@@ -102,14 +102,16 @@ internal static partial class MixerHarness
         /// <param name="sampleTime">The cycle's first frame on the device's sample timeline.</param>
         internal static void Render(IMixerRender render, float[] left, float[] right, long hostNanoseconds, long sampleTime)
         {
-            // The host time is in host ticks; one host-time conversion of a known tick count gives the ratio back.
+            // The host time is in host ticks; one host-time conversion of a known tick count gives the ratio back. The Core
+            // Audio cycle renders the mixer itself, as the macOS mixer output does, so the render the fake output was opened
+            // with is that mixer.
             double nanosecondsPerTick = ServiceLookup.Get<ICoreMedia>().HostTimeToNanoseconds(1_000_000_000) / 1e9;
-            ServiceLookup.Get<CoreAudioCycle>().Render(render, new AudioCycleTime(sampleTime, (ulong)(hostNanoseconds / nanosecondsPerTick)), left, right);
+            ServiceLookup.Get<CoreAudioCycle>().Render((IMixer)render, new AudioCycleTime(sampleTime, (ulong)(hostNanoseconds / nanosecondsPerTick)), left, right);
         }
 
         /// <summary>Renders one cycle through the registered Core Audio cycle into <see cref="Left"/> and <see cref="Right"/>, as the mixer's output unit does.</summary>
         /// <param name="render">The mixer core.</param>
-        internal void Render(IMixerRender render) => ServiceLookup.Get<CoreAudioCycle>().Render(render, default, Left, Right);
+        internal void Render(IMixer render) => ServiceLookup.Get<CoreAudioCycle>().Render(render, default, Left, Right);
     }
 
     /// <summary>The real audio toolbox, except that a fake Chromium stream's callback runs its managed render function.</summary>

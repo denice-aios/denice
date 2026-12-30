@@ -54,6 +54,8 @@ public class MacNativeOwnerRowsTests
     [InlineData(NativeOwners.LibSystem, "mach_task_self", Native, "IImagePatcher")]
     [InlineData(NativeOwners.AudioToolbox, "AudioOutputUnitStart", Native, "IAudioToolbox")]
     [InlineData(NativeOwners.AudioToolbox, "AudioConverterFillComplexBuffer", Native, "IAudioToolbox")]
+    [InlineData(NativeOwners.CoreAudio, "AudioObjectGetPropertyData", Native, "IAudioToolbox")]
+    [InlineData(NativeOwners.CoreAudio, "AudioObjectGetPropertyDataSize", Native, "IAudioToolbox")]
     [InlineData(NativeOwners.AVFAudio, "", Native, "ISpeechSynthesizerHook")]
     [InlineData(NativeOwners.AppKit, "NSApplication", Native, "IAppKitApplication")]
     [InlineData(NativeOwners.Security, "SecStaticCodeCheckValidity", Native, "ICodeSigning")]

@@ -11,6 +11,11 @@
 // and starts a 3000 Hz tone for 0.3 s).
 globalThis.__deniceDiagnostics ??= (() => {
   const RATE = 48000;
+  // The lead's start grid, in steps per second. Chromium starts a buffer source at its start time times the rate and, when
+  // that product falls short of a whole frame, reads every sample between two frames, interpolated, so the lead is no longer
+  // the samples the host gave. A context's currentTime is its frame count over the rate, which does not always multiply back
+  // to a whole frame; a time on this grid does: 1/128 s is exact in a double, and 375 whole frames at RATE.
+  const LEAD_GRID = 128;
   const RAMP = 19200;
   const SYNC_HZ = 3000;
   const SYNC_SECONDS = 0.3;
@@ -144,12 +149,12 @@ globalThis.__deniceDiagnostics ??= (() => {
   };
 
   const operations = {
-    // Plays the startup warm-up's lead, the static and hum before the thump, once, at once, on a fresh 48 kHz context of
+    // Plays the startup warm-up's lead, the static and hum before the thump, once, on a fresh 48 kHz context of
     // this execution, from the samples the host gives, and answers as soon as it is started; the host's release stops it
     // and closes the context. A second lead in the same execution is refused.
     // The startup lead in two steps, so the costly part never sits between the command to play and the planned moment:
     // leadPrepare decodes the samples, opens and resumes a fresh 48 kHz context (its output stream opens now, playing
-    // silence) and loads the buffer; leadStart only starts it, at once.
+    // silence) and loads the buffer; leadStart only starts it, at the next step of the lead's grid at least one step ahead.
     async leadPrepare(args) {
       const receivedMs = performance.now();
       const held = own(args.execution);
@@ -186,7 +191,8 @@ globalThis.__deniceDiagnostics ??= (() => {
         throw new Error('this execution already started its lead-in');
       }
       held.lead.started = true;
-      const at = held.lead.context.currentTime;
+      // At least one step ahead, so the start time is never already past: Chromium would start it at currentTime instead.
+      const at = (Math.floor(held.lead.context.currentTime * LEAD_GRID) + 2) / LEAD_GRID;
       held.lead.node.start(at);
       return answer(args.execution, { contextSeconds: at, receivedMs, startedMs: performance.now() });
     },

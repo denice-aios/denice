@@ -317,6 +317,57 @@ public sealed class BrowserAudioMixerTests
     }
 
     [Fact]
+    public void CoreAudioCycle_PlacesOnTheOutputsSampleCounter_SoOnlyARealSkipPlacesACycleAgain_AndRecordsAtHostTime()
+    {
+        using var streams = new FakeStreams();
+        using TestLayer layer = streams.Begin();
+        var mixer = new MixerCore();
+        _ = layer.Use<IMixer>(mixer);
+        float[] left = new float[Frames];
+        float[] right = new float[Frames];
+        const long Jump = 3164;
+        static long Host(long frame) => 1_000_000_000L + (frame * 1_000_000_000L / IMixer.SampleRate);
+        var hosts = new List<long>();
+        void Cycle(long hostFrame, long sample)
+        {
+            RenderBuffers.Render(mixer, left, right, Host(hostFrame), sample);
+            hosts.Add(Host(hostFrame));
+        }
+
+        // Speech keeps every cycle in the recording, so each recorded block's time can be read back.
+        mixer.QueueSpeech(Block(Frames * 16, 0.125f));
+
+        // Consecutive sample times whose host stamps jump 3164 frames ahead from the third cycle on: the output played every
+        // frame in order, so every cycle follows the one before it and only the host jump is reported.
+        for (int cycle = 0; cycle < 6; cycle++)
+        {
+            long sample = cycle * Frames;
+            Cycle(sample + (cycle >= 2 ? Jump : 0), sample);
+        }
+
+        Assert.Equal(0, mixer.Reanchors);
+        Assert.Equal(Jump, mixer.LargestHostJump);
+        Assert.Equal(0, mixer.LargestPlacementGap);
+
+        // The output's own sample counter skips 3164 frames: a real skip, so the cycle is placed again and the gap reported.
+        long skipped = (6 * Frames) + Jump;
+        Cycle(skipped + Jump, skipped);
+        Assert.Equal(1, mixer.Reanchors);
+        Assert.Equal(Jump, mixer.LargestPlacementGap);
+
+        // A cycle with no valid sample time is placed at its host time, as every cycle was before.
+        new RenderBuffers(Frames).Render(mixer);
+        Assert.Equal(2, mixer.Reanchors);
+
+        // The recording keeps each cycle's host time, jump included: the sample counter only places the warm-up.
+        var log = new SinkLog();
+        mixer.DrainTo(LoggingSink.Create(log));
+        double nanosecondsPerTick = ServiceLookup.Get<ICoreMedia>().HostTimeToNanoseconds(1_000_000_000) / 1e9;
+        long[] expected = [.. hosts.Select(host => ServiceLookup.Get<ICoreMedia>().HostTimeToNanoseconds((ulong)(host / nanosecondsPerTick)) / 1_000_000)];
+        Assert.Equal(expected, log.PacketTimes.Take(expected.Length));
+    }
+
+    [Fact]
     public void TheMacMixerOutputRendersTheRedirectionsCoreAudioCycle()
     {
         // The output and every redirected stream share the registered cycle, so each stream's callback receives the

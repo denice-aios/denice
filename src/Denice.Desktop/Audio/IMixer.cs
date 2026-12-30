@@ -68,5 +68,9 @@ public interface IMixer : IMixerRender
     /// <param name="hostNanoseconds">The host timestamp used by the mixer to schedule sound.</param>
     /// <param name="captureNanoseconds">The position of the first mixed sample on the capture timeline.</param>
     /// <param name="silentThroughNanoseconds">The latest capture time known to be silent if the cycle has no source.</param>
-    void RenderCycle(Span<float> left, Span<float> right, long hostNanoseconds, long captureNanoseconds, long silentThroughNanoseconds);
+    /// <param name="placementNanoseconds">
+    /// The cycle's first frame on the output's own sample sequence, which places the warm-up's lead and cue and decides when
+    /// a cycle is placed again; <see langword="null"/> places on <paramref name="captureNanoseconds"/>.
+    /// </param>
+    void RenderCycle(Span<float> left, Span<float> right, long hostNanoseconds, long captureNanoseconds, long silentThroughNanoseconds, long? placementNanoseconds = null);
 }

@@ -50,6 +50,8 @@ internal sealed class StartupOwner : IDisposable
     private StartupCoordinator.Boundary? _boundary;
     private BrowserLeadIn.LeadStatus? _leadStatus;
     private long _leadStream = -1;
+    private long _leadSound = -1;
+    private long _leadLate = -1;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="StartupOwner"/> class: the process's one owner, made by the composition,
@@ -228,11 +230,13 @@ internal sealed class StartupOwner : IDisposable
 
     private void ReportLead()
     {
-        if (_leadIn is { } lead && (lead.Status != _leadStatus || lead.FirstStream != _leadStream))
+        if (_leadIn is { } lead && (lead.Status != _leadStatus || lead.FirstStream != _leadStream || lead.FirstSound != _leadSound || lead.LateLead != _leadLate))
         {
             _leadStatus = lead.Status;
             _leadStream = lead.FirstStream;
-            Line(string.Create(CultureInfo.InvariantCulture, $"lead status={lead.Status} received={lead.Received} first-stream={lead.FirstStream} first-frame={lead.FirstArrived} heard-from={lead.HeardFrom} misaligned-by={lead.MisalignedBy} cycle-frames={lead.MisalignedCycleFrames} reanchors={ServiceLookup.Get<MixerCore>().Reanchors} largest-drift={ServiceLookup.Get<MixerCore>().LargestDrift}"));
+            _leadSound = lead.FirstSound;
+            _leadLate = lead.LateLead;
+            Line(string.Create(CultureInfo.InvariantCulture, $"lead status={lead.Status} received={lead.Received} first-stream={lead.FirstStream} first-frame={lead.FirstArrived} first-sound={lead.FirstSound} first-sound-exact={lead.FirstSoundExact} late-lead={lead.LateLead} heard-from={lead.HeardFrom} misaligned-by={lead.MisalignedBy} cycle-frames={lead.MisalignedCycleFrames} reanchors={ServiceLookup.Get<MixerCore>().Reanchors} largest-drift={ServiceLookup.Get<MixerCore>().LargestDrift} host-jump={ServiceLookup.Get<MixerCore>().LargestHostJump} sample-jump={ServiceLookup.Get<MixerCore>().LargestPlacementGap}"));
         }
     }
 
@@ -251,7 +255,7 @@ internal sealed class StartupOwner : IDisposable
         string step = animation ? FinalAnimation : Named(waitingFor);
         string cause = (refused, step) switch
         {
-            (true, FinalAnimation) => string.Create(CultureInfo.InvariantCulture, $"{(_boundary!.AnimationTurnShown ? "animation-behind" : "animation-unfinished")} turn-shown={(_boundary.AnimationTurnShown ? "true" : "false")} behind-ms={Milliseconds(_boundary.AnimationBehindNanoseconds):F1} allowed-ms={Milliseconds(_boundary.AnimationAllowedNanoseconds):F1}"),
+            (true, FinalAnimation) => string.Create(CultureInfo.InvariantCulture, $"{(_boundary!.AnimationTurnShown ? "animation-behind" : "animation-unfinished")} turn-shown={(_boundary.AnimationTurnShown ? "true" : "false")} behind-ms={Milliseconds(_boundary.AnimationBehindNanoseconds):F1} allowed-ms={Milliseconds(_boundary.AnimationAllowedNanoseconds):F1} longest-gap-ms={Milliseconds(_boundary.AnimationLongestGapNanoseconds):F1}"),
             (true, FinalBoundary) => "missed-mixer-cycle",
             (true, _) => "unproven-step",
             (false, _) when _timedOut => "timeout",
