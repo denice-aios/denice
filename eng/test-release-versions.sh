@@ -665,15 +665,34 @@ ok "a registry without imported or carried keeps its records, their own hashes a
 # record per number and per commit, every number below the first patch, and the base the last imported integration.
 # The most recent integration need not have the highest patch: working received 41 after 48.
 real="$here/release-versions-import.json"
-jq -e --arg p "$product" '
-  def oid: type == "string" and test("^[0-9a-f]{40}$");
-  (.series | length == 1) and (.series | to_entries[0].value) as $first |
-  .product == $p and (.base | oid) and
-  ([.records[].patch] | length == (unique | length)) and ([.records[].commit] | length == (unique | length)) and
-  all(.records[]; (.commit | oid) and (.carried | oid) and .carried != .commit and (.run | test("^[1-9][0-9]*$")) and
-    (.attempt | test("^[1-9][0-9]*$")) and .patch < $first) and
-  (.records[-1].commit == .base and $first == ([.records[].patch] | max) + 1)' "$real" > /dev/null \
-  || fail "eng/release-versions-import.json is not a valid import of $product"
+python3 -IB - "$real" "$product" <<'PYTHON'
+import json
+import re
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as source:
+    data = json.load(source)
+if data["product"] != sys.argv[2] or len(data["series"]) != 1:
+    sys.exit("Expected this product and exactly one release series")
+first = next(iter(data["series"].values()))
+records = data["records"]
+for key in ("patch", "commit"):
+    if len({r[key] for r in records}) != len(records):
+        sys.exit(f"Duplicate {key} in the release import")
+for record in records:
+    for field in ("commit", "carried"):
+        if not re.fullmatch("[0-9a-f]{40}", record[field]):
+            sys.exit(f"Invalid {field} for patch {record['patch']}")
+    for field in ("run", "attempt"):
+        if not re.fullmatch("[1-9][0-9]*", record[field]):
+            sys.exit(f"Invalid {field} for patch {record['patch']}")
+    if record["commit"] == record["carried"] or not 0 <= record["patch"] < first:
+        sys.exit(f"Invalid source or number for patch {record['patch']}")
+if records[-1]["commit"] != data["base"]:
+    sys.exit("The base must be the last imported integration")
+if first != max(r["patch"] for r in records) + 1:
+    sys.exit("The first patch must follow the highest imported number")
+PYTHON
 ok "the real import is a valid import: $(jq -c '[.records[].patch]' "$real") below $(jq -c .series "$real")"
 
 # Independent products, each with its own sequence: two registries, one per product, and the same allocator. Advancing one
