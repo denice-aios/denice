@@ -26,7 +26,7 @@ internal sealed class StartupOwner : IDisposable
     /// How early the page's lead may reach the mixer before its due frame. Send the command at the start of
     /// this window so a slow browser pump does not consume the time needed to deliver the first samples.
     /// </summary>
-    internal const int LeadArrivalBoundFrames = 4_800;
+    internal const int LeadArrivalBoundFrames = MixerCore.SampleRate / 5;
 
     // The coordinator's waiting text once every step is proven and the boundary is armed.
     private const string FinalBoundary = "the final boundary";

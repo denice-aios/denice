@@ -661,10 +661,12 @@ public sealed class DesktopRunTests : IDisposable
         host.SilentFrom(TheShowsLatestJitter).Should().BeTrue("no hit, and nothing of the lead, is heard after the attempt was lost");
     }
 
-    [Fact]
-    public void APreparedPageGetsTheArrivalWindowOnTheMixerClock()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5_760)]
+    public void APreparedPageGetsTheArrivalWindowOnTheMixerClock(int delayFrames)
     {
-        using var host = ProvenRun(FakeLeadInPage.Playing.Exactly, 0, mixerRuns: true);
+        using var host = ProvenRun(FakeLeadInPage.Playing.Exactly, delayFrames, mixerRuns: true);
         string command = Assert.Single(OwnerLines(host), line => line.Contains("lead state=commanded", StringComparison.Ordinal));
         double advance = OwnerNumber(command, "heard-from") - OwnerNumber(command, "now-frame");
 
