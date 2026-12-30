@@ -26,11 +26,17 @@
   validate.py all-open [--base <ref>]                         check every open issue; enforcement starts only when all
                                                               pass (a change adding eng/work/enforcement.json is blocked
                                                               until then)
+  validate.py --repository <owner>/<name> --checkout <dir> all-open
+                                                              check every open issue of another repository with these
+                                                              rules, reading its issues, decision references and git
+                                                              checkout; it only reports (selected_records)
 
 --base reads eng/work/vocabulary.yaml and people.yaml from that git ref instead of the working tree, so a change that
 adds a name to the vocabulary and uses it in the same change cannot approve itself (CI passes the pull request's base).
 Before the rules start on a branch (no eng/work/enforcement.json there), a base without the rule files reads them from
 the working tree: nothing blocks then, so nothing can approve itself.
+Without --repository and --checkout a command reads this checkout's own repository, and runs only inside the checkout
+that holds these rules.
 Exit 0 when nothing is wrong, 1 when the issue breaks a rule, 2 when GitHub or git cannot be read.
 """
 import argparse
@@ -83,7 +89,11 @@ def attempt_artifacts():
         raise Unreadable(f"could not read the artifacts .github/ci-units.yml marks `attempt: true`: {error}") from error
 
 
-REPOSITORY = ("denice-aios", "denice")
+REPOSITORY = workitem.REPOSITORY
+# A GitHub owner or repository name, and a checkout's origin on GitHub (https, ssh or scp form) naming one.
+REPOSITORY_NAME = re.compile(r"[A-Za-z0-9_.-]+")
+ORIGIN = re.compile(r"(?:https://github\.com/|ssh://git@github\.com/|git@github\.com:)(?P<owner>[A-Za-z0-9_.-]+)/"
+                    r"(?P<name>[A-Za-z0-9_.-]+?)(?:\.git)?/?")
 # Work moves between these branches by promotion (working to fast, fast to dev, dev to main) and back-merge; a move's work
 # is what the commits it brings already carry (requirement reuse-links). It is recognized by its commits (moved_from).
 PROTECTED_BRANCHES = ("working", "fast", "dev", "main")
@@ -262,10 +272,17 @@ def pull(number, body, created, merged, head, base, head_sha):
             "head_sha": head_sha}
 
 
-class GitHub:
-    """Reads issues with the GitHub CLI's GraphQL access (GITHUB_TOKEN in CI, the signed-in account locally)."""
+def denice_repository(owner, name):
+    """Whether <owner>/<name> is Denice's own repository (REPOSITORY), as GitHub compares names: without case."""
+    return (owner.lower(), name.lower()) == tuple(part.lower() for part in REPOSITORY)
 
-    def __init__(self, owner=REPOSITORY[0], name=REPOSITORY[1]):
+
+class Reader:
+    """Reads a repository's issues, pull requests, runs and releases with the GitHub CLI's access (GITHUB_TOKEN in CI,
+    the signed-in account locally). It has no way to write: another repository's records are read only through it
+    (selected_records)."""
+
+    def __init__(self, owner, name):
         self.owner, self.name = owner, name
         self._runs = {}
 
@@ -355,7 +372,7 @@ class GitHub:
                 for name, what in (("subIssues", "sub-issues"), ("blockedBy", "blocking issues")):
                     if ((raw.get(name) or {}).get("pageInfo") or {}).get("hasNextPage") is not False:
                         raise Unreadable(f"#{raw['number']}'s {what} did not all arrive in one page")
-                return issue_from_graphql(raw)
+                return issue_from_graphql(raw, (self.owner, self.name))
             after = info["endCursor"]
 
     def pull_request(self, number):
@@ -511,38 +528,16 @@ class GitHub:
         except zipfile.BadZipFile as error:
             raise Unreadable(f"artifact {artifact} is not a readable zip: {error}") from error
 
-    @functools.lru_cache(maxsize=None)
     def released_requirements(self):
-        """({issue: [requirement ids]}, problems): every requirement id each published release record (the
-        release-record.json asset of each GitHub release, eng/work/release.py record) lists under a delivered issue, read
-        once per run: the release list through the API (one call per 100 releases), each record and its bundle from the
-        asset's published download address (release_asset), which costs no API call in the public repository. A name a
-        release delivered stays its issue's though the issue is gone. A record's names count only once its cosign
-        bundle (the release-record.json.cosign.bundle asset beside it) verifies it as signed by ci.yml on the branch that
-        publishes its tag, as the release job's own check does (verify_release_record); a record without its bundle, or one that does not verify, is a problem and its names
-        are not trusted."""
-        found, problems = {}, []
-        for listed in self.pages("releases", "the repository's releases"):
-            for published in listed:
-                assets = {asset.get("name"): asset for asset in published.get("assets") or []}
-                if RELEASE_RECORD not in assets:
-                    continue
-                tag = published.get("tag_name")
-                what = f"{RELEASE_RECORD} of release {tag}"
-                if RELEASE_BUNDLE not in assets:
-                    problems.append(f"{what} has no {RELEASE_BUNDLE} beside it, so the requirement names it delivered are "
-                                    "not trusted.")
-                    continue
-                record = self.release_asset(assets[RELEASE_RECORD], what)
-                refused = verify_release_record(record, self.release_asset(assets[RELEASE_BUNDLE],
-                                                                            f"{RELEASE_BUNDLE} of release {tag}"), tag)
-                if refused:
-                    problems.append(f"{what} does not verify ({refused}), so the requirement names it delivered are not "
-                                    "trusted.")
-                    continue
-                for issue, names in released_names(json.loads(record), tag).items():
-                    found.setdefault(issue, []).extend(name for name in names if name not in found.get(issue, []))
-        return found, problems
+        """({}, []): no release is read. Another repository's delivery is verified by its own reader, never from
+        Denice's release signature (GitHub.released_requirements), so no requirement name is held as delivered by a
+        release and no release is reported as not verifying; unjudged says so."""
+        return {}, []
+
+    def unjudged(self):
+        """What this reader leaves unjudged, each a note all-open prints: release delivery (released_requirements)."""
+        return [f"{self.owner}/{self.name}: release delivery is not judged here; requirement names are checked against "
+                "its issues only."]
 
     def release_asset(self, asset, what):
         """A release asset's bytes, from its published download address (browser_download_url, under
@@ -594,12 +589,6 @@ class GitHub:
         found = self.rest(f"collaborators/{login}/permission", f"{login}'s access")
         return found.get("role_name") in DECIDING_ROLES or found.get("permission") == "admin"
 
-    def post_comment(self, number, body):
-        result = subprocess.run(["gh", "api", "-X", "POST", f"repos/{self.owner}/{self.name}/issues/{number}/comments",
-                                 "-f", f"body={body}"], capture_output=True, text=True)
-        if result.returncode != 0:
-            raise Unreadable(f"could not write the completion record on #{number}: {result.stderr.strip()}")
-
     @functools.lru_cache(maxsize=None)
     def all_issues(self):
         """Every issue of the repository, open and closed, with its comments (its approval history), read once per run
@@ -614,8 +603,62 @@ class GitHub:
             nodes += page["nodes"]
             if not page["pageInfo"]["hasNextPage"]:
                 return [self.issue(n["number"]) if ((n.get("comments") or {}).get("pageInfo") or {}).get("hasNextPage")
-                        is not False else issue_from_graphql(n) for n in nodes]
+                        is not False else issue_from_graphql(n, (self.owner, self.name)) for n in nodes]
             after = page["pageInfo"]["endCursor"]
+
+
+class GitHub(Reader):
+    """Denice's own repository (REPOSITORY), read and written: the one reader that can write, and only to it (the
+    completion records, `complete --post`), and the one that verifies release records against Denice's release
+    signature (released_requirements, verify_release_record)."""
+
+    def __init__(self, owner=REPOSITORY[0], name=REPOSITORY[1]):
+        if not denice_repository(owner, name):
+            raise ValueError(f"only {'/'.join(REPOSITORY)} is written; {owner}/{name} is read with Reader")
+        super().__init__(owner, name)
+
+    @functools.lru_cache(maxsize=None)
+    def released_requirements(self):
+        """({issue: [requirement ids]}, problems): every requirement id each published release record (the
+        release-record.json asset of each GitHub release, eng/work/release.py record) lists under a delivered issue, read
+        once per run: the release list through the API (one call per 100 releases), each record and its bundle from the
+        asset's published download address (release_asset), which costs no API call in the public repository. A name a
+        release delivered stays its issue's though the issue is gone. A record's names count only once its cosign
+        bundle (the release-record.json.cosign.bundle asset beside it) verifies it as signed by ci.yml on the branch that
+        publishes its tag, as the release job's own check does (verify_release_record); a record without its bundle, or one that does not verify, is a problem and its names
+        are not trusted."""
+        found, problems = {}, []
+        for listed in self.pages("releases", "the repository's releases"):
+            for published in listed:
+                assets = {asset.get("name"): asset for asset in published.get("assets") or []}
+                if RELEASE_RECORD not in assets:
+                    continue
+                tag = published.get("tag_name")
+                what = f"{RELEASE_RECORD} of release {tag}"
+                if RELEASE_BUNDLE not in assets:
+                    problems.append(f"{what} has no {RELEASE_BUNDLE} beside it, so the requirement names it delivered are "
+                                    "not trusted.")
+                    continue
+                record = self.release_asset(assets[RELEASE_RECORD], what)
+                refused = verify_release_record(record, self.release_asset(assets[RELEASE_BUNDLE],
+                                                                            f"{RELEASE_BUNDLE} of release {tag}"), tag)
+                if refused:
+                    problems.append(f"{what} does not verify ({refused}), so the requirement names it delivered are not "
+                                    "trusted.")
+                    continue
+                for issue, names in released_names(json.loads(record), tag).items():
+                    found.setdefault(issue, []).extend(name for name in names if name not in found.get(issue, []))
+        return found, problems
+
+    def unjudged(self):
+        """Nothing: Denice's own releases are verified (released_requirements)."""
+        return []
+
+    def post_comment(self, number, body):
+        result = subprocess.run(["gh", "api", "-X", "POST", f"repos/{self.owner}/{self.name}/issues/{number}/comments",
+                                 "-f", f"body={body}"], capture_output=True, text=True)
+        if result.returncode != 0:
+            raise Unreadable(f"could not write the completion record on #{number}: {result.stderr.strip()}")
 
 
 def _type(node):
@@ -645,8 +688,8 @@ def readable_field_values(raw):
                              f"so its {workitem.WORK_APPROVAL_FIELD} is unknown")
 
 
-def issue_from_graphql(raw):
-    """An Issue from ISSUE_QUERY's issue node."""
+def issue_from_graphql(raw, repository=REPOSITORY):
+    """An Issue of `repository` ((owner, name), which its decision references name) from ISSUE_QUERY's issue node."""
     field_values = {}
     for value in (raw.get("issueFieldValues") or {}).get("nodes") or []:
         name = ((value or {}).get("field") or {}).get("name")
@@ -663,21 +706,32 @@ def issue_from_graphql(raw):
                           c["createdAt"], c.get("lastEditedAt") is not None)
                   for c in (raw.get("comments") or {}).get("nodes") or []],
         work_approval=field_values.get(workitem.WORK_APPROVAL_FIELD),
+        repository=tuple(repository),
     )
 
 
-def git_answer(*args, what, answers):
-    """git's exit code and output in the repository; Unreadable, saying what could not be read, when git exits with a
-    code that is not one of the answers."""
-    result = subprocess.run(["git", "-C", str(workitem.ROOT), *args], capture_output=True, text=True)
+# The checkout of another repository whose records this run reads (selected_records); None for the checkout holding these
+# rules (workitem.ROOT).
+checkout = None
+
+
+def checkout_root():
+    """The checkout git reads: the selected repository's (checkout), or the one holding these rules."""
+    return checkout or workitem.ROOT
+
+
+def git_answer(*args, what, answers, root=None):
+    """git's exit code and output in the repository (in `root` when given, otherwise checkout_root()); Unreadable,
+    saying what could not be read, when git exits with a code that is not one of the answers."""
+    result = subprocess.run(["git", "-C", str(root or checkout_root()), *args], capture_output=True, text=True)
     if result.returncode not in answers:
         raise Unreadable(f"could not {what}: {result.stderr.strip()}")
     return result.returncode, result.stdout
 
 
-def git(*args, what):
-    """git's output in the repository; Unreadable when git fails."""
-    return git_answer(*args, what=what, answers=(0,))[1]
+def git(*args, what, root=None):
+    """git's output in the repository (git_answer's); Unreadable when git fails."""
+    return git_answer(*args, what=what, answers=(0,), root=root)[1]
 
 
 def read_file(name, base):
@@ -1030,7 +1084,7 @@ def current_recordings(github, feature, head, number, script):
             try:
                 attempt = {**check_recording.read_sidecar_fields(attempt, f"the {attempt['artifact_os']} recording of "
                                                                           f"{head}"), "unreadable": None}
-                if check_recording.feature_problems(attempt, feature.number, number or 0, head, workitem.ROOT):
+                if check_recording.feature_problems(attempt, feature.number, number or 0, head, checkout_root()):
                     continue
                 named = attempt.get("script")
                 if not isinstance(named, str) or not named.strip():
@@ -1271,8 +1325,48 @@ def feature_finished(github, feature, completes, done, people, issues=None, trus
     return (feature.number in completes and all(required)) or (bool(required) and all(required))
 
 
+def selected_records(named, root, command, base):
+    """(reader, checkout): the repository whose issues, pull requests and decision references this run reads, and its
+    checkout for git (None: the checkout holding these rules). Chosen explicitly, never by default for a checkout that
+    is not these rules' own:
+    - neither --repository nor --checkout: this repository (GitHub), only when these rules are a git checkout
+      (workitem.ROOT holds .git) and the command runs inside it;
+    - both: that repository, once its checkout is a git checkout whose origin names it. This repository is read as
+      without them. Another is read through a Reader, which cannot write and judges no release delivery, and only by
+      all-open without --base: it reports and writes nothing, and its rules (this code, vocabulary.yaml and
+      people.yaml) are these, never its own;
+    - anything else is refused (Unreadable)."""
+    if named is None and root is None:
+        if not (workitem.ROOT / ".git").exists() or not Path.cwd().resolve().is_relative_to(workitem.ROOT):
+            raise Unreadable(f"this command runs outside the checkout holding these rules ({workitem.ROOT}), so the "
+                             "repository to read is unknown: name it with --repository <owner>/<name> --checkout <dir>")
+        return GitHub(), None
+    if named is None or root is None:
+        raise Unreadable("--repository and --checkout name the repository to read together: give both")
+    owner, _, name = named.partition("/")
+    if not REPOSITORY_NAME.fullmatch(owner) or not REPOSITORY_NAME.fullmatch(name):
+        raise Unreadable(f"--repository {named!r} is not <owner>/<name>")
+    ours = denice_repository(owner, name)
+    if not ours and (command != "all-open" or base is not None):
+        raise Unreadable(f"{named} is not {'/'.join(REPOSITORY)}: only all-open, without --base, runs for another "
+                         "repository, and it only reports")
+    folder = Path(root).resolve()
+    if not folder.is_dir():
+        raise Unreadable(f"the checkout {folder} is not a folder")
+    top = git("rev-parse", "--show-toplevel", what=f"read the checkout {folder}", root=folder).strip()
+    if Path(top).resolve() != folder:
+        raise Unreadable(f"{folder} is not the top of a git checkout (its checkout is {top})")
+    origin = git("remote", "get-url", "origin", what=f"read the origin of {folder}", root=folder).strip()
+    match = ORIGIN.fullmatch(origin)
+    if match is None or (match["owner"].lower(), match["name"].lower()) != (owner.lower(), name.lower()):
+        raise Unreadable(f"the checkout {folder} is of {origin}, not {named}")
+    return (GitHub(owner, name) if ours else Reader(owner, name)), folder
+
+
 def main(argv=None, github=None, out=sys.stdout):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--repository", help="<owner>/<name> of the repository whose records are read, with --checkout")
+    parser.add_argument("--checkout", help="that repository's checkout, which git reads")
     commands = parser.add_subparsers(dest="command", required=True)
     one = commands.add_parser("issue", help="check one issue")
     one.add_argument("number", type=int)
@@ -1317,8 +1411,11 @@ def main(argv=None, github=None, out=sys.stdout):
     every = commands.add_parser("all-open", help="check every open issue (all must pass before enforcement starts)")
     every.add_argument("--base")
     args = parser.parse_args(argv)
-    github = github or GitHub()
+    global checkout
+    checkout = None
     try:
+        if github is None:
+            github, checkout = selected_records(args.repository, args.checkout, args.command, getattr(args, "base", None))
         if args.command == "pulls":
             brought = brought_pulls(github, args.base_sha, args.head_sha, args.branch)
             print(json.dumps([pr["number"] for pr in brought.pulls]), file=out)
@@ -1338,6 +1435,8 @@ def main(argv=None, github=None, out=sys.stdout):
             problems = open_issue_problems(github, vocabulary, people)
             for line in problems:
                 print(f"PROBLEM {line}", file=out)
+            for line in github.unjudged():
+                print(f"NOTE {line}", file=out)
             print("every open issue passes the issue rules (this approves no issue)" if not problems else
                   f"{len(problems)} problem(s): enforcement cannot start until every open issue passes", file=out)
             return 1 if problems else 0
