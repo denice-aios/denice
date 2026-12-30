@@ -68,7 +68,7 @@ public interface IAudioUnitHookTarget
     /// </summary>
     /// <param name="device">The audio device.</param>
     /// <param name="rate">The device's nominal sample rate, as the real read returned it.</param>
-    /// <param name="outputOnly">Whether both stream queries succeeded, with output streams and no input streams.</param>
+    /// <param name="hasOutput">Whether Core Audio confirmed the device has output streams.</param>
     /// <returns>The rate the image reads.</returns>
-    double OnNominalSampleRate(uint device, double rate, bool outputOnly);
+    double OnNominalSampleRate(uint device, double rate, bool hasOutput);
 }

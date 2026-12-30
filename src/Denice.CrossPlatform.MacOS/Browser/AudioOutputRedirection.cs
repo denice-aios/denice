@@ -159,11 +159,10 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
 
     /// <inheritdoc />
     /// <remarks>
-    /// An output-only device reads as the mixer's rate, so Chromium renders its output at that rate and the stream reaches
-    /// the mixer as rendered, sample for sample, with no conversion. A device that also has input (a headset) keeps its own
-    /// rate, so Chromium's microphone parameters stay true; its output stream is converted as before.
+    /// Chromium renders to the mixer even when the device also supports input. The browser uses one nominal rate
+    /// for both directions. Denice does not capture microphone input through Chromium.
     /// </remarks>
-    public double OnNominalSampleRate(uint device, double rate, bool outputOnly) => outputOnly ? IMixer.SampleRate : rate;
+    public double OnNominalSampleRate(uint device, double rate, bool hasOutput) => hasOutput ? IMixer.SampleRate : rate;
 
     /// <inheritdoc />
     public void OnDevice(Handle unit, uint device)

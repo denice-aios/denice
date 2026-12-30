@@ -46,7 +46,6 @@ internal sealed unsafe partial class AudioToolbox : IAudioToolbox
     private const uint StreamsProperty = 0x73746D23; // 'stm#'
     private const uint GlobalScope = 0x676C6F62; // 'glob'
     private const uint DeviceOutputScope = 0x6F757470; // 'outp'
-    private const uint DeviceInputScope = 0x696E7074; // 'inpt'
     private const uint MainElement = 0;
     private static IAudioUnitHookTarget? hooks;
 
@@ -376,18 +375,17 @@ internal sealed unsafe partial class AudioToolbox : IAudioToolbox
         if (status == 0 && hooks is { } target && address != null && size != null && data != null && *size == sizeof(double)
             && address->Selector == NominalSampleRateProperty && address->Scope == GlobalScope && address->Element == MainElement)
         {
-            *(double*)data = target.OnNominalSampleRate(device, *(double*)data, StreamBytes(device, DeviceOutputScope) > 0 && StreamBytes(device, DeviceInputScope) == 0);
+            *(double*)data = target.OnNominalSampleRate(device, *(double*)data, HasOutput(device));
         }
 
         return status;
     }
 
-    // The size of a device's stream list in one scope, or -1 when the query fails: zero only when it succeeded with no streams.
-    private static long StreamBytes(uint device, uint scope)
+    private static bool HasOutput(uint device)
     {
-        var address = new PropertyAddress(StreamsProperty, scope, MainElement);
+        var address = new PropertyAddress(StreamsProperty, DeviceOutputScope, MainElement);
         uint size = 0;
-        return AudioObjectGetPropertyDataSize(device, &address, 0, null, &size) == 0 ? size : -1;
+        return AudioObjectGetPropertyDataSize(device, &address, 0, null, &size) == 0 && size > 0;
     }
 
     [UnmanagedCallersOnly]
