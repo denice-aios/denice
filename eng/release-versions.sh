@@ -30,6 +30,9 @@
 #   eng/release-versions.sh lookup <registry> <product> <commit>
 #       The commit's assignment, for a later build of the same commit: verified, never inferred. A commit with no
 #       assignment yet exits 75, as assign does while it waits for a predecessor.
+#   eng/release-versions.sh promote <registry> <product> <commit> <destination> <run> <attempt>
+#       Record a verified branch merge separately from the assignment. The protected writer calls this after
+#       checking the queue and branch history. This receipt only proves the merge, never publication.
 #   eng/release-versions.sh source <registry> <product> <promoted commit> <destination> <source branch tip> [release tag]
 #       For a promotion to <destination> (fast, dev or main), whose merge commits differ from working's: the one
 #       assignment whose integration commit is the promoted commit or an ancestor of it, is in the history of the
@@ -107,12 +110,13 @@ case $command in
   source) [ $# -eq 6 ] || [ $# -eq 7 ] \
     || fail "usage: source <registry> <product> <promoted commit> <destination> <source branch tip> [release tag]" ;;
   import) [ $# -eq 4 ] || fail "usage: import <registry> <product> <import file>" ;;
+  promote) [ $# -eq 7 ] || fail "usage: promote <registry> <product> <commit> <destination> <run> <attempt>" ;;
   emergency) [ $# -eq 7 ] || fail "usage: emergency <registry> <product> <commit> <main tip> <run> <attempt>" ;;
   carry) [ $# -eq 6 ] || fail "usage: carry <registry> <product> <commit> <branch> <previous tip | ->" ;;
   verify) [ $# -eq 6 ] || [ $# -eq 7 ] \
     || fail "usage: verify <registry> <product> <commit> <destination> <previous tip | -> [release tag]" ;;
   classify) [ $# -eq 4 ] || fail "usage: classify <commit> <branch> <previous tip | ->" ;;
-  *) fail "usage: assign|lookup|source|import|emergency|carry|verify|classify ..." ;;
+  *) fail "usage: assign|lookup|source|import|promote|emergency|carry|verify|classify ..." ;;
 esac
 if [ "$command" = lookup ] && [ $# -eq 5 ] && [ "$5" != main ]; then fail "usage: lookup <registry> <product> <commit> [main]"; fi
 
@@ -258,7 +262,7 @@ record() {
   # registry's history, so a record rewritten to name another commit (one number given twice), a start rewritten to
   # lower or reopen a number, or a rolled-back import is refused.
   local changed
-  changed=$(reg log --format= --name-only --diff-filter=MDRTC -- assignments synced start.json) || fail "cannot read the registry's history"
+  changed=$(reg log --format= --name-only --diff-filter=MDRTC -- assignments synced promotions start.json) || fail "cannot read the registry's history"
   [ -z "$changed" ] || fail "the registry's history changes or removes records: $(sort -u <<< "$changed" | tr '\n' ' ')"
   echo "$found"
 }
@@ -510,6 +514,7 @@ append() {
 }
 described() { # the registry commit's subject: the number, or what a synced record carries
   case $1 in
+    promotions/*) echo "promotion to $destination" ;;
     assignments/*) jq -r '.series + "." + (.patch | tostring)' "$clone/$1" ;;
     *) echo "synchronization carrying $(jq -r '.record' "$clone/$1")" ;;
   esac
@@ -609,6 +614,51 @@ not_below() {
   fi
 }
 
+if [ "$command" = promote ] || [ "$command" = verify ]; then
+  destination=$5
+  case $destination in fast) from=working ;; dev) from=fast ;; main) from=dev ;;
+    *) fail "the destination '$destination' is not fast, dev or main" ;; esac
+fi
+
+# A promotion records the destination merge and the immutable working assignment that it carries.
+# Writer and readers both verify the same source. The receipt can never allocate another patch.
+if [ "$command" = promote ]; then
+  destination=$5
+  written_by "$6" "$7"
+  on_line "$commit" "$destination" || fail "no such merge on $destination"
+  previous=$(git rev-parse "$commit^1")
+  [ "$(shape "$commit" "$destination" "$previous")" = other ] || fail "not a promotion"
+  path_to_receipt="promotions/$destination/$commit.json"
+  saved() {
+    local integration receipt
+    set -e
+    promoted "$destination" "refs/remotes/origin/$from" > "$work/promoted"
+    integration=$(sed -n 's/^commit=//p' "$work/promoted")
+    receipt=$(sed -n 's/^registry=//p' "$work/promoted")
+    [[ $integration =~ ^[0-9a-f]{40}$ && $receipt =~ ^[0-9a-f]{40}$ ]] || fail "incomplete assignment"
+    jq -n --arg product "$product" --arg branch "$destination" --arg commit "$commit" --arg tree "$tree" \
+      --arg integration "$integration" --arg assignment "$receipt" --arg run "$run" --arg attempt "$attempt" \
+      '{product:$product,branch:$branch,commit:$commit,tree:$tree,integration:$integration,assignment:$assignment,run:$run,attempt:$attempt}' > "$work/receipt"
+    if [ -e "$clone/$path_to_receipt" ]; then
+      jq -e --slurpfile expected "$work/receipt" '
+        def count: type == "string" and test("^[1-9][0-9]*$");
+        (.run|count) and (.attempt|count) and (del(.run,.attempt) == ($expected[0]|del(.run,.attempt)))' \
+        "$clone/$path_to_receipt" > /dev/null || fail "conflicting promotion receipt for $commit"
+      echo "$path_to_receipt"
+    fi
+  }
+  prepare() {
+    mkdir -p "$clone/promotions/$destination"
+    cp "$work/receipt" "$clone/$path_to_receipt" || fail "cannot save the promotion receipt"
+    echo "$path_to_receipt"
+  }
+  answered() {
+    cat "$work/promoted"
+    echo "promotion=$1"
+  }
+  append
+fi
+
 if [ "$command" = source ]; then
   promoted "$5" "$6" "${7:-}"
   exit 0
@@ -625,8 +675,6 @@ if [ "$command" = carry ]; then
 fi
 if [ "$command" = verify ]; then
   release=${7:-}
-  case $destination in fast) from=working ;; dev) from=fast ;; main) from=dev ;;
-    *) fail "the destination '$destination' is not fast, dev or main" ;; esac
   # The shape decides, before anything is read: a promotion is only ever verified as a promotion, so none of its
   # failures (another source, a downgrade, a contradicting tag, an unreadable registry) can end in another kind's number.
   kind=$(shape "$commit" "$destination" "$previous")

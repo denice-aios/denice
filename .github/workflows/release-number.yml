@@ -1,7 +1,7 @@
 # The permanent release number of every push to working (#319): each protected push to working takes the next number of
 # its series once, in merge order, in the registry (eng/release-versions.sh, this repository's own release-versions
-# branch, never merged into a product branch). Pull requests, merge groups and promotions never run it; CI's version job
-# reads the record back (.github/actions/ci-version-file) and promotions only read and verify it.
+# branch, never merged into a product branch). Only the trusted writer records promotion merges.
+# Pull requests and merge groups have read-only access to the registry.
 #
 # It is its own workflow, with no concurrency group, so GitHub never cancels it: CI's runs on working share one queue
 # (ci.yml concurrency), which keeps their GPU, VM and completion jobs one at a time but holds only one pending run, so a
@@ -122,9 +122,13 @@ jobs:
               "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/assignment"
             cat "$RUNNER_TEMP/assignment" >> "$GITHUB_STEP_SUMMARY"
           else
-            # Read only: the registry gives it exactly one number already (verify: source or carry, by its shape).
+            # Only the protected writer records a verified promotion. A synchronization writes nothing.
             eng/release-versions.sh verify "$REGISTRY" "$product" "$SHA" "$BRANCH" "$first" > "$RUNNER_TEMP/assignment"
             grep -Fqx "kind=$kind" "$RUNNER_TEMP/assignment"
+            if [ "$kind" = promotion ]; then
+              GH_TOKEN="$APP_TOKEN" eng/release-versions.sh promote "$REGISTRY" "$product" "$SHA" "$BRANCH" \
+                "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_STEP_SUMMARY"
+            fi
             echo "$SHA on $BRANCH is a $kind of $(sed -n 's/^major_minor=//p' "$RUNNER_TEMP/assignment").$(sed -n 's/^height=//p' "$RUNNER_TEMP/assignment"): it takes no number here." \
               | tee -a "$GITHUB_STEP_SUMMARY"
           fi
