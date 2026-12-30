@@ -228,17 +228,9 @@ internal sealed class FakeMixerOutput : IMixerOutput
             _ = Interlocked.Increment(ref _cycles);
             long next = cycle + 1;
             long waitStarted = _observeWake is null ? 0 : clock.GetTimestamp();
-            TimeSpan wait = Slot(next) - clock.GetElapsedTime(origin);
-            if (wait > TimeSpan.Zero)
+            if (!WaitForSlot(clock, origin, next, stop))
             {
-                try
-                {
-                    Task.Delay(wait, clock, stop).GetAwaiter().GetResult();
-                }
-                catch (TaskCanceledException)
-                {
-                    return;
-                }
+                return;
             }
 
             _ = Interlocked.Increment(ref _wakes);
@@ -246,6 +238,40 @@ internal sealed class FakeMixerOutput : IMixerOutput
             cycle = NextCycle(next, clock.GetElapsedTime(origin, woke));
             _observeWake?.Invoke(waitStarted, woke, next, cycle);
         }
+    }
+
+    private bool WaitForSlot(TimeProvider clock, long origin, long next, CancellationToken stop)
+    {
+        TimeSpan deadline = Slot(next);
+        TimeSpan wait = deadline - clock.GetElapsedTime(origin);
+        if (_bufferedTime > TimeSpan.Zero && _bufferedTime < TimeSpan.MaxValue)
+        {
+            // The Windows screen fixture models an event-driven output. A timer completing on the pool
+            // can wake the dedicated thread later than the whole buffer. Pace it on the injected clock
+            // instead. NextCycle still charges every late wake against the same buffer duration.
+            while (clock.GetElapsedTime(origin) < deadline)
+            {
+                if (stop.IsCancellationRequested)
+                {
+                    return false;
+                }
+
+                Thread.Yield();
+            }
+        }
+        else if (wait > TimeSpan.Zero)
+        {
+            try
+            {
+                Task.Delay(wait, clock, stop).GetAwaiter().GetResult();
+            }
+            catch (TaskCanceledException)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>Gets a cycle's slot: its time from the start, one buffer period per cycle.</summary>
