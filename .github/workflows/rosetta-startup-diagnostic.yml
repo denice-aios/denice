@@ -33,6 +33,10 @@ jobs:
       - name: Install the pinned Rust toolchain (rust/rust-toolchain.toml)
         run: cd rust && rustup toolchain install && rustc --version
       - name: Build the osx-x64 install layout (loader + versioned entry + Denice Runtime)
+        env:
+          # A pull request build in CI names its run, attempt and the commit it tested (eng/compute-build-id.sh, pr-<n>):
+          # the checkout, GitHub's merge of the head into its base.
+          TESTED_COMMIT: ${{ github.sha }}
         run: eng/build-install-layout.sh osx-x64 "$RUNNER_TEMP/layout" "pr-${{ github.event.pull_request.number }}"
       # The loader in a temporary install folder, its versions under a temporary HOME's "Application Support" (the macOS
       # install layout), with the background update check switched off by Denice's Setting updates.enabled on the command line, as

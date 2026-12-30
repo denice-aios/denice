@@ -30,6 +30,15 @@
                                                               check every open issue of another repository with these
                                                               rules, reading its issues, decision references and git
                                                               checkout; it only reports (selected_records)
+  validate.py arrival --branch <fast|dev|main> --sha <sha> --kind <urgent-fix|promotion|sync>
+                                                              GitHub's evidence that the commit pushed to the branch is
+                                                              what its shape says: an eligible urgent fix into main
+                                                              (positive evidence of every point; every rule blocks
+                                                              whether or not enforcement has started), a promotion from
+                                                              the branch below, or a back-merge from the branch above,
+                                                              each merged by its pull request as the queue merges. Read
+                                                              only; the release-number workflow runs it from working's
+                                                              own checkout
 
 --base reads eng/work/vocabulary.yaml and people.yaml from that git ref instead of the working tree, so a change that
 adds a name to the vocabulary and uses it in the same change cannot approve itself (CI passes the pull request's base).
@@ -399,6 +408,41 @@ class Reader:
         return [pull(pr["number"], pr.get("body"), pr["createdAt"], None, pr["headRefName"], pr["baseRefName"],
                      pr["headRefOid"])
                 for pr in (entry.get("pullRequest") for entry in entries) if pr]
+
+    def pull_details(self, number):
+        """A pull request as GitHub's REST API gives it (merged, merge_commit_sha, base, head, body, created_at)."""
+        return self.rest(f"pulls/{number}", f"pull request #{number}")
+
+    def reviews(self, number):
+        """Every review of a pull request, oldest first."""
+        return [review for listed in self.pages(f"pulls/{number}/reviews", f"the reviews of pull request #{number}")
+                for review in listed]
+
+    def required_approvals(self, branch):
+        """The approving reviews the branch's rules require before a merge (rules/branches, as eng/backmerge.sh reads
+        them): the highest required_approving_review_count of its pull_request rules, 0 with none. Unreadable when a
+        count is not a whole number."""
+        counts = [(rule.get("parameters") or {}).get("required_approving_review_count")
+                  for rule in self.rest(f"rules/branches/{branch}", f"{branch}'s rules") if rule.get("type") == "pull_request"]
+        if any(not isinstance(count, int) or isinstance(count, bool) or count < 0 for count in counts):
+            raise Unreadable(f"{branch}'s rules give a required approval count that is not a whole number: {counts}")
+        return max(counts, default=0)
+
+    def queue_run_passed(self, branch, sha):
+        """Whether a CI run (.github/workflows/ci.yml) of the branch's merge queue tested exactly the commit and
+        succeeded: the queue's tested commit is the one the branch then points to."""
+        found = self.rest(f"actions/workflows/{Path(CI_WORKFLOW).name}/runs?head_sha={sha}&event=merge_group",
+                          f"the merge-queue runs of {sha}")
+        return any(run.get("path", "").split("@")[0] == CI_WORKFLOW and run.get("head_sha") == sha
+                   and str(run.get("head_branch", "")).startswith(f"gh-readonly-queue/{branch}/")
+                   and run.get("conclusion") == "success" for run in found.get("workflow_runs", []))
+
+    def branch_push(self, branch, sha):
+        """GitHub's record of the push that moved the branch to the commit (the repository's activity, newest first: the
+        push is recent, so the first page holds it), with its activity_type and the tip before it; None when there is
+        none."""
+        listed = self.rest(f"activity?ref=refs/heads/{branch}&per_page=100", f"the activity of {branch}")
+        return next((entry for entry in listed if entry.get("after") == sha), None)
 
     def work_check_passed(self, sha):
         """Whether a work-check check run on the commit succeeded."""
@@ -1049,6 +1093,107 @@ def check_pull_request(github, body, opened_at, vocabulary, people, base_branch=
     return problems, finished
 
 
+# The branch an urgent fix merges into straight (COMPLETING_BRANCHES' second; agent-links).
+URGENT_BRANCH = "main"
+
+
+def approvers(reviews, head):
+    """The accounts whose latest deciding review (approved, changes requested or dismissed; a comment decides nothing)
+    approves exactly `head`."""
+    latest = {}
+    for review in reviews:
+        if review.get("state") in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
+            latest[(review.get("user") or {}).get("login")] = review
+    return sorted(login for login, review in latest.items()
+                  if login and review["state"] == "APPROVED" and review.get("commit_id") == head)
+
+
+def pushed_problems(github, branch, sha, first):
+    """Why the branch's history does not show the commit pushed onto its first parent: the commit is origin/<branch>'s
+    tip, and GitHub records its push, not forced, from that first parent."""
+    problems = []
+    tip = git("rev-parse", f"origin/{branch}", what=f"read origin/{branch}").strip()
+    if tip != sha:
+        problems.append(f"{sha[:12]} is not {branch}'s tip ({tip[:12]}).")
+    pushed = github.branch_push(branch, sha)
+    if pushed is None:
+        problems.append(f"GitHub records no push of {sha[:12]} to {branch}.")
+    elif pushed.get("activity_type") == "force_push":
+        problems.append(f"{sha[:12]} was force-pushed to {branch}.")
+    elif pushed.get("before") != first:
+        problems.append(f"{branch} was at {str(pushed.get('before'))[:12]} before the push, not at {first[:12]}, the "
+                        "merge's first parent.")
+    return problems
+
+
+def queue_merge(github, branch, sha, head):
+    """(number, pull request, problems) for the one merged pull request into the branch that brought the commit as the
+    queue merges: its merge_commit_sha is the commit and its head, from this repository, the commit's second parent.
+    The number is None when there is not exactly one."""
+    pulls = merging_pulls(github, sha, head, branch, False)
+    if len(pulls) != 1:
+        return None, None, [f"{len(pulls)} merged pull requests into {branch} with head {head[:12]} brought {sha[:12]}, "
+                            "not one."]
+    number = pulls[0]["number"]
+    pr = github.pull_details(number)
+    if not (pr.get("merged") is True and (pr.get("base") or {}).get("ref") == branch
+            and pr.get("merge_commit_sha") == sha and (pr.get("head") or {}).get("sha") == head
+            and ((pr.get("head") or {}).get("repo") or {}).get("full_name") == f"{github.owner}/{github.name}"):
+        return number, pr, [f"PR #{number} is not this repository's change merged into {branch} as {sha[:12]} from head "
+                            f"{head[:12]}."]
+    return number, pr, []
+
+
+def arrival_problems(github, branch, sha, kind, vocabulary, people):
+    """Why GitHub's evidence does not show the commit pushed to the branch as `kind`, or nothing when it does. Every
+    kind needs the branch's history (pushed_problems) and the merge of one pull request as the queue merges
+    (queue_merge), and the change it brought made where the kind says (moved_from):
+      - promotion: on the branch below (working for fast, fast for dev, dev for main), with nothing added on top;
+      - sync: a back-merge of the branch above (dev for fast, main for dev);
+      - urgent-fix, into main only: on no protected branch, and positive evidence of the rest: the pull request's Work:
+        block passes every rule check_pull_request applies to a pull request into main ("A fix straight into main must
+        name a Bug or a Feature" included), with the rules of the checkout this runs from (never the candidate's),
+        whether or not enforcement has started; work-check succeeded on its head; main's required approvals, at least
+        one, were given on that same head; and a merge-queue CI run of main tested exactly this commit and succeeded.
+    Anything that cannot be shown is a problem (GitHub or git that cannot be read raises Unreadable)."""
+    parents = git("rev-list", "--parents", "-n", "1", sha, what=f"read the parents of {sha}").split()[1:]
+    if len(parents) != 2:
+        return [f"{sha[:12]} is not a pull request's merge: it has {len(parents)} parent(s)."]
+    first, head = parents
+    level = PROTECTED_BRANCHES.index(branch)
+    problems = pushed_problems(github, branch, sha, first)
+    moved = moved_from(head, branch, first)
+    if kind == "urgent-fix":
+        if branch != URGENT_BRANCH:
+            return problems + [f"an urgent fix merges straight into {URGENT_BRANCH}, not {branch}."]
+        if moved is not None:
+            problems.append(f"{head[:12]} was made on another protected branch: a promotion or back-merge, not an urgent "
+                            "fix.")
+    elif kind == "promotion":
+        if moved is None or moved[0] != PROTECTED_BRANCHES[level - 1] or moved[3]:
+            problems.append(f"{head[:12]} is not {PROTECTED_BRANCHES[level - 1]}'s, promoted to {branch} with nothing "
+                            "added.")
+    elif kind == "sync":
+        if level + 1 >= len(PROTECTED_BRANCHES) or moved is None or moved[0] != PROTECTED_BRANCHES[level + 1]:
+            problems.append(f"{head[:12]} is no back-merge into {branch} from the branch above.")
+    number, pr, found = queue_merge(github, branch, sha, head)
+    problems += found
+    if kind != "urgent-fix" or number is None:
+        return problems
+    found, _ = check_pull_request(github, pr.get("body") or "", pr.get("created_at"), vocabulary, people,
+                                  URGENT_BRANCH, head, number)
+    problems += [f"PR #{number}: {problem}" for problem in found]
+    if not github.work_check_passed(head):
+        problems.append(f"PR #{number}: no work-check succeeded on its head {head[:12]}.")
+    required = max(github.required_approvals(URGENT_BRANCH), 1)
+    given = approvers(github.reviews(number), head)
+    if len(given) < required:
+        problems.append(f"PR #{number}: {len(given)} approving review(s) on its head {head[:12]}, {required} required.")
+    if not github.queue_run_passed(URGENT_BRANCH, sha):
+        problems.append(f"no successful merge-queue CI run of {URGENT_BRANCH} tested {sha[:12]}.")
+    return problems
+
+
 def linked_check_entry(feature, block, people, number, evidence_verified):
     """What the ledger needs to enforce step 8's linked checks for a Feature this change finishes (section 8.1: "a
     Feature pull request that completes a Feature fails step 8 of the merge check if a requirement has no linked check
@@ -1481,6 +1626,13 @@ def main(argv=None, github=None, out=sys.stdout):
                                "where that work begins cannot be recovered")
     every = commands.add_parser("all-open", help="check every open issue (all must pass before enforcement starts)")
     every.add_argument("--base")
+    arrival = commands.add_parser("arrival", help="GitHub's evidence that a commit pushed to fast, dev or main is an "
+                                                  "eligible urgent fix, a promotion or a back-merge")
+    arrival.add_argument("--branch", required=True, choices=PROTECTED_BRANCHES[1:])
+    arrival.add_argument("--sha", required=True, help="the commit pushed to the branch")
+    arrival.add_argument("--kind", required=True, choices=("urgent-fix", "promotion", "sync"))
+    # The rules of the checkout this runs from: the trusted workflow's own, never the candidate's.
+    arrival.set_defaults(base=None)
     args = parser.parse_args(argv)
     global checkout
     checkout = None
@@ -1524,6 +1676,13 @@ def main(argv=None, github=None, out=sys.stdout):
             return 0
         if args.command == "range":
             return report_range(github, args, vocabulary, people, out)
+        if args.command == "arrival":
+            problems = arrival_problems(github, args.branch, args.sha, args.kind, vocabulary, people)
+            for line in problems:
+                print(f"PROBLEM {line}", file=out)
+            print(f"{args.sha[:12]} on {args.branch}: {'not shown to be' if problems else 'shown to be'} {args.kind}",
+                  file=out)
+            return 1 if problems else 0
         if args.command == "request":
             issue = github.issue(args.number)
             print(workitem.approval_request(issue, workitem.read_block(issue)), file=out)

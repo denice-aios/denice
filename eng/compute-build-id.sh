@@ -16,7 +16,8 @@
 # Usage: eng/compute-build-id.sh [channel] [version-file] [commit] [release-tag]
 #   channel       "dev" => -pre-release; "fast" => -internal; "working" => -working; "merge-queue" => -merge-queue;
 #                 "local" => -local (eng/devsetup.sh run: kept beside its app, never updated);
-#                 "pr-<number>" => -pr-<number> (pr-build-version-channel); else release.
+#                 "pr-<number>" => -pr-<number> (pr-build-version-channel), in CI -pr-<number>.<run>.<attempt>;
+#                 "pr-0" => -pr-0, a probe build (.github/actions/ci-proof-plan/probe.py), no pull request; else release.
 #   version-file  the commit's version file (Tim: "WE MAKE THE VErsion FILE ONCE!  ITS LIVES THE LIFE OF THE COMMIT"):
 #                 JSON {major_minor, height, hash}, no channel.
 #   commit        the commit whose height and short SHA make the version (default HEAD, which reads eng/version.props
@@ -29,6 +30,9 @@
 #      the version file is written from them. A promotion pins the released commit, so it keeps the release's number.
 #   2. version-file exists and holds a height: read from it, nothing computed (Tim: "WE ARE ONLY GOING TO embed what's in
 #      the file."). A file of the earlier clock scheme (day, time, combined; no height) counts as missing.
+#      Promotions to fast, dev or main (DENICE_RELEASE_BRANCH) require a release tag or valid file and stop here if
+#      neither is available: a promotion never computes a new number (.github/actions/ci-version-file recovers an
+#      expired file from the release-versions registry, read only).
 #   3. DENICE_HEIGHT and DENICE_HASH set: the number a CI job was given by the `version` job, with eng/version.props'
 #      MAJOR.MINOR, so a job's step can build the same number on another channel without the history.
 #   4. otherwise the first run for this commit: computed as below and, given a version-file, written to it.
@@ -75,6 +79,23 @@ compute_height() {
   fi
 }
 
+release_suffix() {
+  case "$1" in
+    fast) echo "-internal" ;;
+    dev) echo "-pre-release" ;;
+    main) echo "" ;;
+    *) return 1 ;;
+  esac
+}
+
+# A promotion can start before the preceding channel has saved its number.
+# Never give that commit a new number based on the destination branch's history.
+destination="${DENICE_RELEASE_BRANCH:-}"
+promotion=false
+if suffix="$(release_suffix "${destination#refs/heads/}")" && [ "$CHANNEL" != local ]; then
+  promotion=true
+fi
+
 if [ -n "$RELEASE_TAG" ]; then
   # The release's number: the tag without its channel indicator.
   if [[ ! $RELEASE_TAG =~ ^([0-9]+\.[0-9]+)\.([0-9]+)(-.+)?$ ]]; then
@@ -84,11 +105,17 @@ if [ -n "$RELEASE_TAG" ]; then
   HEIGHT="${BASH_REMATCH[2]}"
   HASH=$(git_repo rev-parse --short=7 "$COMMIT")
   WRITE_FILE=true
-elif [ -n "$VERSION_FILE" ] && [ -e "$VERSION_FILE" ] && jq -e 'has("height")' "$VERSION_FILE" > /dev/null; then
-  # The commit's number, exactly as its first run made it.
-  MAJOR_MINOR=$(jq -er '.major_minor | select(test("^[0-9]+\\.[0-9]+$"))' "$VERSION_FILE")
-  HEIGHT=$(jq -er '.height | select(type == "number" and . >= 0 and floor == .)' "$VERSION_FILE")
-  HASH=$(jq -er '.hash | select(test("^[0-9a-f]{7,}$"))' "$VERSION_FILE")
+elif [ "$promotion" = true ] || { [ -n "$VERSION_FILE" ] && [ -e "$VERSION_FILE" ] && jq -e 'has("height")' "$VERSION_FILE" > /dev/null; }; then
+  # A single complete payload must be available before any promotion can proceed.
+  [ -f "$VERSION_FILE" ] || fail "no version assignment for $COMMIT on $destination yet"
+  assigned="$(jq -ers --argjson promotion "$promotion" --argjson limit "$LOCAL_OFFSET" '
+    select(length == 1) | .[0] |
+    select(.major_minor | test("^[0-9]+\\.[0-9]+\\z")) |
+    select(.height | type == "number" and . >= 0 and floor == . and ($promotion == false or . < $limit)) |
+    select(.hash | test("^[0-9a-f]{7,}\\z")) |
+    select($promotion == false or (.hash | length <= 40)) |
+    [.major_minor, .height, .hash] | @tsv' "$VERSION_FILE")" || fail "invalid version assignment for $COMMIT in $VERSION_FILE"
+  read -r MAJOR_MINOR HEIGHT HASH <<< "$assigned"
 else
   if [ -n "$VERSION_FILE" ] && [ -e "$VERSION_FILE" ]; then
     echo "compute-build-id: $VERSION_FILE holds no height (the earlier clock scheme), so the commit's height is computed" >&2
@@ -129,9 +156,22 @@ fi
 # suffix.
 PATCH="$HEIGHT"
 METADATA="$HASH"
+# The destination's release tag (the checkout holds every tag: fetch-depth 0), checked before packaging, also on a
+# pull request or merge queue aimed at the destination, whose own tag has another suffix. Never renumber a commit: a tag
+# on another commit refuses the build. The tag on this very commit is the retry of its own publication; the release job
+# resumes it only from the files its signed record lists (eng/work/release.py resume).
+if [ "$promotion" = true ]; then
+  candidate="$MAJOR_MINOR.$HEIGHT$suffix"
+  existing="$(git_repo tag --list "$candidate")" || fail "cannot check release tag $candidate"
+  if [ -n "$existing" ]; then
+    tagged="$(git_repo rev-parse --verify "refs/tags/$candidate^{commit}")" || fail "cannot read release tag $candidate"
+    [ "$tagged" = "$(git_repo rev-parse --verify "$COMMIT^{commit}")" ] \
+      || fail "release tag $candidate is already in use by $tagged. Promote a new version."
+    echo "compute-build-id: release tag $candidate is already on $COMMIT: a retry of its own publication" >&2
+  fi
+fi
 case "$CHANNEL" in
-  dev)  PRE="-pre-release" ;;
-  fast) PRE="-internal" ;;
+  dev|fast|main) PRE="$(release_suffix "$CHANNEL")" ;;
   working) PRE="-working" ;;
   merge-queue) PRE="-merge-queue" ;;   # a merge-queue group build: never released
   local)                               # a local build (eng/devsetup.sh run): kept beside its own app and never updated
@@ -142,7 +182,24 @@ case "$CHANNEL" in
       METADATA="$HASH.dirty"
     fi
     ;;
-  pr-*) PRE="-$CHANNEL" ;;
+  pr-*)
+    # A pull request build is identified by its pull request, and in CI by the run and attempt that built it, so a
+    # retry is told apart; it never takes a release number (#319). The tested commit is the hash.
+    # pr-0 is a probe build, not a pull request: its version stays the same across simultaneous launches, as its proof
+    # keys need (.github/actions/ci-version-file, probe).
+    [[ $CHANNEL =~ ^pr-(0|[1-9][0-9]*)$ ]] || fail "the pull request channel '$CHANNEL' is not pr-<number>"
+    PRE="-$CHANNEL"
+    # GitHub tests the pull request head merged into its base: TESTED_COMMIT, the merge it checked out. The number and the
+    # hash stay the head's; when the tested merge differs, its hash follows as tested-<hash>, so the same head tested on
+    # another base is told apart.
+    if [ "$CHANNEL" != pr-0 ] && { [ -n "${GITHUB_RUN_ID:-}${GITHUB_RUN_ATTEMPT:-}${TESTED_COMMIT:-}" ] || in_ci; }; then
+      [[ ${GITHUB_RUN_ID:-} =~ ^[1-9][0-9]*$ && ${GITHUB_RUN_ATTEMPT:-} =~ ^[1-9][0-9]*$ ]] \
+        || fail "a pull request build in CI needs its run and attempt (GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT)"
+      [[ ${TESTED_COMMIT:-} =~ ^[0-9a-f]{40}$ ]] || fail "a pull request build in CI needs the full commit it tested (TESTED_COMMIT)"
+      PRE="-$CHANNEL.$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT"
+      if [ "${TESTED_COMMIT:0:7}" != "${HASH:0:7}" ]; then METADATA="$HASH.tested-${TESTED_COMMIT:0:7}"; fi
+    fi
+    ;;
   *)    PRE="" ;;
 esac
 # `tag` is the release tag / MSBuild Version (no +hash); `version` is the full SemVer / InformationalVersion (with
@@ -150,7 +207,7 @@ esac
 TAG="${MAJOR_MINOR}.${PATCH}${PRE}"
 VERSION="${TAG}+${METADATA}"
 
-OUTPUT="$(printf 'height=%s\npatch=%s\nhash=%s\nchannel=%s\ntag=%s\nversion=%s' \
-  "$HEIGHT" "$PATCH" "$HASH" "$CHANNEL" "$TAG" "$VERSION")"
+OUTPUT="$(printf 'height=%s\npatch=%s\nhash=%s\nchannel=%s\ntag=%s\nversion=%s\ntested=%s' \
+  "$HEIGHT" "$PATCH" "$HASH" "$CHANNEL" "$TAG" "$VERSION" "${TESTED_COMMIT:-}")"
 echo "$OUTPUT"
 [ -z "${GITHUB_OUTPUT:-}" ] || echo "$OUTPUT" >> "$GITHUB_OUTPUT"

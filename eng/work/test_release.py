@@ -1041,7 +1041,8 @@ class PublishedFiles(unittest.TestCase):
         (root / "eng").symlink_to(HERE.parent, target_is_directory=True)
         tools = root / "tools"
         tools.mkdir()
-        (tools / "gh").write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$GH_ARGS\"\n")
+        # No release of the tag exists yet (`gh release view` fails), so the step creates it.
+        (tools / "gh").write_text("#!/bin/sh\n[ \"$1 $2\" = \"release view\" ] && exit 1\nprintf '%s\\n' \"$@\" > \"$GH_ARGS\"\n")
         (tools / "gh").chmod(0o755)
         env = dict(os.environ, PATH=f"{tools}{os.pathsep}{os.environ['PATH']}", GH_ARGS=str(root / "gh-args"),
                    CHANNEL="fast", TAG="0.2.104-internal", DENICE_ASSET_VERSION=ALPHA_VERSION,
@@ -1144,11 +1145,15 @@ class WorkflowCalls(unittest.TestCase):
         def read_record(path):
             ran.update(command="files", identity=None)
             return {}
+        def resume(args):
+            ran.update(command="resume", identity=None)
+            return release.Findings(), []
         refusal = io.StringIO()
         with mock.patch.object(argparse.ArgumentParser, "parse_args", parse_args), \
                 mock.patch.object(release, "record", stand_in("record")), \
                 mock.patch.object(release, "verify", stand_in("verify")), \
                 mock.patch.object(release, "preserve", stand_in("preserve")), \
+                mock.patch.object(release, "resume", resume), \
                 mock.patch.object(release, "read_json", read_record), contextlib.redirect_stderr(refusal):
             try:
                 code = release.main([call["command"], *call["words"]], github=object(), out=io.StringIO())
@@ -1759,6 +1764,144 @@ class UatRecordings(unittest.TestCase):
             self.assertEqual(findings.problems, [])
             self.assertEqual(entry["asset"], f"{release.UAT_ASSET.format(os='linux', short=take['recording_sha256'][:12])}.mp4")
             self.assertEqual((dist / entry["asset"]).with_suffix(".json").read_bytes(), content, "published byte for byte")
+
+
+class Resume(unittest.TestCase):
+    """#319: ownership is checked before packaging and again at publication; a tag, signed record or published asset is
+    never overwritten, and a retry resumes only verified missing work of the same release. A retry of
+    the run that created a release uploads only the files its published, signed record lists and the release lacks, each
+    the file the record names; another run, another commit, a file the record does not list or one that differs stops
+    it with nothing uploaded."""
+    TAG, COMMIT = "0.2.49-internal", "c" * 40
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        self.dist, self.published = self.root / "dist", self.root / "published"
+        self.dist.mkdir()
+        self.published.mkdir()
+        for name, text in (("denice-v0.2.49-internal+abc1234-linux-x64.zip", "zip"), ("install.sh", "script")):
+            (self.dist / name).write_text(text)
+        self.listed = {name: release.file_sha256(self.dist / name) for name in
+                       ("denice-v0.2.49-internal+abc1234-linux-x64.zip", "install.sh")}
+        self.document = {"schema": 1, "tag": self.TAG, "build": {"commit": self.COMMIT, "run": RUN, "attempt": 1},
+                         "targets": {"linux-x64": {"asset": "denice-v0.2.49-internal+abc1234-linux-x64.zip",
+                                                   "sha256": self.listed["denice-v0.2.49-internal+abc1234-linux-x64.zip"]}},
+                         "install": {"asset": "install.sh", "sha256": self.listed["install.sh"]}}
+
+    def assets(self, *names, digests=None):
+        """The release's assets as GitHub lists them: the published record and bundle and the given files."""
+        (self.published / release.RECORD).write_text(json.dumps(self.document))
+        (self.published / release.BUNDLE).write_text("the record's bundle")
+        listing = [{"id": 1, "name": release.RECORD, "digest": f"sha256:{release.file_sha256(self.published / release.RECORD)}"},
+                   {"id": 2, "name": release.BUNDLE, "digest": f"sha256:{release.file_sha256(self.published / release.BUNDLE)}"}]
+        listing += [{"id": 3 + at, "name": name, "digest": (digests or {}).get(name, f"sha256:{self.listed.get(name, '0' * 64)}")}
+                    for at, name in enumerate(names)]
+        path = self.root / "assets.json"
+        path.write_text(json.dumps(listing))
+        return path
+
+    def resume(self, assets, run=RUN, tagged=COMMIT, commit=COMMIT):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = release.main(["resume", "--published", str(self.published), "--assets", str(assets), "--dist",
+                                 str(self.dist), "--tag", self.TAG, "--tagged", tagged, "--commit", commit,
+                                 "--run", str(run)], out=out)
+        return code, out.getvalue().split(), err.getvalue()
+
+    def test_a_retry_of_the_same_run_uploads_only_the_missing_listed_files(self):
+        code, missing, err = self.resume(self.assets("denice-v0.2.49-internal+abc1234-linux-x64.zip"))
+        self.assertEqual((code, missing), (0, ["install.sh"]), err)
+        code, missing, err = self.resume(self.assets("denice-v0.2.49-internal+abc1234-linux-x64.zip", "install.sh"))
+        self.assertEqual((code, missing), (0, []), "a complete release uploads nothing")
+
+    def test_another_run_or_commit_never_resumes(self):
+        assets = self.assets("install.sh")
+        for what, changes in (("another run", {"run": RUN + 1}), ("the tag on another commit", {"tagged": "d" * 40}),
+                              ("another push commit", {"commit": "d" * 40})):
+            with self.subTest(what):
+                code, missing, err = self.resume(assets, **changes)
+                self.assertEqual((code, missing), (1, []), what)
+                self.assertIn("PROBLEM", err)
+
+    def test_a_published_file_that_is_not_the_listed_one_stops_the_retry(self):
+        for what, assets in (("a file the record does not list", self.assets("install.sh", "extra.txt")),
+                             ("a published file with another hash", self.assets("install.sh", digests={"install.sh": "sha256:" + "1" * 64}))):
+            with self.subTest(what):
+                code, missing, _ = self.resume(assets)
+                self.assertEqual((code, missing), (1, []), what)
+
+    def test_a_missing_file_that_differs_in_dist_is_never_published(self):
+        assets = self.assets("install.sh")
+        (self.dist / "denice-v0.2.49-internal+abc1234-linux-x64.zip").write_text("rebuilt")
+        code, missing, err = self.resume(assets)
+        self.assertEqual((code, missing), (1, []))
+        self.assertIn("never published", err)
+
+    def test_a_release_without_its_published_record_is_never_resumed(self):
+        assets = self.assets("install.sh")
+        (self.published / release.RECORD).unlink()
+        code, missing, err = self.resume(assets)
+        self.assertEqual((code, missing), (1, []))
+        self.assertIn(release.RECORD, err)
+
+    def test_the_release_step_resumes_its_own_release_without_creating_or_replacing(self):
+        """The release job's "Create the GitHub release" step, run as CI runs it with `gh`, `cosign` and the checkout
+        stood in, on a release this run created: only the missing listed file is uploaded (never with --clobber), no
+        release is created, and the published record and bundle replace this attempt's own in dist."""
+        repo = self.root
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        for key, value in (("user.email", "t@example.invalid"), ("user.name", "t"), ("commit.gpgsign", "false")):
+            subprocess.run(["git", "-C", str(repo), "config", key, value], check=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-q", "--allow-empty", "-m", "push"], check=True)
+        commit = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], check=True, capture_output=True,
+                                text=True).stdout.strip()
+        subprocess.run(["git", "-C", str(repo), "tag", self.TAG], check=True)
+        self.document["build"]["commit"] = commit
+        assets = self.assets("denice-v0.2.49-internal+abc1234-linux-x64.zip")
+        listing = json.loads(assets.read_text())
+        own = dict(self.document, build=dict(self.document["build"], attempt=2))
+        (self.dist / release.RECORD).write_text(json.dumps(own))
+        (self.dist / release.BUNDLE).write_text("this attempt's bundle")
+        (repo / "eng").symlink_to(HERE.parent, target_is_directory=True)
+        tools = repo / "tools"
+        tools.mkdir()
+        # GitHub's copies of the record and bundle; the step downloads them into published/ itself.
+        served = self.root / "served"
+        shutil.copytree(self.published, served)
+        shutil.rmtree(self.published)
+        by_id = {str(asset["id"]): served / asset["name"] for asset in listing if asset["name"] in
+                 (release.RECORD, release.BUNDLE)}
+        (tools / "gh").write_text(
+            "#!/bin/sh\n"
+            "echo \"$*\" >> \"$GH_LOG\"\n"
+            "case \"$1 $2\" in\n"
+            "  'release view') exit 0 ;;\n"
+            "  'release create') exit 3 ;;\n"
+            "esac\n"
+            "case \"$*\" in\n"
+            f"  *releases/tags/*) cat '{assets}' ;;\n"
+            + "".join(f"  *releases/assets/{asset_id}) cat '{path}' ;;\n" for asset_id, path in by_id.items())
+            + "esac\n")
+        (tools / "cosign").write_text("#!/bin/sh\necho \"$*\" >> \"$COSIGN_LOG\"\n")
+        for tool in ("gh", "cosign"):
+            (tools / tool).chmod(0o755)
+        script = PublishedFiles.release_step()
+        env = dict(os.environ, PATH=f"{tools}{os.pathsep}{os.environ['PATH']}", GH_LOG=str(repo / "gh.log"),
+                   COSIGN_LOG=str(repo / "cosign.log"), CHANNEL="fast", TAG=self.TAG,
+                   DENICE_ASSET_VERSION="0.2.49-internal+abc1234", DENICE_MACOS_SIGNING="test",
+                   DENICE_WINDOWS_SIGNING="test", RUNNER_TEMP=str(repo), GITHUB_SHA=commit, GITHUB_RUN_ID=str(RUN),
+                   IDENTITY="https://github.com/owner/repo/.github/workflows/ci.yml@refs/heads/fast")
+        result = subprocess.run(["bash", "-c", script], cwd=repo, env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = (repo / "gh.log").read_text().splitlines()
+        self.assertEqual([call for call in calls if call.startswith("release upload")],
+                         [f"release upload {self.TAG} install.sh --repo owner/repo"])
+        self.assertFalse([call for call in calls if call.startswith("release create") or "--clobber" in call], calls)
+        self.assertIn("verify-blob", (repo / "cosign.log").read_text())
+        self.assertEqual((self.dist / release.RECORD).read_text(), json.dumps(self.document),
+                         "the published record stands for the release")
+
 
 
 class Branch(unittest.TestCase):

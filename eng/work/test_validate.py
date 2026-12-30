@@ -25,8 +25,8 @@ pullrequest = importlib.import_module("pullrequest")
 validate = importlib.import_module("validate")
 workitem = importlib.import_module("workitem")
 test_workitem = importlib.import_module("test_workitem")
-DEVELOPER, OBVIOUS, TABS, TASK, body = (test_workitem.DEVELOPER, test_workitem.OBVIOUS, test_workitem.TABS,
-                                         test_workitem.TASK, test_workitem.body)
+DEVELOPER, OBVIOUS, TABS, TASK, BUG, body = (test_workitem.DEVELOPER, test_workitem.OBVIOUS, test_workitem.TABS,
+                                              test_workitem.TASK, test_workitem.BUG, test_workitem.body)
 ACCOUNT_IDS = {DEVELOPER: 5_100_001}  # the account id GitHub gives each fake account, as its comments carry it
 
 VOCABULARY_TEXT = (HERE / "vocabulary.yaml").read_text(encoding="utf-8")
@@ -69,6 +69,8 @@ def uploaded(os_name, run, attempt=1):
 
 
 class FakeGitHub:
+    owner, name = validate.REPOSITORY
+
     def __init__(self, *nodes, pulls=None):
         self.nodes = {n["number"]: n for n in nodes}
         self.pulls = pulls or {}
@@ -79,6 +81,28 @@ class FakeGitHub:
         self.queue = {}             # branch -> the pull requests in its merge queue
         self.recorded = {}          # head commit -> the sidecars of the recordings CI made of it
         self.maintainers = {DEVELOPER}  # the accounts with Maintain or Admin access
+        self.details = {}           # pull request number -> the pull request as GitHub's REST API gives it
+        self.review_list = {}       # pull request number -> its reviews, oldest first
+        self.approvals_required = 1  # main's required approving reviews; an Unreadable here is GitHub's failure
+        self.queue_passed = set()   # (branch, commit) a successful merge-queue CI run tested
+        self.pushes = {}            # (branch, commit) -> GitHub's activity entry for the push that moved the branch there
+
+    def pull_details(self, number):
+        return self.details[number]
+
+    def reviews(self, number):
+        return self.review_list.get(number, [])
+
+    def required_approvals(self, branch):
+        if isinstance(self.approvals_required, Exception):
+            raise self.approvals_required
+        return self.approvals_required
+
+    def queue_run_passed(self, branch, sha):
+        return (branch, sha) in self.queue_passed
+
+    def branch_push(self, branch, sha):
+        return self.pushes.get((branch, sha))
 
     def recordings(self, head, since):
         return self.recorded.get(head, [])
@@ -681,6 +705,209 @@ class PullRequestCommand(unittest.TestCase):
         code, out = pr(FakeGitHub(*feature_and_task()), GOOD_BODY.replace("Impact:", "Effect:"))
         self.assertEqual(code, 1)
         self.assertIn('needs an "Impact:" line', out)
+
+
+# An urgent fix into main: a pull request naming a Bug, which completes it.
+URGENT_BODY = """Start the Windows ARM64 installer again
+
+Work:
+- #450 completes
+
+Impact: The Windows ARM64 installer starts and installs Denice.
+Verification: The release-proof job runs the installer on win-arm64; it exits 0.
+"""
+
+
+def urgent_bug(approve=True):
+    raw = node(450, "Bug", BUG, work_approval="Approved")
+    return approved(raw) if approve else raw
+
+
+def urgent_fix(body_=URGENT_BODY, nodes=None, setup=None):
+    """validate.py arrival --kind urgent-fix on pull request #490 merged into main as the merge queue merges it: from a branch made
+    on main's tip, its head approved by the developer, work-check passed on that head, a merge-queue CI run of main
+    passed on the merge, and GitHub recording the push of the merge from main's previous tip. `setup(github, history,
+    head, sha)` changes any of that first. Returns (exit code, output)."""
+    github = FakeGitHub(*(nodes if nodes is not None else (urgent_bug(),)))
+    with History() as history:
+        before = history.tip("main")
+        head = history.head(before, "the fix")
+        sha = history.merge("main", head, merged(490, body_, base="main"))
+        github.commits = history.commits
+        github.details[490] = {"number": 490, "merged": True, "merge_commit_sha": sha, "body": body_, "created_at": OPENED,
+                               "base": {"ref": "main"}, "head": {"sha": head, "repo": {"full_name": "denice-aios/denice"}}}
+        github.review_list[490] = [{"user": {"login": DEVELOPER}, "state": "APPROVED", "commit_id": head}]
+        github.queue_passed.add(("main", sha))
+        github.pushes[("main", sha)] = {"activity_type": "merge_queue_merge", "before": before, "after": sha}
+        if setup:
+            setup(github, history, head, sha)
+        enforcement, read_file = rules(enforcement=None)
+        with history.published(), enforcement, read_file:
+            return run(github, "arrival", "--branch", "main", "--sha", sha, "--kind", "urgent-fix")
+
+
+class UrgentFix(unittest.TestCase):
+    """The emergency's eligibility (validate.py arrival --kind urgent-fix): positive evidence of every point, failing closed. Before
+    enforcement starts (no eng/work/enforcement.json, as here) the work check only reports, so its green result is never
+    taken as evidence: the rules are applied here, and any problem refuses."""
+
+    def refused(self, why, expected, **case):
+        code, out = urgent_fix(**case)
+        self.assertNotEqual(code, 0, f"{why}: {out}")
+        self.assertIn("not shown to be urgent-fix" if code == 1 else "", out, why)
+        self.assertIn(expected, out, why)
+
+    def test_an_approved_queue_tested_fix_naming_a_valid_bug_is_eligible(self):
+        code, out = urgent_fix()
+        self.assertEqual(code, 0, out)
+        self.assertIn("shown to be urgent-fix", out)
+
+    def test_a_green_report_only_work_check_is_no_evidence(self):
+        # work-check passed on the head (report only), but the Work: line names a requirement #450 does not have.
+        self.refused("a problem the report-only work check let through", "which is not one of #450's requirements",
+                     body_=URGENT_BODY.replace("- #450 completes", "- #450 completes  tabs-r1"))
+
+    def test_a_missing_work_check_refuses(self):
+        self.refused("no work-check on the head", "no work-check succeeded on its head",
+                     setup=lambda github, history, head, sha: github.unchecked.add(head))
+
+    def test_a_pull_request_without_a_work_block_refuses(self):
+        self.refused("no Work: block", 'has no "Work:" block', body_="Start the installer again.\n")
+
+    def test_a_work_block_naming_only_a_task_refuses(self):
+        feature, task = feature_and_task()
+        task_pr_comments(task, "2026-12-22T08:00:00Z")
+        self.refused("only a Task", "A fix straight into main must name a Bug or a Feature in its Work: block.",
+                     body_=URGENT_BODY.replace("- #450 completes", "- #411 completes"), nodes=(feature, task))
+
+    def test_a_bug_that_does_not_exist_or_does_not_validate_refuses(self):
+        self.refused("a Bug that does not exist", "names an issue that does not exist",
+                     body_=URGENT_BODY.replace("#450", "#4500"))
+        self.refused("an unapproved Bug", "#450: the public text has no approval.", nodes=(urgent_bug(approve=False),))
+
+    def test_approvals_on_another_head_refuse(self):
+        def elsewhere(github, history, head, sha):
+            github.review_list[490] = [{"user": {"login": DEVELOPER}, "state": "APPROVED", "commit_id": "f" * 40}]
+        self.refused("approved on another head", "0 approving review(s) on its head", setup=elsewhere)
+
+    def test_a_later_request_for_changes_withdraws_an_approval(self):
+        def withdrawn(github, history, head, sha):
+            github.review_list[490].append({"user": {"login": DEVELOPER}, "state": "CHANGES_REQUESTED", "commit_id": head})
+        self.refused("approval withdrawn", "0 approving review(s) on its head", setup=withdrawn)
+
+    def test_main_s_required_approvals_count(self):
+        def two(github, history, head, sha):
+            github.approvals_required = 2
+        self.refused("one approval of two", "1 approving review(s) on its head", setup=two)
+
+    def test_unreadable_rules_refuse(self):
+        def unreadable(github, history, head, sha):
+            github.approvals_required = validate.Unreadable("could not read main's rules from GitHub: HTTP 403")
+        code, out = urgent_fix(setup=unreadable)
+        self.assertEqual(code, 2, out)
+        self.assertIn("could not read main's rules", out)
+
+    def test_no_merge_queue_run_refuses(self):
+        self.refused("no queue run", "no successful merge-queue CI run of main tested",
+                     setup=lambda github, history, head, sha: github.queue_passed.clear())
+
+    def test_main_s_history_must_be_the_recorded_push_from_the_previous_tip(self):
+        def forced(github, history, head, sha):
+            github.pushes[("main", sha)]["activity_type"] = "force_push"
+        self.refused("a force push", "was force-pushed to main", setup=forced)
+        def unrecorded(github, history, head, sha):
+            github.pushes.clear()
+        self.refused("no recorded push", "GitHub records no push of", setup=unrecorded)
+        def moved(github, history, head, sha):
+            github.pushes[("main", sha)]["before"] = "e" * 40
+        self.refused("another previous tip", "the merge's first parent", setup=moved)
+        def behind(github, history, head, sha):
+            history.git("checkout", "-q", "main")
+            history.commit("a later push to main")
+        self.refused("not main's tip", "is not main's tip", setup=behind)
+
+    def test_the_merge_must_be_the_pull_request_s_own(self):
+        def other_merge(github, history, head, sha):
+            github.details[490]["merge_commit_sha"] = "d" * 40
+        self.refused("another merge commit", "is not this repository's change merged into main", setup=other_merge)
+        def fork(github, history, head, sha):
+            github.details[490]["head"]["repo"]["full_name"] = "someone/denice"
+        self.refused("a fork's head", "is not this repository's change merged into main", setup=fork)
+
+    def test_a_promotion_is_no_urgent_fix(self):
+        def promotion(github, history, head, sha):
+            # The head was made on dev: the merge brings a promotion.
+            history.git("update-ref", "refs/heads/dev", head)
+        self.refused("a promotion", "a promotion or back-merge, not an urgent fix", setup=promotion)
+
+
+def arrival(kind, branch, make):
+    """validate.py arrival for a merge into `branch` made by make(history) -> (pull request head, the branch's tip
+    before), merged as pull request #491 as the queue merges, with GitHub recording its push. Returns (code, output)."""
+    github = FakeGitHub()
+    with History() as history:
+        head, before = make(history)
+        sha = history.merge(branch, head, merged(491, "", base=branch))
+        github.commits = history.commits
+        github.details[491] = {"number": 491, "merged": True, "merge_commit_sha": sha, "body": "", "created_at": OPENED,
+                               "base": {"ref": branch}, "head": {"sha": head, "repo": {"full_name": "denice-aios/denice"}}}
+        github.pushes[(branch, sha)] = {"activity_type": "merge_queue_merge", "before": before, "after": sha}
+        # The rules are the trusted checkout's own (this tree's eng/work), as the release-number job reads them, never the
+        # pushed commit's.
+        with history.published(), patch.object(validate, "read_file",
+                                               side_effect=lambda name, base: (HERE / name).read_text(encoding="utf-8")):
+            return run(github, "arrival", "--branch", branch, "--sha", sha, "--kind", kind)
+
+
+def promoted_dev(history):
+    """dev's tip, made on dev, and main's tip: the head and base of a promotion into main."""
+    history.git("checkout", "-q", "dev")
+    return history.commit("a change promoted to dev"), history.tip("main")
+
+
+def back_merge(history):
+    """A back-merge of main into dev (main's tip first merged by a change made on main, then dev's tip with it), as
+    eng/backmerge.sh makes it: the head and base of its pull request into dev."""
+    fix = history.head(history.tip("main"), "the fix")
+    history.merge("main", fix, merged(490, URGENT_BODY, base="main"))
+    dev = history.tip("dev")
+    tree = history.git("merge-tree", "--write-tree", dev, history.tip("main")).splitlines()[0]
+    return history.git("commit-tree", tree, "-p", dev, "-p", history.tip("main"), "-m", "Back-merge main into dev"), dev
+
+
+class Arrivals(unittest.TestCase):
+    """validate.py arrival for the pushes the release-number workflow takes no number for: a promotion and a
+    back-merge are shown as such from GitHub's evidence and git, never because an urgent fix's check refused them."""
+
+    def test_a_promotion_merged_by_the_queue_is_shown(self):
+        code, out = arrival("promotion", "main", promoted_dev)
+        self.assertEqual(code, 0, out)
+        self.assertIn("shown to be promotion", out)
+
+    def test_a_promotion_looking_push_that_github_does_not_show_is_refused(self):
+        def moved_before(history):
+            head, _ = promoted_dev(history)
+            return head, "e" * 40
+        code, out = arrival("promotion", "main", moved_before)
+        self.assertEqual(code, 1, out)
+        self.assertIn("the merge's first parent", out)
+        code, out = arrival("promotion", "main", lambda history: (history.head(history.tip("main"), "not dev's"),
+                                                                     history.tip("main")))
+        self.assertEqual(code, 1, out)
+        self.assertIn("is not dev's, promoted to main", out)
+
+    def test_a_back_merge_merged_by_the_queue_is_shown(self):
+        code, out = arrival("sync", "dev", back_merge)
+        self.assertEqual(code, 0, out)
+        self.assertIn("shown to be sync", out)
+        code, out = arrival("sync", "dev", lambda history: (history.head(history.tip("dev"), "a change"), history.tip("dev")))
+        self.assertEqual(code, 1, out)
+        self.assertIn("no back-merge into dev", out)
+
+    def test_an_urgent_fix_goes_only_into_main(self):
+        code, out = arrival("urgent-fix", "dev", lambda history: (history.head(history.tip("dev"), "a fix"), history.tip("dev")))
+        self.assertEqual(code, 1, out)
+        self.assertIn("an urgent fix merges straight into main, not dev", out)
 
 
 def merged(number, body_, merged_at="2026-12-23T09:00:00Z", head="x", base="working"):
