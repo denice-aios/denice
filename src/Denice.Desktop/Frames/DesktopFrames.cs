@@ -32,9 +32,6 @@ namespace Denice.Desktop.Frames;
 /// </summary>
 internal sealed class DesktopFrames
 {
-    /// <summary>The unfinished frames at which the frames thread skips the screen for a slot (design decision 4).</summary>
-    internal const int UnfinishedFramesToSkipScreen = 2;
-
     // The slots of the frame clock the latest frame on screen may be behind the start's decision: the frame being drawn and the
     // frame being presented.
     private const int FinalAnimationSlots = 2;
@@ -64,6 +61,7 @@ internal sealed class DesktopFrames
     private string? _pendingStatus;
     private bool _presented;
     private bool _drawing;
+    private long _previousSignaled = -1;
     private long _lastSignaled = -1;
     private bool _degraded;
     private double _drawnSeconds = double.NegativeInfinity;
@@ -539,7 +537,7 @@ internal sealed class DesktopFrames
     /// <summary>
     /// Renders the frame of the current 60 Hz slot, unless that slot was rendered or the window has no visible area, and
     /// submits it to the recording at its slot; the screen is skipped for the slot while
-    /// <see cref="UnfinishedFramesToSkipScreen"/> frames are unfinished on the GPU, so a blocked present never costs the
+    /// two submitted frames are unfinished on the GPU, so a blocked present never costs the
     /// recording a slot. Nothing here waits for the GPU. Each rendered frame's parts are timed, and the interval since the
     /// last rendered frame is kept when it is among the longest (<see cref="FrameStatistics.FrameInterval"/>), and the frame on the
     /// host's timeline (<see cref="FrameStatistics.FrameTimed"/>). Called on the
@@ -566,7 +564,9 @@ internal sealed class DesktopFrames
         }
 
         IWindowFrames window = ServiceLookup.Get<IWindowFrames>();
-        bool toScreen = _lastSignaled + 1 - window.CompletedFrames < UnfinishedFramesToSkipScreen;
+
+        // Slots can pass without a submission. Two frames are outstanding only if the older signal is still pending.
+        bool toScreen = window.CompletedFrames > _previousSignaled;
         long accepted = _recording.AcceptedFrames;
         long dropped = _recording.DroppedFrames;
         long renderStart = clock.GetTimestamp();
@@ -574,9 +574,8 @@ internal sealed class DesktopFrames
         long recordStart = clock.GetTimestamp();
         double rendered = clock.GetElapsedTime(renderStart, recordStart).TotalMilliseconds;
         _recording.RecordFrame(frameIndex);
-        window.SignalFrame(frameIndex);
+        SignalFrame(window, frameIndex);
         long ended = clock.GetTimestamp();
-        _lastSignaled = frameIndex;
         var timing = new FrameStatistics.FrameTiming(clock.GetElapsedTime(began, renderStart).TotalMilliseconds, rendered, toScreen, clock.GetElapsedTime(recordStart, ended).TotalMilliseconds);
         lock (_state)
         {
@@ -630,7 +629,7 @@ internal sealed class DesktopFrames
 
         IWindowFrames window = ServiceLookup.Get<IWindowFrames>();
         window.Present(seconds, in layout, toScreen: true);
-        window.SignalFrame(++_lastSignaled);
+        SignalFrame(window, _lastSignaled + 1);
         lock (_state)
         {
             _presented = true;
@@ -675,6 +674,13 @@ internal sealed class DesktopFrames
                 Task.Delay(PictureWaitPoll, clock).GetAwaiter().GetResult();
             }
         }
+    }
+
+    private void SignalFrame(IWindowFrames window, long frame)
+    {
+        window.SignalFrame(frame);
+        _previousSignaled = _lastSignaled;
+        _lastSignaled = frame;
     }
 
     // A frame of the frame clock, under the state's lock: shown on screen, its moment, and during the finish the wait since

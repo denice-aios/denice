@@ -152,6 +152,22 @@ public sealed class DesktopFramesTests : IDisposable
     }
 
     [Fact]
+    public void SkippedClockSlotsDoNotCountAsUnfinishedGpuFrames()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        frames.Start(encoders: null);
+        host.Window.HoldGpu = true;
+
+        _clock.Advance(TimeSpan.FromMilliseconds(50));
+        NextSlot(frames);
+        NextSlot(frames);
+        NextSlot(frames);
+
+        host.Window.Presented.Select(frame => frame.ToScreen).Should().Equal(true, true, true, false);
+    }
+
+    [Fact]
     public void AFrameItsPresentHeldBackIsReportedWithThePresentsTime()
     {
         using var host = FakeDesktopHost.Begin(_clock);
