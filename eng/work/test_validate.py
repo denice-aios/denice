@@ -114,6 +114,9 @@ class FakeGitHub:
         default), and the records that did not verify, as problems in self.release_problems."""
         return getattr(self, "released", {}), getattr(self, "release_problems", [])
 
+    def unjudged(self):
+        return []
+
     def pull_request(self, number):
         return self.pulls[number]
 
@@ -1029,6 +1032,17 @@ class TestMonikers(unittest.TestCase):
         self.assertEqual(found, ({}, ["release-record.json of release nightly-1 does not verify (its tag 'nightly-1' has "
                                       "no release tag form of fast, dev, main, so no branch can have signed it), so the "
                                       "requirement names it delivered are not trusted."]))
+
+    def test_only_denice_s_reader_verifies_release_records(self):
+        """Denice's reader still reads and verifies its release records and refuses one whose signature does not
+        verify; another repository's reader reads no release and never reaches the signature check."""
+        (found, _), _, signed = self.released(self.RECORDS, refuse=("b" * 40,))
+        self.assertEqual([commit for commit, _ in signed], ["a" * 40, "b" * 40])
+        self.assertEqual(found[0], {410: ["tabs-r1", "tabs-r3"]})
+        self.assertTrue(found[1][0].startswith("release-record.json of release 0.2.100-internal does not verify"), found)
+        with patch.object(validate.subprocess, "run", side_effect=AssertionError("no release is read")), \
+                patch.object(validate, "verify_release_record", side_effect=AssertionError("no signature is checked")):
+            self.assertEqual(validate.Reader(*EXAMPLE).released_requirements(), ({}, []))
 
     def test_a_record_that_does_not_verify_or_has_no_bundle_is_a_problem_and_reserves_nothing(self):
         (found, _), _, _ = self.released(self.RECORDS, refuse=("b" * 40,))
@@ -2477,6 +2491,173 @@ class GitHubReads(unittest.TestCase):
                                           ("write", "write", False), ("triage", "read", False), ("read", "read", False)):
             with self.subTest(role=role), self.answer({}, {}, {}, {"permission": permission, "role_name": role}):
                 self.assertEqual(validate.GitHub().may_decide("reviewer"), allowed)
+
+
+# A neutral example of another repository read with these rules (validate.py selected_records).
+EXAMPLE = ("example-org", "example-site")
+
+
+class ExampleGitHub(FakeGitHub):
+    """The example repository's records, each issue naming it as its repository, its releases left unread as Reader
+    leaves them."""
+    owner, name = EXAMPLE
+    released_requirements = validate.Reader.released_requirements
+    unjudged = validate.Reader.unjudged
+
+    def issue(self, number):
+        return validate.issue_from_graphql(self.nodes[number], EXAMPLE)
+
+    def all_issues(self):
+        return [validate.issue_from_graphql(n, EXAMPLE) for n in self.nodes.values()]
+
+
+class RepositorySelection(unittest.TestCase):
+    """Another repository is read only when named with its checkout, only by all-open, without --base and through a
+    reader that cannot write; git reads its checkout, and its decision references must name it."""
+
+    def setUp(self):
+        self.folders = []
+
+    def tearDown(self):
+        for folder in self.folders:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def checkout(self, origin=None, git=True):
+        """A new folder, as a git checkout with `origin` as its origin remote when given."""
+        folder = Path(tempfile.mkdtemp()).resolve()
+        self.folders.append(folder)
+        if git:
+            subprocess.run(["git", "-C", str(folder), "init", "-q"], check=True, capture_output=True)
+        if origin:
+            subprocess.run(["git", "-C", str(folder), "remote", "add", "origin", origin], check=True, capture_output=True)
+        return folder
+
+    def select(self, named, root, command="all-open", base=None):
+        return validate.selected_records(named, None if root is None else str(root), command, base)
+
+    @contextlib.contextmanager
+    def inside(self, folder):
+        before = os.getcwd()
+        os.chdir(folder)
+        try:
+            yield
+        finally:
+            os.chdir(before)
+
+    def test_without_a_repository_only_the_rules_own_checkout_is_read_and_only_from_inside_it(self):
+        rules = self.checkout()
+        with patch.object(validate.workitem, "ROOT", rules):
+            with self.inside(rules):
+                github, folder = self.select(None, None)
+                self.assertIs(type(github), validate.GitHub)
+                self.assertEqual(((github.owner, github.name), folder), (validate.REPOSITORY, None))
+            with self.inside(self.checkout()):
+                with self.assertRaisesRegex(validate.Unreadable, "runs outside the checkout holding these rules"):
+                    self.select(None, None)
+        pinned = self.checkout(git=False)
+        with patch.object(validate.workitem, "ROOT", pinned), self.inside(pinned):
+            with self.assertRaisesRegex(validate.Unreadable, "--repository <owner>/<name> --checkout <dir>"):
+                self.select(None, None)
+
+    def test_the_repository_and_its_checkout_are_named_together(self):
+        folder = self.checkout("https://github.com/example-org/example-site.git")
+        for named, root in (("example-org/example-site", None), (None, folder)):
+            with self.subTest(named=named, root=root):
+                with self.assertRaisesRegex(validate.Unreadable, "give both"):
+                    self.select(named, root)
+        for named in ("example-site", "example-org/example-site/extra", "/example-site", "example org/site"):
+            with self.subTest(named=named):
+                with self.assertRaisesRegex(validate.Unreadable, "is not <owner>/<name>"):
+                    self.select(named, folder)
+
+    def test_another_repository_is_read_only_by_all_open_without_base_through_a_reader_that_cannot_write(self):
+        folder = self.checkout("https://github.com/example-org/example-site.git")
+        github, root = self.select("example-org/example-site", folder)
+        self.assertIs(type(github), validate.Reader)
+        self.assertFalse(hasattr(github, "post_comment"))
+        self.assertEqual(((github.owner, github.name), root), (EXAMPLE, folder))
+        for command in ("issue", "request", "task-request", "pr", "range", "pulls", "complete"):
+            with self.subTest(command):
+                with self.assertRaisesRegex(validate.Unreadable, "only all-open, without --base"):
+                    self.select("example-org/example-site", folder, command)
+        with self.assertRaisesRegex(validate.Unreadable, "only all-open, without --base"):
+            self.select("example-org/example-site", folder, base="origin/main")
+        with self.assertRaisesRegex(ValueError, "is read with Reader"):
+            validate.GitHub(*EXAMPLE)
+
+    def test_the_checkout_must_be_the_top_of_a_checkout_whose_origin_names_the_repository(self):
+        for origin in ("https://github.com/example-org/example-site", "https://github.com/Example-Org/Example-Site.git",
+                       "git@github.com:example-org/example-site.git", "ssh://git@github.com/example-org/example-site.git"):
+            with self.subTest(origin):
+                self.assertIs(type(self.select("example-org/example-site", self.checkout(origin))[0]), validate.Reader)
+        other = self.checkout("https://github.com/example-org/another-site.git")
+        nested = self.checkout("https://github.com/example-org/example-site.git") / "nested"
+        nested.mkdir()
+        for root, why in ((other, "is of https://github.com/example-org/another-site.git, not example-org/example-site"),
+                          (nested, "is not the top of a git checkout"),
+                          (self.checkout(), "could not read the origin"),
+                          (self.checkout(git=False) / "missing", "is not a folder"),
+                          (self.checkout("https://example.com/example-org/example-site.git"), "not example-org")):
+            with self.subTest(why):
+                with self.assertRaisesRegex(validate.Unreadable, why):
+                    self.select("example-org/example-site", root)
+
+    def test_git_reads_the_selected_checkout(self):
+        folder = self.checkout("https://github.com/example-org/example-site.git")
+        self.assertEqual(validate.checkout_root(), validate.workitem.ROOT)
+        with patch.object(validate, "checkout", folder):
+            self.assertEqual(validate.git("remote", "get-url", "origin", what="read the origin").strip(),
+                             "https://github.com/example-org/example-site.git")
+
+    def test_main_refuses_another_repository_before_reading_anything(self):
+        folder = self.checkout("https://github.com/example-org/example-site.git")
+        only_all_open = ("example-org/example-site is not denice-aios/denice: only all-open, without --base, runs for "
+                         "another repository, and it only reports\n")
+        with patch.object(validate, "checkout", None), patch.object(validate, "Reader", side_effect=AssertionError), \
+                patch.object(validate, "GitHub", side_effect=AssertionError):
+            for argv, refusal in ((["--repository", "example-org/example-site", "--checkout", str(folder), "complete",
+                                    "--base-sha", "a", "--head-sha", "b", "--base", "a", "--branch", "working", "--run",
+                                    "1", "--attempt", "1", "--post"], only_all_open),
+                                  (["--repository", "example-org/example-site", "--checkout", str(folder), "all-open",
+                                    "--base", "origin/main"], only_all_open),
+                                  (["--repository", "example-org/example-site", "all-open"],
+                                   "--repository and --checkout name the repository to read together: give both\n")):
+                with self.subTest(argv[4] if len(argv) > 4 else argv[-1]):
+                    out = io.StringIO()
+                    self.assertEqual(validate.main(argv, out=out), 2)
+                    # Refused with its reason alone: no reader or writer was made, so no command ran and nothing
+                    # was read or written.
+                    self.assertEqual(out.getvalue(), refusal)
+
+    def test_all_open_reads_the_selected_repository_and_its_decision_references(self):
+        """A resolution recorded with a reference counts only when the reference names the repository the issue is in:
+        one naming Denice's repository for the example's issue leaves the challenge standing."""
+        folder = self.checkout("https://github.com/example-org/example-site.git")
+        raw = approved(node(31, "Feature", TABS))
+        challenge = {"databaseId": 3, "author": {"login": DEVELOPER}, "lastEditedAt": None,
+                     "body": "/denice challenge tabs-r3: two tabs could be one tab reopened twice",
+                     "createdAt": "2026-12-21T09:00:00Z"}
+        raw["comments"]["nodes"].append(challenge)
+        before = validate.issue_from_graphql(raw, EXAMPLE)
+        recorded = workitem.reference("/denice resolve tabs-r3", before, test_workitem.PEOPLE)
+        self.assertIn("\nref example-org/example-site#31 revision sha256:", recorded)
+        for text, challenged in ((recorded, False),
+                                 (recorded.replace("example-org/example-site#31", "denice-aios/denice#31"), True)):
+            with self.subTest(challenged=challenged):
+                listed = dict(raw, comments={**raw["comments"], "nodes": raw["comments"]["nodes"] + [
+                    {"databaseId": 4, "author": {"login": DEVELOPER}, "body": text, "createdAt": "2026-12-21T10:00:00Z",
+                     "lastEditedAt": None}]})
+                github = ExampleGitHub(listed)
+                out = io.StringIO()
+                with patch.object(validate, "checkout", None), \
+                        patch.object(validate, "Reader", side_effect=lambda owner, name: github) as reader:
+                    validate.main(["--repository", "example-org/example-site", "--checkout", str(folder), "all-open"],
+                                  out=out)
+                    self.assertEqual(validate.checkout, folder)
+                reader.assert_called_once_with(*EXAMPLE)
+                self.assertEqual("#31: the check for tabs-r3 is challenged" in out.getvalue(), challenged, out.getvalue())
+                self.assertIn("NOTE example-org/example-site: release delivery is not judged here; requirement names are "
+                              "checked against its issues only.", out.getvalue())
 
 
 if __name__ == "__main__":
