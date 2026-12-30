@@ -27,6 +27,7 @@ workitem = importlib.import_module("workitem")
 test_workitem = importlib.import_module("test_workitem")
 DEVELOPER, OBVIOUS, TABS, TASK, body = (test_workitem.DEVELOPER, test_workitem.OBVIOUS, test_workitem.TABS,
                                          test_workitem.TASK, test_workitem.body)
+ACCOUNT_IDS = {DEVELOPER: 5_100_001}  # the account id GitHub gives each fake account, as its comments carry it
 
 VOCABULARY_TEXT = (HERE / "vocabulary.yaml").read_text(encoding="utf-8")
 
@@ -136,7 +137,7 @@ class FakeGitHub:
         """A UAT decision Denice.ai posted on the Feature under the reviewer's account."""
         text = f"/denice demonstration {decision} sha256:{digest}" + (f": {reason}" if reason else "")
         self.nodes[feature]["comments"]["nodes"].append({
-            "databaseId": 900 + len(self.nodes[feature]["comments"]["nodes"]), "author": {"login": author or DEVELOPER},
+            "databaseId": 900 + len(self.nodes[feature]["comments"]["nodes"]), "author": {"login": author or DEVELOPER, "databaseId": ACCOUNT_IDS.get(author or DEVELOPER, 0)},
             "body": text, "createdAt": f"2026-12-25T1{len(self.nodes[feature]['comments']['nodes']) % 10}:00:00Z",
             "lastEditedAt": "2026-12-25T23:00:00Z" if edited else None})
 
@@ -2161,8 +2162,31 @@ class LinkedChecks(unittest.TestCase):
                               uat=False)[0]
 
     def test_the_record_names_each_feature_the_change_finishes_with_its_approved_requirements(self):
-        self.assertEqual(self.finishing(FakeGitHub(*feature_and_task())),
+        entries = self.finishing(FakeGitHub(*feature_and_task()))
+        self.assertEqual([{key: value for key, value in entry.items() if key != "accepted"} for entry in entries],
                          [{"feature": 410, "pr": 482, "requirements": ["tabs-r1", "tabs-r3"], "exempt": []}])
+
+    def test_a_passing_uat_records_exactly_the_takes_it_accepted_with_the_comment_that_approved_each(self):
+        # Bug #316: what the gate accepted is kept as it was judged, so completion and promotion never re-read live
+        # artifacts, the reviewer's access now, or the pull request's body.
+        github = FakeGitHub(*feature_and_task())
+        accepted = self.finishing(github)[0]["accepted"]
+        self.assertEqual(accepted["head"], github.pulls[482]["headRefOid"])
+        self.assertEqual(sorted(accepted["takes"]), ["linux", "macos", "windows"])
+        self.assertEqual(accepted["takes"]["windows"],
+                         {"recording_sha256": "b" * 64, "run_id": 51200000001, "run_attempt": 1,
+                          "decision": {"by": DEVELOPER, "by_id": 5_100_001, "comment": 903,
+                                       "at": "2026-12-25T13:00:00Z"}})
+
+    def test_a_uat_that_does_not_pass_records_no_acceptance(self):
+        def pending(github, history, head):
+            github.record(head, os_name="linux", digest="c" * 64, run=51200000009)   # a later Linux take, not approved
+        github = FakeGitHub(*feature_and_task())
+        with tempfile.TemporaryDirectory() as folder:
+            record = Path(folder) / "work.json"
+            pr(github, GOOD_BODY, setup=pending, record=record)
+            entries = json.loads(record.read_text(encoding="utf-8"))["finishing"]
+        self.assertIsNone(entries[0]["accepted"])
 
     def test_the_requirements_are_the_approved_text_s_never_an_unapproved_edit(self):
         feature, task = feature_and_task()
@@ -2575,6 +2599,7 @@ class RepositorySelection(unittest.TestCase):
         github, root = self.select("example-org/example-site", folder)
         self.assertIs(type(github), validate.Reader)
         self.assertFalse(hasattr(github, "post_comment"))
+        self.assertFalse(hasattr(github, "draft_release"))
         self.assertEqual(((github.owner, github.name), root), (EXAMPLE, folder))
         for command in ("issue", "request", "task-request", "pr", "range", "pulls", "complete"):
             with self.subTest(command):

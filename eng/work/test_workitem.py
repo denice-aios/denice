@@ -845,9 +845,10 @@ class ReferencedDecisions(unittest.TestCase):
     def test_a_demonstration_decision_with_a_reference_line_counts_as_nothing(self):
         digest = "e" * 64
         plain = f"/denice demonstration rejected sha256:{digest}: the second tab opens blank"
-        self.item.comments = [Comment(5002, "octo-reviewer", plain, "2026-12-28T10:00:00Z")]
+        self.item.comments = [Comment(5002, "octo-reviewer", plain, "2026-12-28T10:00:00Z", author_id=58003)]
         self.assertEqual(workitem.demonstration_decisions(self.item, lambda login: True)[0],
-                         {digest: ("rejected", "the second tab opens blank")})
+                         {digest: workitem.Decision("rejected", "the second tab opens blank", "octo-reviewer", 5002,
+                                                    "2026-12-28T10:00:00Z", 58003)})
         self.item.comments[0].body = f"{plain}\nref denice-aios/denice#7342 revision sha256:{'f' * 64}"
         decisions, notes = workitem.demonstration_decisions(self.item, lambda login: True)
         self.assertEqual(decisions, {})

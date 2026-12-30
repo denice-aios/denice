@@ -78,6 +78,7 @@ class Comment:
     body: str
     created: str
     edited: bool = False
+    author_id: int = 0  # the author's account id (databaseId): an account keeps it across a login rename
 
 
 @dataclass
@@ -851,10 +852,23 @@ def check_ready(issue, approval, parent=None, parent_approval=None):
     return problems
 
 
+@dataclass(frozen=True)
+class Decision:
+    """One valid UAT decision on a recording: approved or rejected, the rejection's reason, and the comment that recorded
+    it (its author's login and account id, its id and when it was posted), so an acceptance can be kept exactly as it
+    was made."""
+    decision: str
+    reason: str
+    by: str
+    comment: int
+    at: str
+    by_id: int
+
+
 def demonstration_decisions(issue, may_decide):
-    """({recording sha256: (decision, reason)}, notes): the newest valid UAT decision on the issue for each recording. A
-    decision counts when `may_decide` says its author has Maintain or Admin access now, it was never edited, it has no
-    reference line (REFERENCE) and, for a rejection, it gives a reason."""
+    """({recording sha256: Decision}, notes): the newest valid UAT decision on the issue for each recording. A decision
+    counts when `may_decide` says its author has Maintain or Admin access now, it was never edited, it has no reference
+    line (REFERENCE) and, for a rejection, it gives a reason."""
     n = f"#{issue.number}"
     decisions, notes = {}, []
     referenced = _references(issue)
@@ -875,7 +889,7 @@ def demonstration_decisions(issue, may_decide):
             notes.append(f"{n}: ignored the {decision} decision on recording sha256:{digest[:12]}… by {comment.author}, "
                          "who does not have Maintain or Admin access.")
         else:
-            decisions[digest] = (decision, reason)
+            decisions[digest] = Decision(decision, reason, comment.author, comment.id, comment.created, comment.author_id)
     return decisions, notes
 
 
@@ -939,7 +953,8 @@ def uat_problems(issue, block, current, decisions, where, alternative=None):
             problems.append(f"{n}: the current {system} recording of this change ({place}) {what}. Fix the Feature "
                             "and record it again.")
             continue
-        decision, reason = decisions.get(digest, (None, ""))
+        found = decisions.get(digest)
+        decision, reason = (found.decision, found.reason) if found else (None, "")
         if decision == "rejected":
             problems.append(f"{n}: UAT rejected the {system} recording sha256:{digest[:12]}… ({place}): {reason}. Fix the "
                             "Feature, record it again and get the new recording approved.")
@@ -966,10 +981,13 @@ def completion_record(issue, block, commit, run, attempt):
 @dataclass
 class Record:
     """A completion record CI posted: its kind (development or completed), the requirement hashes a Development record
-    locks, and the commit it was earned by."""
+    locks, the commit it was earned by, and the run and attempt that posted it (whose work-complete job kept the
+    Feature's accepted UAT first, eng/work/release.py kept_completions)."""
     kind: str
     locked: dict
     commit: str
+    run: int
+    attempt: int
 
 
 def records(issue, trusted=lambda run, commit, attempt: True):
@@ -985,14 +1003,15 @@ def records(issue, trusted=lambda run, commit, attempt: True):
         match = DEVELOPMENT.match(body) or COMPLETED.match(body)
         if not match or int(match.group(1)) != issue.number:
             continue
-        if not trusted(int(match.group(3)), match.group(2), int(match.group(4))):
+        run, attempt = int(match.group(3)), int(match.group(4))
+        if not trusted(run, match.group(2), attempt):
             continue
         if match.re is DEVELOPMENT:
             pairs = match.group(5).split()
             found.append(Record("development", {pairs[i]: pairs[i + 1][len("sha256:"):] for i in range(0, len(pairs), 2)},
-                                match.group(2)))
+                                match.group(2), run, attempt))
         else:
-            found.append(Record("completed", {}, match.group(2)))
+            found.append(Record("completed", {}, match.group(2), run, attempt))
     return found
 
 
