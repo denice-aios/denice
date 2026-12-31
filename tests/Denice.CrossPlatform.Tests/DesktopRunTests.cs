@@ -772,8 +772,8 @@ public sealed class DesktopRunTests : IDisposable
         // The frames never draw again after the finish is planned: the hit waits, silent, for a frame of the finished turn
         // that never comes, through a deadline injected for the test in place of production's 45 seconds.
         int diagnosticsStarts = 0;
-        _timeline = new StartupTimeline(_zero, _startupLines.Add, () => { }, () => diagnosticsStarts++);
         using var host = FakeDesktopHost.Begin(_clock);
+        _timeline = new StartupTimeline(_zero, _startupLines.Add, () => { }, () => diagnosticsStarts++);
         host.StartupLimit = FrozenTurnDeadline;
         host.Script.Ready = true;
         FakeDesktopHost.ReportPartsUp();
@@ -815,12 +815,12 @@ public sealed class DesktopRunTests : IDisposable
     {
         int diagnosticsStarts = 0;
         long callbackMs = -1;
+        using var host = FakeDesktopHost.Begin(_clock);
         _timeline = new StartupTimeline(_zero, _startupLines.Add, () => { }, () =>
         {
             diagnosticsStarts++;
             callbackMs = RunMilliseconds();
         });
-        using var host = FakeDesktopHost.Begin(_clock);
         host.Motion.On = reducedMotion;
         host.Script.Ready = true;
         FakeDesktopHost.ReportPartsUp();
