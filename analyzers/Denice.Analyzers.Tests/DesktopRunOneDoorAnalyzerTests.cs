@@ -45,7 +45,8 @@ public class DesktopRunOneDoorAnalyzerTests
 
     // The start's final transition in Denice.Desktop (#335), in the shapes of the real types: the coordinator that arms
     // and constructs boundaries, the boundary's commit, the cue hit whose mix alone commits, the frames' final animation
-    // plan, the mixer's warm-up, and the owner that drives them. {{MIXINTO}} is code added to CueHit.MixInto, {{BYPASS}} code in another type.
+    // plan, the mixer's warm-up, the start's sound and its cue, and the owner that drives them, with the sound's other two
+    // readers, PageLeadIn and BootShow.Create(). {{MIXINTO}} is code added to CueHit.MixInto, {{BYPASS}} code in another type.
     private const string StartupTransitionId = DesktopRunOneDoorAnalyzer.StartupTransitionDiagnosticId;
 
     private const string StartupSource = """
@@ -86,6 +87,21 @@ public class DesktopRunOneDoorAnalyzerTests
                 }
 
                 internal void Withdraw(Denice.Desktop.Frames.DesktopFrames frames) => System.Array.ForEach(new[] { 1 }, _ => frames.WithdrawFinish());
+
+                internal double Lead => Denice.Desktop.Audio.HostSound.Inviting.LeadSeconds;
+
+                internal Denice.Desktop.Audio.HostSound Hit()
+                {
+                    Denice.Desktop.Audio.HostSound sound = Denice.Desktop.Audio.HostSound.Inviting;
+                    return sound.FromCue();
+                }
+            }
+
+            internal sealed class PageLeadIn
+            {
+                private static readonly System.Lazy<double> Samples = new(() => Denice.Desktop.Audio.HostSound.Inviting.LeadSeconds);
+
+                internal double Lead => Samples.Value;
             }
         }
 
@@ -107,6 +123,17 @@ public class DesktopRunOneDoorAnalyzerTests
             internal sealed class MixerCore
             {
                 internal void BeginWarmUp(CueHit hit) { }
+
+                internal void PlaySound(HostSound sound, long atNanoseconds) { }
+            }
+
+            internal sealed class HostSound
+            {
+                internal static HostSound Inviting => new HostSound();
+
+                internal double LeadSeconds => 0;
+
+                internal HostSound FromCue() => this;
             }
         }
 
@@ -120,6 +147,13 @@ public class DesktopRunOneDoorAnalyzerTests
 
                 internal Denice.Desktop.Startup.IFinalAnimation FinalAnimation(object plan) => null!;
             }
+
+            internal sealed class BootShow
+            {
+                internal static BootShow Create() => Create(Denice.Desktop.Audio.HostSound.Inviting);
+
+                internal static BootShow Create(Denice.Desktop.Audio.HostSound sound) => new BootShow();
+            }
         }
 
         namespace Denice.Desktop.Other
@@ -127,7 +161,7 @@ public class DesktopRunOneDoorAnalyzerTests
             internal sealed class Bypass
             {
                 internal void Use(Denice.Desktop.Startup.StartupCoordinator coordinator, Denice.Desktop.Startup.StartupCoordinator.Boundary boundary,
-                    Denice.Desktop.Frames.DesktopFrames frames, Denice.Desktop.Audio.MixerCore mixer)
+                    Denice.Desktop.Frames.DesktopFrames frames, Denice.Desktop.Audio.MixerCore mixer, Denice.Desktop.Audio.HostSound sound)
                 {
                     {{BYPASS}}
                 }
@@ -139,6 +173,60 @@ public class DesktopRunOneDoorAnalyzerTests
             internal sealed class Boundary
             {
                 internal bool TryCommit(long start, long end) => false;
+            }
+        }
+        """;
+
+    // The diagnostics run's start in Denice.Runtime (#335), in the shapes of the real types: Program.RunGui passes the THUMP
+    // callback to the startup timeline's maker, from Denice.Engine. {{RUNGUI}} is code added to RunGui, {{OTHER}} code in
+    // another method of Program, {{ELSEWHERE}} code in another type.
+    private const string RuntimeAssemblyName = "Denice.Runtime";
+
+    private const string EngineAssemblyName = "Denice.Engine";
+
+    private const string EngineSource = """
+        namespace Denice.Engine
+        {
+            public delegate object StartupTimelineMaker(long zero, System.Action<string> write, System.Action thumped);
+        }
+        """;
+
+    private const string RuntimeSource = """
+        namespace Denice.Runtime
+        {
+            internal delegate object DecoyMaker(long zero, System.Action<string> write, System.Action thumped);
+
+            internal sealed class DiagnosticsLaunch
+            {
+                internal void Start() { }
+            }
+
+            internal sealed class Program
+            {
+                private static Denice.Engine.StartupTimelineMaker Maker => (zero, write, thumped) => new object();
+
+                private static DecoyMaker Decoy => (zero, write, thumped) => new object();
+
+                private static int RunGui(long started, bool script)
+                {
+                    DiagnosticsLaunch? diagnostics = script ? new DiagnosticsLaunch() : null;
+                    object startup = Maker(started, _ => { }, () => diagnostics?.Start());
+                    {{RUNGUI}}
+                    return 0;
+                }
+
+                private static void Other(DiagnosticsLaunch diagnostics)
+                {
+                    {{OTHER}}
+                }
+            }
+
+            internal sealed class Elsewhere
+            {
+                internal void Use(DiagnosticsLaunch diagnostics)
+                {
+                    {{ELSEWHERE}}
+                }
             }
         }
         """;
@@ -260,6 +348,84 @@ public class DesktopRunOneDoorAnalyzerTests
         Assert.Single(await RunStartupAsync(mixInto: use, bypass: string.Empty)).AssertReported(StartupTransitionId);
     }
 
+    [Theory]
+    [InlineData("_ = Denice.Desktop.Audio.HostSound.Inviting;", "HostSound.Inviting")]
+    [InlineData("_ = sound.FromCue();", "HostSound.FromCue")]
+    public async Task TheStartsSound_FromAnyOtherReader_IsReported(string use, string member)
+    {
+        Diagnostic diagnostic = Assert.Single(await RunStartupAsync(mixInto: string.Empty, bypass: use));
+        diagnostic.AssertReported(StartupTransitionId);
+        Assert.Contains("'" + member + "' is outside its site", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), System.StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheStartsSound_FromAnotherMemberOfBootShow_IsReported()
+    {
+        // BootShow.Create() alone reads the start's sound: the same read in another member of BootShow is reported.
+        string source = StartupSource.Replace("internal static BootShow Create() =>", "internal static BootShow Replay() =>", System.StringComparison.Ordinal)
+            .Replace("{{MIXINTO}}", string.Empty, System.StringComparison.Ordinal)
+            .Replace("{{BYPASS}}", string.Empty, System.StringComparison.Ordinal);
+        Diagnostic diagnostic = Assert.Single(await AnalyzerRunner.RunAsync<DesktopRunOneDoorAnalyzer>(source, DesktopAssembly));
+        diagnostic.AssertReported(StartupTransitionId);
+        Assert.Contains("'HostSound.Inviting' is outside its site", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), System.StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("mixer.PlaySound(sound, 0);")]
+    [InlineData("mixer.PlaySound(new Denice.Desktop.Audio.HostSound(), 0); _ = sound.LeadSeconds;")]
+    public async Task OtherHostSounds_PlayFromAnyCaller_AndAreNotReported(string use)
+    {
+        // Only the start's sound and its cue are guarded: the mixer's general sound playback stays free.
+        Assert.Empty(await RunStartupAsync(mixInto: string.Empty, bypass: use));
+    }
+
+    [Fact]
+    public async Task TheStartsSoundsCue_TakenAsAMethodGroup_IsReported()
+    {
+        Diagnostic diagnostic = Assert.Single(await RunStartupAsync(mixInto: string.Empty, bypass: "System.Func<Denice.Desktop.Audio.HostSound> cue = sound.FromCue;"));
+        diagnostic.AssertReported(StartupTransitionId);
+        Assert.Contains("is taken as a method group", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), System.StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheDiagnosticsStart_FromTheThumpCallbackRunGuiPassesToTheTimelineMaker_IsNotReported()
+    {
+        Assert.Empty(await RunRuntimeAsync(string.Empty, string.Empty, string.Empty));
+    }
+
+    [Theory]
+    [InlineData("diagnostics?.Start();", "", "")]
+    [InlineData("System.Action start = () => diagnostics?.Start(); start();", "", "")]
+    [InlineData("_ = Decoy(started, _ => { }, () => diagnostics?.Start());", "", "")]
+    [InlineData("_ = Maker(started, _ => { }, () => { System.Action start = () => diagnostics?.Start(); start(); });", "", "")]
+    [InlineData("", "diagnostics.Start();", "")]
+    [InlineData("", "", "diagnostics.Start();")]
+    public async Task TheDiagnosticsStart_AnywhereButTheThumpCallback_IsReported(string runGui, string other, string elsewhere)
+    {
+        Diagnostic diagnostic = Assert.Single(await RunRuntimeAsync(runGui, other, elsewhere));
+        diagnostic.AssertReported(StartupTransitionId);
+        Assert.Contains("'DiagnosticsLaunch.Start' is outside its site", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), System.StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("_ = Maker(started, _ => { }, diagnostics!.Start);", "")]
+    [InlineData("", "System.Action start = diagnostics.Start;")]
+    public async Task TheDiagnosticsStart_TakenAsAMethodGroup_IsReported(string runGui, string other)
+    {
+        Diagnostic diagnostic = Assert.Single(await RunRuntimeAsync(runGui, other, string.Empty));
+        diagnostic.AssertReported(StartupTransitionId);
+        Assert.Contains("is taken as a method group", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), System.StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheDiagnosticsStart_InAnotherAssembly_IsNotThisRulesBusiness()
+    {
+        string source = RuntimeSource.Replace("{{RUNGUI}}", string.Empty, System.StringComparison.Ordinal)
+            .Replace("{{OTHER}}", string.Empty, System.StringComparison.Ordinal)
+            .Replace("{{ELSEWHERE}}", "diagnostics.Start();", System.StringComparison.Ordinal);
+        Assert.Empty(await AnalyzerRunner.RunWithReferenceAsync<DesktopRunOneDoorAnalyzer>(source, "Denice.Runtime.Tests", EngineSource, EngineAssemblyName));
+    }
+
     [Fact]
     public async Task ASameNamedDecoy_IsNotReported()
     {
@@ -279,6 +445,15 @@ public class DesktopRunOneDoorAnalyzerTests
             StartupSource.Replace("{{MIXINTO}}", mixInto, System.StringComparison.Ordinal)
                 .Replace("{{BYPASS}}", bypass, System.StringComparison.Ordinal),
             DesktopAssembly);
+
+    private static Task<ImmutableArray<Diagnostic>> RunRuntimeAsync(string runGui, string other, string elsewhere) =>
+        AnalyzerRunner.RunWithReferenceAsync<DesktopRunOneDoorAnalyzer>(
+            RuntimeSource.Replace("{{RUNGUI}}", runGui, System.StringComparison.Ordinal)
+                .Replace("{{OTHER}}", other, System.StringComparison.Ordinal)
+                .Replace("{{ELSEWHERE}}", elsewhere, System.StringComparison.Ordinal),
+            RuntimeAssemblyName,
+            EngineSource,
+            EngineAssemblyName);
 
     private static string Composition(string typeName, string call) => $$"""
         namespace Denice.CrossPlatform

@@ -234,7 +234,7 @@ internal static class OneDoorRule
                 context.Operation.Syntax,
                 context.ContainingSymbol,
                 context.CancellationToken);
-            failure = site.IsPermitted(enclosing)
+            failure = site.IsPermitted(enclosing) && (site.IsPermittedUse is null || site.IsPermittedUse(context.Operation))
                 ? null
                 : "the use of '" + MemberUseScanner.Describe(member, type) + "' is outside its site: " + site.Description;
         }
@@ -361,13 +361,31 @@ internal static class OneDoorRule
         /// <param name="isPermitted">The site test for the symbol enclosing a use.</param>
         /// <param name="description">The condition a message names when the site test fails.</param>
         internal SiteRequirement(Func<ISymbol?, bool> isPermitted, string description)
+            : this(isPermitted, null, description)
+        {
+        }
+
+        /// <summary>Initializes a new instance of the <see cref="SiteRequirement"/> class.</summary>
+        /// <param name="isPermitted">The site test for the symbol enclosing a use.</param>
+        /// <param name="isPermittedUse">
+        /// The member-site gate's further test of the use itself, in its operation tree, or <see langword="null"/> for none.
+        /// </param>
+        /// <param name="description">The condition a message names when the site test fails.</param>
+        internal SiteRequirement(Func<ISymbol?, bool> isPermitted, Func<IOperation, bool>? isPermittedUse, string description)
         {
             IsPermitted = isPermitted;
+            IsPermittedUse = isPermittedUse;
             Description = description;
         }
 
         /// <summary>Gets the site test for the symbol enclosing a use.</summary>
         internal Func<ISymbol?, bool> IsPermitted { get; }
+
+        /// <summary>
+        /// Gets the member-site gate's further test of the use itself, such as the argument a lambda is passed as, or
+        /// <see langword="null"/> for none.
+        /// </summary>
+        internal Func<IOperation, bool>? IsPermittedUse { get; }
 
         /// <summary>Gets the condition a message names when the site test fails.</summary>
         internal string Description { get; }
