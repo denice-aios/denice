@@ -5,6 +5,7 @@ using Denice.Composition;
 using Denice.Desktop.Startup;
 using Denice.TestHelpers;
 using FluentAssertions;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
@@ -126,6 +127,24 @@ public sealed class StartupCoordinatorTests : IDisposable
         failing.Evidence!.ReportReady();
 
         coordinator.ArmBoundary(Boundary, OnScreenAnimation.Drawn).TryCommit(Boundary, Boundary + 1).Should().BeFalse("the step's own failure revoked its evidence");
+        coordinator.WaitingFor.Should().Be("server (failed: the server did not start)");
+    }
+
+    [Fact]
+    public void AStepWhoseStartThrowsBeforeReturningATask_IsNamed_LosesTheAttempt_AndItsLaterReportCannotCommit()
+    {
+        var throwing = new Step("server") { Thrown = new IOException("the server did not start") };
+        var quiet = new Step("graphics");
+        IStartupStep[] plan = [throwing, quiet];
+        StartupCoordinator coordinator = Registered(plan);
+
+        _ = coordinator.BeginAttempt(CancellationToken.None);
+        quiet.Started.Should().Be(1, "a step that throws does not stop the steps after it from starting");
+        coordinator.IsLost.Should().BeTrue("the throw is the step's failure for this attempt");
+        quiet.Evidence!.ReportReady();
+        throwing.Evidence!.ReportReady();
+
+        coordinator.ArmBoundary(Boundary, OnScreenAnimation.Drawn).TryCommit(Boundary, Boundary + 1).Should().BeFalse("the step's failure revoked its evidence, and its later report cannot prove it again");
         coordinator.WaitingFor.Should().Be("server (failed: the server did not start)");
     }
 
@@ -257,6 +276,33 @@ public sealed class StartupCoordinatorTests : IDisposable
         online.Evidence.Should().Equal(steps.Select(step => step.Name + "'s evidence"), "and each one's evidence, in the same order");
         coordinator.Publish().Should().BeTrue();
         (await coordinator.WhenOnline).Should().Be(online, "a late observer receives the same event");
+    }
+
+    [Theory]
+    [InlineData(-5, Boundary)]
+    [InlineData(0, Boundary)]
+    [InlineData(7, Boundary + 700)]
+    public void TheTransitionIsTheLaterOfTheScheduledSampleAndTheClockAtTheDecision_WhileTheBoundaryKeepsItsScheduledSample(int ticksAfterTheSample, long transition)
+    {
+        // A clock whose 100 ns ticks count from nanosecond zero, the synthesized cycle's own time: the cycle that holds the
+        // boundary is decided 500 ns before its sample (rendered ahead), at it, or 700 ns after it (an output whose sample
+        // clock paused, its cycle rendered late on its original frames).
+        var clock = new FakeTimeProvider(DateTimeOffset.MinValue);
+        _ = _layer.Use<TimeProvider>(clock);
+        Step[] steps = Steps();
+        StartupCoordinator coordinator = ProvenAttempt(steps);
+        var told = new List<long>();
+        coordinator.Follow(told.Add);
+        StartupCoordinator.Boundary boundary = coordinator.ArmBoundary(Boundary, OnScreenAnimation.Drawn, (Boundary / 100) + 1_000);
+        clock.Advance(TimeSpan.FromTicks((Boundary / 100) + ticksAfterTheSample));
+
+        boundary.TryCommit(Boundary, Boundary + 1).Should().BeTrue();
+        coordinator.Publish().Should().BeTrue();
+
+        boundary.AtNanoseconds.Should().Be(Boundary, "the boundary keeps the scheduled sample");
+        boundary.TransitionNanoseconds.Should().Be(transition);
+        coordinator.Online!.Value.AtNanoseconds.Should().Be(transition, "the event carries the transition");
+        told.Should().Equal([transition], "and its followers are told that one moment");
     }
 
     [Fact]
@@ -410,14 +456,16 @@ public sealed class StartupCoordinatorTests : IDisposable
         coordinator.WaitingFor.Should().Be("server (its start was cancelled)");
     }
 
-    [Fact]
-    public void ABoundaryCannotBeMadeOutsideTheCoordinator_WithAnInventedMoment()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ABoundaryCannotBeMadeOutsideTheCoordinator_WithAnInventedMoment(bool degraded)
     {
         StartupCoordinator coordinator = ProvenAttempt(Steps());
         StartupCoordinator.Boundary armed = coordinator.ArmBoundary(Boundary, OnScreenAnimation.Drawn);
 
-        FluentActions.Invoking(() => new StartupCoordinator.Boundary(coordinator, new object(), armed.Attempt, armed.Sequence, 1, OnScreenAnimation.Drawn))
-            .Should().Throw<InvalidOperationException>("only the coordinator holds the key that arms a boundary");
+        FluentActions.Invoking(() => new StartupCoordinator.Boundary(coordinator, new object(), armed.Attempt, armed.Sequence, 1, OnScreenAnimation.Drawn, degraded))
+            .Should().Throw<InvalidOperationException>("only the coordinator holds the key that arms a boundary, an ordinary or a degraded one");
         coordinator.IsCommitted.Should().BeFalse();
     }
 
@@ -442,7 +490,477 @@ public sealed class StartupCoordinatorTests : IDisposable
         added.Started.Should().Be(0);
     }
 
-    private static Step[] Steps() => [new("graphics"), new("page"), new("server"), new("browser audio"), new("mixer output")];
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AStepWhoseEvidenceSourceWentAfterThePlanWasMade_IsRefused_AtTheFirstAttemptOrTheRetry(bool retry)
+    {
+        // The plan's first step is proven by a source (any type stands for it); the registry later holds the same type, under
+        // the same name, with none.
+        Step[] steps = Steps();
+        Step[] planned = [new(steps[0].Name) { SourceType = typeof(object) }, .. steps.Skip(1)];
+        StartupCoordinator coordinator = Registered(planned);
+        if (retry)
+        {
+            coordinator.BeginAttempt(CancellationToken.None).Should().Be(1);
+        }
+
+        using TestLayer unbound = TestLookup.Begin(Unfaked.Fail);
+        _ = unbound.Add<IStartupStep>(steps[0]);
+        foreach (Step step in planned.Skip(1))
+        {
+            _ = unbound.Add<IStartupStep>(step);
+        }
+
+        int[] startedBefore = Array.ConvertAll(planned, step => step.Started);
+        FluentActions.Invoking(() => coordinator.BeginAttempt(CancellationToken.None)).Should().Throw<InvalidOperationException>()
+            .WithMessage($"*'{steps[0].Name}' is proven by no source, not the plan's {nameof(Object)}*");
+
+        steps[0].Started.Should().Be(0, "the unbound step never starts");
+        Array.ConvertAll(planned, step => step.Started).Should().Equal(startedBefore, "no step starts once one's source is not the plan's");
+    }
+
+    [Fact]
+    public void AStepOfAnotherTypeUnderAPlannedStepsName_IsRefusedBeforeAnyStepStarts()
+    {
+        Step[] steps = Steps();
+        StartupCoordinator coordinator = Registered(steps);
+        var stranger = new Stranger(steps[0].Name);
+        using TestLayer swapped = TestLookup.Begin(Unfaked.Fail);
+        _ = swapped.Add<IStartupStep>(stranger);
+        foreach (Step step in steps.Skip(1))
+        {
+            _ = swapped.Add<IStartupStep>(step);
+        }
+
+        FluentActions.Invoking(() => coordinator.BeginAttempt(CancellationToken.None)).Should().Throw<InvalidOperationException>()
+            .WithMessage($"*'{steps[0].Name}' is a {nameof(Stranger)}, not the plan's {nameof(Step)}*");
+
+        steps.Should().OnlyContain(step => step.Started == 0, "nothing starts once a planned step's name is held by another type");
+        stranger.Started.Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnOrdinaryBoundary_RefusesWhileTheStepPermittedToStartDegradedIsUnprovenOrLost(bool lost)
+    {
+        Step[] steps = Steps();
+        StartupCoordinator coordinator = PermittingBrowserAudio(steps);
+        _ = coordinator.BeginAttempt(CancellationToken.None);
+        ProveAllBut(steps, "browser audio");
+        if (lost)
+        {
+            Named(steps, "browser audio").Evidence!.ReportLost("its lead was silent");
+        }
+
+        coordinator.MandatoryProven.Should().BeTrue();
+        coordinator.IsMandatoryLost.Should().BeFalse("the lost step is the one permitted to start degraded");
+        coordinator.ArmBoundary(Boundary, OnScreenAnimation.Drawn).TryCommit(Boundary, Boundary + 1).Should().BeFalse("an ordinary boundary needs every result, the permitted step's too");
+        coordinator.IsCommitted.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ADegradedBoundary_CommitsWithEveryMandatoryResultProven_AndThePermittedStepUnprovenOrLost_NamingItInTheEvent(bool lost)
+    {
+        Step[] steps = Steps();
+        StartupCoordinator coordinator = PermittingBrowserAudio(steps);
+        _ = coordinator.BeginAttempt(CancellationToken.None);
+        ProveAllBut(steps, "browser audio");
+        if (lost)
+        {
+            Named(steps, "browser audio").Evidence!.ReportLost("its lead was silent");
+        }
+
+        coordinator.ArmDegradedBoundary(Boundary, OnScreenAnimation.Drawn).TryCommit(Boundary, Boundary + 1).Should().BeTrue();
+        coordinator.Publish().Should().BeTrue();
+        OnlineEvent online = coordinator.Online!.Value;
+        online.Degraded.Should().Equal(["browser audio"], "the event names the step the start went online without");
+        online.Evidence[online.Steps.ToList().IndexOf("browser audio")].Should().Be(lost ? "unproven: its lead was silent" : "unproven", "the evidence names the step unproven, with its loss's fixed description when it was lost");
+        online.Causes.Should().Equal([lost ? "its lead was silent" : null], "the event keeps the loss as it was reported");
+        online.Evidence.Where((_, index) => index != online.Steps.ToList().IndexOf("browser audio")).Should().Equal(steps.Where(step => step is not PermittedStep).Select(step => step.Proof), "every other step's evidence is its proof");
+        online.Attempt.Should().Be(1);
+        online.AtNanoseconds.Should().Be(Boundary);
+    }
+
+    [Theory]
+    [InlineData("failed")]
+    [InlineData("cancelled")]
+    [InlineData("undeclared")]
+    public void AnUnprovenStepsEvidence_NamesOnlyAFixedDescription_WhileTheEventKeepsTheLossAsReported(string loss)
+    {
+        // An error whose own text holds quotes and a line break: it never reaches the evidence, only the event's causes.
+        const string Message = "the page said \"no\"\nand stopped";
+        Step[] steps =
+        [
+            new("graphics"), new("page"), new("server"),
+            new PermittedStep("browser audio") { Failure = loss is "failed" ? new InvalidOperationException(Message) : null, Cancelled = loss is "cancelled" },
+            new("mixer output"),
+        ];
+        StartupCoordinator coordinator = PermittingBrowserAudio(steps);
+        _ = coordinator.BeginAttempt(CancellationToken.None);
+        ProveAllBut(steps, "browser audio");
+        if (loss is "undeclared")
+        {
+            Named(steps, "browser audio").Evidence!.ReportLost(Message);
+        }
+
+        coordinator.ArmDegradedBoundary(Boundary, OnScreenAnimation.Drawn).TryCommit(Boundary, Boundary + 1).Should().BeTrue();
+        coordinator.Publish().Should().BeTrue();
+        string evidence = loss switch
+        {
+            "failed" => "unproven: its start failed",
+            "cancelled" => "unproven: its start was cancelled",
+            _ => "unproven",
+        };
+        string cause = loss switch
+        {
+            "failed" => "failed: " + Message,
+            "cancelled" => "its start was cancelled",
+            _ => Message,
+        };
+        OnlineEvent online = coordinator.Online!.Value;
+        online.Degraded.Should().ContainSingle().Which.Should().Be("browser audio");
+        online.Evidence[online.Steps.ToList().IndexOf("browser audio")].Should().Be(evidence, "only a fixed description follows unproven; text the permission does not declare is unproven alone");
+        online.Causes.Should().ContainSingle().Which.Should().Be(cause, "the event keeps the loss as it was reported, the error's own text included");
+        online.Evidence.Should().OnlyContain(text => !text.Contains('"') && !text.Contains('\n') && !text.Contains('\r'), "no evidence can break the online line's quoted field");
+    }
+
+    [Fact]
+    public void ADegradedBoundaryWhoseStepWasProvenAfterAll_CommitsWithNothingDegraded()
+    {
+        Step[] steps = Steps();
+        StartupCoordinator coordinator = PermittingBrowserAudio(steps);
+        _ = coordinator.BeginAttempt(CancellationToken.None);
+        ProveAllBut(steps, "none");
+
+        coordinator.ArmDegradedBoundary(Boundary, OnScreenAnimation.Drawn).TryCommit(Boundary, Boundary + 1).Should().BeTrue();
+        coordinator.Publish().Should().BeTrue();
+        coordinator.Online!.Value.Degraded.Should().BeEmpty("a step proven by the commit is not one the start went without");
+        coordinator.Online!.Value.Causes.Should().BeEmpty();
+        coordinator.Online!.Value.Evidence.Should().Equal(steps.Select(step => step.Proof), "every step's evidence is its proof");
+    }
+
+    [Theory]
+    [InlineData("graphics", false)]
+    [InlineData("page", false)]
+    [InlineData("server", false)]
+    [InlineData("mixer output", false)]
+    [InlineData("graphics", true)]
+    [InlineData("page", true)]
+    [InlineData("server", true)]
+    [InlineData("mixer output", true)]
+    public void ADegradedBoundary_RefusesWhileAnyMandatoryStepIsUnprovenOrLost(string mandatory, bool lost)
+    {
+        Step[] steps = Steps();
+        StartupCoordinator coordinator = PermittingBrowserAudio(steps);
+        _ = coordinator.BeginAttempt(CancellationToken.None);
+        ProveAllBut(steps, mandatory, "browser audio");
+        if (lost)
+        {
+            Named(steps, mandatory).Evidence!.ReportLost("it failed");
+        }
+
+        coordinator.MandatoryProven.Should().BeFalse();
+        coordinator.IsMandatoryLost.Should().Be(lost);
+        coordinator.ArmDegradedBoundary(Boundary, OnScreenAnimation.Drawn).TryCommit(Boundary, Boundary + 1).Should().BeFalse("a mandatory step always blocks, the mixer output's failure among them");
+        coordinator.IsCommitted.Should().BeFalse();
+        coordinator.WaitingFor.Should().StartWith(mandatory, "the start names the mandatory step it lacks");
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public void WhileADegradedStartIsBlocked_TheMandatoryCauseIsNamedBeforeThePermittedOne(bool audioLost, bool outputLost)
+    {
+        // The browser audio step comes before the mixer output in the plan; the mixer output (Denice Audio) still blocks a
+        // degraded start, so it is named first whether the browser audio's result is lost or missing.
+        Step[] steps = Steps();
+        StartupCoordinator coordinator = PermittingBrowserAudio(steps);
+        _ = coordinator.BeginAttempt(CancellationToken.None);
+        ProveAllBut(steps, "browser audio", "mixer output");
+        if (audioLost)
+        {
+            Named(steps, "browser audio").Evidence!.ReportLost("its lead was silent");
+        }
+
+        if (outputLost)
+        {
+            Named(steps, "mixer output").Evidence!.ReportLost("the output failed");
+        }
+
+        coordinator.WaitingFor.Should().Be(outputLost ? "mixer output (the output failed)" : "mixer output", "the mandatory cause comes before the permitted one");
+        coordinator.IsLost.Should().Be(audioLost || outputLost);
+        coordinator.IsMandatoryLost.Should().Be(outputLost);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WithNoPermissionRegistered_TheFirstLossThenTheFirstUnprovenStepIsNamed_AsBefore(bool lost)
+    {
+        Step[] steps = Steps();
+        StartupCoordinator coordinator = Registered(steps);
+        _ = coordinator.BeginAttempt(CancellationToken.None);
+        ProveAllBut(steps, "browser audio", "mixer output");
+        if (lost)
+        {
+            Named(steps, "mixer output").Evidence!.ReportLost("the output failed");
+        }
+
+        coordinator.WaitingFor.Should().Be(lost ? "mixer output (the output failed)" : "browser audio", "a strict plan names a loss before any step still unproven, else the first unproven");
+    }
+
+    [Fact]
+    public void OnlyARegistrationPermitsAStepToStartDegraded_NotTheStepItself()
+    {
+        // The same steps with no permission registered: a step named as production's browser audio is no less mandatory.
+        Step[] steps = Steps();
+        StartupCoordinator coordinator = Registered(steps);
+        _ = coordinator.BeginAttempt(CancellationToken.None);
+        ProveAllBut(steps, "browser audio");
+
+        coordinator.MandatoryProven.Should().BeFalse("without a registered permission every step is mandatory");
+        FluentActions.Invoking(() => coordinator.ArmDegradedBoundary(Boundary, OnScreenAnimation.Drawn)).Should().Throw<InvalidOperationException>()
+            .WithMessage("*No step of the start's plan is permitted to start degraded*");
+        coordinator.ArmBoundary(Boundary, OnScreenAnimation.Drawn).TryCommit(Boundary, Boundary + 1).Should().BeFalse();
+    }
+
+    [Fact]
+    public void APermissionForAStepThePlanDoesNotRegister_OrOneRegisteredTwice_IsRefusedWhenThePlanIsMade()
+    {
+        Step[] steps = Steps();
+        using (TestLayer outside = TestLookup.Begin(Unfaked.Fail))
+        {
+            foreach (IStartupStep step in steps)
+            {
+                _ = outside.Add(step);
+            }
+
+            _ = outside.Add(new StartupCoordinator.DegradedPermission(typeof(Stranger)));
+            FluentActions.Invoking(() => StartupCoordinator.Create(Run, static _ => null)).Should().Throw<InvalidOperationException>()
+                .WithMessage("*registered for Stranger, which 0 steps of the plan are*", "a permission names the type of a step the plan registers");
+        }
+
+        using (TestLayer shared = TestLookup.Begin(Unfaked.Fail))
+        {
+            foreach (IStartupStep step in steps)
+            {
+                _ = shared.Add(step);
+            }
+
+            _ = shared.Add(new StartupCoordinator.DegradedPermission(typeof(Step)));
+            FluentActions.Invoking(() => StartupCoordinator.Create(Run, static _ => null)).Should().Throw<InvalidOperationException>()
+                .WithMessage("*registered for Step, which 4 steps of the plan are: it must name exactly one*", "a type several steps share names no one step");
+        }
+
+        using TestLayer twice = TestLookup.Begin(Unfaked.Fail);
+        foreach (IStartupStep step in steps)
+        {
+            _ = twice.Add(step);
+        }
+
+        _ = twice.Add(new StartupCoordinator.DegradedPermission(typeof(PermittedStep)));
+        _ = twice.Add(new StartupCoordinator.DegradedPermission(typeof(PermittedStep)));
+        FluentActions.Invoking(() => StartupCoordinator.Create(Run, static _ => null)).Should().Throw<InvalidOperationException>()
+            .WithMessage("*'browser audio' to start degraded is registered twice*");
+    }
+
+    [Fact]
+    public void APermissionGrantedAfterThePlanWasMade_IsRefusedBeforeAnyStepStarts()
+    {
+        Step[] steps = Steps();
+        StartupCoordinator coordinator = Registered(steps);
+        _ = _layer.Add(new StartupCoordinator.DegradedPermission(typeof(PermittedStep)));
+
+        FluentActions.Invoking(() => coordinator.BeginAttempt(CancellationToken.None)).Should().Throw<InvalidOperationException>()
+            .WithMessage("*permissions to start degraded are not the plan's*");
+        steps.Should().OnlyContain(step => step.Started == 0, "the refused attempt starts nothing");
+    }
+
+    [Fact]
+    public void ADegradedBoundary_DecidesNothingBeforeItsMoment_ExpiresOnceMissed_AndCannotLaterSucceed()
+    {
+        Step[] steps = Steps();
+        StartupCoordinator coordinator = PermittingBrowserAudio(steps);
+        _ = coordinator.BeginAttempt(CancellationToken.None);
+        ProveAllBut(steps, "browser audio");
+        StartupCoordinator.Boundary early = coordinator.ArmDegradedBoundary(Boundary, OnScreenAnimation.Drawn);
+
+        early.TryCommit(Boundary - 10, Boundary).Should().BeFalse("a cycle that ends at the boundary's moment comes before it");
+        early.Decided.Should().BeFalse("nothing is decided before the moment, so no degraded start can come early");
+        early.TryCommit(Boundary + 1, Boundary + 10).Should().BeFalse("the cycle that holds the moment was missed");
+        early.IsRefused.Should().BeTrue();
+        early.TryCommit(Boundary, Boundary + 1).Should().BeFalse("a missed boundary never succeeds later");
+        coordinator.IsCommitted.Should().BeFalse();
+    }
+
+    [Fact]
+    public void ADegradedBoundaryOfAnEarlierAttempt_CannotCommit_AndAStaleReportCannotProveTheCurrentOne()
+    {
+        Step[] steps = Steps();
+        StartupCoordinator coordinator = PermittingBrowserAudio(steps);
+        _ = coordinator.BeginAttempt(CancellationToken.None);
+        ProveAllBut(steps, "browser audio");
+        StartupCoordinator.Boundary first = coordinator.ArmDegradedBoundary(Boundary, OnScreenAnimation.Drawn);
+        IStartupEvidence firstServer = Named(steps, "server").Evidence!;
+
+        _ = coordinator.BeginAttempt(CancellationToken.None);
+        ProveAllBut(steps, "browser audio", "server");
+        firstServer.ReportReady();
+
+        first.TryCommit(Boundary, Boundary + 1).Should().BeFalse("the first attempt's boundary is stale");
+        coordinator.ArmDegradedBoundary(Boundary, OnScreenAnimation.Drawn).TryCommit(Boundary, Boundary + 1).Should().BeFalse("the first attempt's server report does not prove the second's");
+        coordinator.WaitingFor.Should().Be("server");
+    }
+
+    [Fact]
+    public void ADegradedCommit_IsTheOneRelease_NoBoundaryOrAttemptFollowsIt_AndLaterEvidenceChangesNothing()
+    {
+        Step[] steps = Steps();
+        StartupCoordinator coordinator = PermittingBrowserAudio(steps);
+        _ = coordinator.BeginAttempt(CancellationToken.None);
+        ProveAllBut(steps, "browser audio");
+        StartupCoordinator.Boundary boundary = coordinator.ArmDegradedBoundary(Boundary, OnScreenAnimation.Drawn);
+        boundary.TryCommit(Boundary, Boundary + 1).Should().BeTrue();
+
+        boundary.TryCommit(Boundary, Boundary + 1).Should().BeFalse("only the one call that committed is told it did");
+        Named(steps, "browser audio").Evidence!.ReportReady();
+        Named(steps, "graphics").Evidence!.ReportLost("it went down");
+        coordinator.Publish().Should().BeTrue();
+        coordinator.Online!.Value.Degraded.Should().Equal(["browser audio"], "a late proof does not rewrite what the start went online without");
+        FluentActions.Invoking(() => coordinator.ArmDegradedBoundary(Boundary + 5, OnScreenAnimation.Drawn)).Should().Throw<InvalidOperationException>();
+        FluentActions.Invoking(() => coordinator.ArmBoundary(Boundary + 5, OnScreenAnimation.Drawn)).Should().Throw<InvalidOperationException>();
+        FluentActions.Invoking(() => coordinator.BeginAttempt(CancellationToken.None)).Should().Throw<InvalidOperationException>();
+    }
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(0, false)]
+    public void ACycleDecidingABoundaryBeforeItsCommitLimit_Commits_AndOneAtTheLimitWithTheSameFrameRange_IsRefusedAsExpired(long ticksBeforeLimit, bool commits)
+    {
+        // A late cycle keeps its original frame range: only the clock, read in the cycle, tells it came too late. The clock's
+        // 100 ns ticks count from nanosecond zero, the synthesized cycle's own time.
+        var clock = new FakeTimeProvider(DateTimeOffset.MinValue);
+        _ = _layer.Use<TimeProvider>(clock);
+        Step[] steps = Steps();
+        StartupCoordinator coordinator = PermittingBrowserAudio(steps);
+        _ = coordinator.BeginAttempt(CancellationToken.None);
+        ProveAllBut(steps, "browser audio");
+        long limit = clock.GetTimestamp() + 1_000;
+        StartupCoordinator.Boundary boundary = coordinator.ArmDegradedBoundary(Boundary, OnScreenAnimation.Drawn, limit);
+
+        clock.Advance(TimeSpan.FromTicks(1_000 - ticksBeforeLimit));
+        clock.GetTimestamp().Should().Be(limit - ticksBeforeLimit, "the fake clock's timestamps are its ticks");
+
+        boundary.TryCommit(Boundary, Boundary + 1).Should().Be(commits);
+        boundary.Expired.Should().Be(!commits);
+        coordinator.IsCommitted.Should().Be(commits);
+        coordinator.Publish().Should().Be(commits);
+        coordinator.Online?.AtNanoseconds.Should().Be((limit - ticksBeforeLimit) * 100, "a cycle decided after its scheduled sample is the transition at the decision's clock reading");
+    }
+
+    [Theory]
+    [InlineData("its checks stall past the limit")]
+    [InlineData("the mixer output is lost in the cycle")]
+    [InlineData("the stall is reported during its checks")]
+    public void ACycleWhoseChecksStallPastTheLimit_OrThatLosesAMandatoryStep_NeverCommits_ADegradedBoundaryEither(string during)
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.MinValue);
+        _ = _layer.Use<TimeProvider>(clock);
+        long limit = clock.GetTimestamp() + 1_000;
+        Step[] steps =
+        [
+            new("graphics"),
+            new PermittedStep("browser audio"),
+            new CheckStep("mixer output", output =>
+            {
+                switch (during)
+                {
+                    case "its checks stall past the limit":
+                        clock.Advance(TimeSpan.FromTicks(1_000));
+                        break;
+                    case "the mixer output is lost in the cycle":
+                        output.Evidence!.ReportLost("the output failed in the hit's cycle");
+                        break;
+                    default:
+                        // The owner's watcher, at the limit, while this cycle is still inside its checks.
+                        output.Evidence!.ReportLost("Denice Audio did not supply the final output cycle within 200 ms of its scheduled handoff");
+                        break;
+                }
+            }),
+        ];
+        StartupCoordinator coordinator = PermittingBrowserAudio(steps);
+        _ = coordinator.BeginAttempt(CancellationToken.None);
+        ProveAllBut(steps, "browser audio");
+        StartupCoordinator.Boundary boundary = coordinator.ArmDegradedBoundary(Boundary, OnScreenAnimation.Drawn, limit);
+
+        boundary.TryCommit(Boundary, Boundary + 1).Should().BeFalse();
+        boundary.Expired.Should().Be(string.Equals(during, "its checks stall past the limit", StringComparison.Ordinal));
+        coordinator.IsCommitted.Should().BeFalse();
+        coordinator.Publish().Should().BeFalse("nothing went online, so nothing is published");
+    }
+
+    [Fact]
+    public void AStallReportedAfterTheCommitWon_ChangesNothing_TheDegradedStartPublishesOnceWithItsFrozenEvidence()
+    {
+        using var stop = new CancellationTokenSource();
+        Step[] steps = Steps();
+        StartupCoordinator coordinator = PermittingBrowserAudio(steps);
+        _ = coordinator.BeginAttempt(stop.Token);
+        ProveAllBut(steps, "browser audio");
+        Named(steps, "browser audio").Evidence!.ReportLost("its lead was silent");
+        coordinator.ArmDegradedBoundary(Boundary, OnScreenAnimation.Drawn).TryCommit(Boundary, Boundary + 1).Should().BeTrue();
+
+        // The owner's watcher reports the output lost and cancels the attempt only after the cycle's commit, and a late report
+        // proves the browser audio step: none of it changes what went online.
+        Named(steps, "mixer output").Evidence!.ReportLost("Denice Audio did not supply the final output cycle within 200 ms of its scheduled handoff");
+        stop.Cancel();
+        Named(steps, "browser audio").Evidence!.ReportReady();
+
+        coordinator.IsCommitted.Should().BeTrue();
+        coordinator.IsMandatoryLost.Should().BeFalse();
+        coordinator.Publish().Should().BeTrue();
+        OnlineEvent online = coordinator.Online!.Value;
+        online.Degraded.Should().Equal(["browser audio"], "only the browser audio step went online unproven");
+        online.Evidence[online.Steps.ToList().IndexOf("browser audio")].Should().Be("unproven: its lead was silent", "the evidence is the committed state's, whatever came later");
+        coordinator.Publish().Should().BeTrue();
+        coordinator.Online!.Value.Should().Be(online, "the one event, published once");
+    }
+
+    [Fact]
+    public void AResumedCycleAfterItsAttemptWasCancelled_NeverCommits_ADegradedBoundaryEither()
+    {
+        using var stop = new CancellationTokenSource();
+        Step[] steps = Steps();
+        StartupCoordinator coordinator = PermittingBrowserAudio(steps);
+        _ = coordinator.BeginAttempt(stop.Token);
+        ProveAllBut(steps, "browser audio");
+        StartupCoordinator.Boundary boundary = coordinator.ArmDegradedBoundary(Boundary, OnScreenAnimation.Drawn);
+
+        stop.Cancel();
+
+        boundary.TryCommit(Boundary, Boundary + 1).Should().BeFalse("the cancellation marked every step lost, the mandatory ones too");
+        coordinator.IsCommitted.Should().BeFalse();
+        coordinator.IsMandatoryLost.Should().BeTrue();
+        coordinator.Publish().Should().BeFalse();
+    }
+
+    private static Step[] Steps() => [new("graphics"), new("page"), new("server"), new PermittedStep("browser audio"), new("mixer output")];
+
+    private static Step Named(Step[] steps, string name) => steps.Single(step => string.Equals(step.Name, name, StringComparison.Ordinal));
+
+    // Every step reports ready through its current handle but the ones named.
+    private static void ProveAllBut(Step[] steps, params string[] unproven)
+    {
+        foreach (Step step in steps.Where(step => !unproven.Contains(step.Name, StringComparer.Ordinal)))
+        {
+            step.Evidence!.ReportReady();
+        }
+    }
 
     // The plan made from exactly these registered steps, in a layer of their own.
     private static StartupCoordinator PlanOf(params IStartupStep[] steps)
@@ -453,7 +971,7 @@ public sealed class StartupCoordinatorTests : IDisposable
             _ = plan.Add(step);
         }
 
-        return StartupCoordinator.Create(Run);
+        return StartupCoordinator.Create(Run, static _ => null);
     }
 
     private StartupCoordinator ProvenAttempt(Step[] steps, TestLayer? layer = null)
@@ -468,6 +986,19 @@ public sealed class StartupCoordinatorTests : IDisposable
         return coordinator;
     }
 
+    // Registers the plan's steps as production does, with the registration's permission for the browser audio step to start
+    // degraded beside it.
+    private StartupCoordinator PermittingBrowserAudio(Step[] steps)
+    {
+        foreach (IStartupStep step in steps)
+        {
+            _ = _layer.Add(step);
+        }
+
+        _ = _layer.Add(new StartupCoordinator.DegradedPermission(typeof(PermittedStep), "its lead was silent"));
+        return StartupCoordinator.Create(Run, static _ => null);
+    }
+
     // Registers the plan's steps in the test's layer, as production registers them; the coordinator reads them itself.
     private StartupCoordinator Registered(IStartupStep[] steps, TestLayer? layer = null)
     {
@@ -476,15 +1007,19 @@ public sealed class StartupCoordinatorTests : IDisposable
             _ = (layer ?? _layer).Add(step);
         }
 
-        return StartupCoordinator.Create(Run);
+        return StartupCoordinator.Create(Run, static _ => null);
     }
 
-    /// <summary>A registered step that keeps its latest evidence handle, and can fail its start.</summary>
-    private sealed class Step(string name) : IStartupStep
+    /// <summary>A registered step that keeps its latest evidence handle, and can fail its start or throw from it.</summary>
+    private class Step(string name) : IStartupStep
     {
         public string Name { get; } = name;
 
         public string Proof => Name + "'s evidence";
+
+        public Type? Source => SourceType;
+
+        internal Type? SourceType { get; init; }
 
         internal IStartupEvidence? Evidence { get; private set; }
 
@@ -492,18 +1027,52 @@ public sealed class StartupCoordinatorTests : IDisposable
 
         internal Exception? Failure { get; init; }
 
+        internal Exception? Thrown { get; init; }
+
         internal bool Cancelled { get; init; }
 
         public Task StartAsync(IStartupEvidence evidence, CancellationToken stop)
         {
             Evidence = evidence;
             Started++;
+            if (Thrown is not null)
+            {
+                throw Thrown;
+            }
+
             if (Cancelled)
             {
                 return Task.FromCanceled(new CancellationToken(canceled: true));
             }
 
             return Failure is null ? Task.CompletedTask : Task.FromException(Failure);
+        }
+    }
+
+    /// <summary>The one step of its own type in <see cref="Steps"/>, which a test's registration may permit to start degraded.</summary>
+    private sealed class PermittedStep(string name) : Step(name);
+
+    /// <summary>A step whose check runs inside the boundary's decision, before its commit, as the mixer output step's does.</summary>
+    private sealed class CheckStep(string name, Action<CheckStep> check) : Step(name), IStartupCommitCheck
+    {
+        public void CheckBeforeCommit() => check(this);
+    }
+
+    /// <summary>A step of another type than the plan's, under a planned step's name.</summary>
+    private sealed class Stranger(string name) : IStartupStep
+    {
+        public string Name { get; } = name;
+
+        public string Proof => Name + " from a stranger";
+
+        public Type? Source => null;
+
+        internal int Started { get; private set; }
+
+        public Task StartAsync(IStartupEvidence evidence, CancellationToken stop)
+        {
+            Started++;
+            return Task.CompletedTask;
         }
     }
 }

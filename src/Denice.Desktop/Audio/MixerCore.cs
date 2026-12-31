@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Globalization;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Failures;
@@ -51,6 +52,11 @@ internal sealed class MixerCore : IMixer
     private long _silenceReported;
     private long _outputFailures;
     private Exception? _firstOutputFailure;
+    private long _redirectionFailures;
+    private Exception? _lastRedirectionFailure;
+    private long _redirectionFailuresAtOnline = -1;
+    private long _deviceFailuresSeen;
+    private long _acceptedAtDeviceFailure;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="MixerCore"/> class: the process's one mixer, made only in the assembly's
@@ -124,6 +130,12 @@ internal sealed class MixerCore : IMixer
     /// <summary>Gets the first output failure's message, or <see langword="null"/> while none was recorded.</summary>
     internal string? OutputFailure => Volatile.Read(ref _firstOutputFailure)?.Message;
 
+    /// <summary>
+    /// Gets every failure recorded at the browser audio redirection's site (<see cref="CallbackSites.Redirection"/>): a
+    /// redirected stream refused, failed or stuck in Chromium's callback. Read from any thread, lock- and allocation-free.
+    /// </summary>
+    internal long RedirectionFailures => Interlocked.Read(ref _redirectionFailures);
+
     /// <inheritdoc />
     public bool RecordFailure(CallbackSite site, Exception failure)
     {
@@ -132,6 +144,12 @@ internal sealed class MixerCore : IMixer
             // Any thread, real-time included: one compare-exchange of the given exception and one increment, nothing made.
             _ = Interlocked.CompareExchange(ref _firstOutputFailure, failure, null);
             _ = Interlocked.Increment(ref _outputFailures);
+        }
+        else if (ReferenceEquals(site, CallbackSites.Redirection) && failure is not null)
+        {
+            // The same on the redirection's site: the latest failure kept by reference, and one increment.
+            Volatile.Write(ref _lastRedirectionFailure, failure);
+            _ = Interlocked.Increment(ref _redirectionFailures);
         }
 
         return Failures.Record(site, failure!);
@@ -176,8 +194,8 @@ internal sealed class MixerCore : IMixer
             int sound = _sounds.MixInto(mixLeft, mixRight, hostNanoseconds);
             if (warmUp is not null)
             {
-                warmUp.LeadIn.MixReturned(mixLeft, mixRight);
-                warmUp.LeadIn.MixInto(mixLeft, mixRight, cycleFrame);
+                warmUp.LeadIn?.MixReturned(mixLeft, mixRight);
+                warmUp.LeadIn?.MixInto(mixLeft, mixRight, cycleFrame);
                 warmUp.Hit.MixInto(mixLeft, mixRight, cycleFrame);
             }
 
@@ -243,7 +261,7 @@ internal sealed class MixerCore : IMixer
 
         removed.MarkRemoved();
         WaitWhileInCallback(removed);
-        Volatile.Read(ref _warmUp)?.LeadIn.StreamLeft(removed);
+        Volatile.Read(ref _warmUp)?.LeadIn?.StreamLeft(removed);
     }
 
     /// <inheritdoc />
@@ -256,6 +274,38 @@ internal sealed class MixerCore : IMixer
     public void ClearSpeech() => _speech.Clear();
 
     /// <summary>
+    /// Main thread, once, as the start goes online: the browser audio failures recorded so far are the start's, so only those
+    /// recorded from now on can take Web Audio Down (<see cref="ReportAudioLoss"/>).
+    /// </summary>
+    internal void WatchFromOnline() => WatchRedirectionFrom(RedirectionFailures);
+
+    /// <summary>
+    /// Main thread: only browser audio failures recorded after <paramref name="failures"/> can take Web Audio Down from now on,
+    /// as from a repair that succeeded with that count, so an earlier failure neither re-fails nor clears it.
+    /// </summary>
+    /// <param name="failures">The count of failures already accounted for.</param>
+    internal void WatchRedirectionFrom(long failures) => Interlocked.Exchange(ref _redirectionFailuresAtOnline, failures);
+
+    /// <summary>
+    /// Main thread, on each pass of the run, each audio part on its own evidence: once Denice Audio is Up (from the start's
+    /// commit on), reports it Down when the output has recorded a failure, a failed render, a lost device or a failed write,
+    /// and Up again only once the output's device has accepted frames after the newest failure seen
+    /// (<see cref="IMixerOutput.AcceptedFrames"/>); once Web Audio is Up, reports it Down when the browser audio redirection
+    /// has recorded a failure since the start went online, and its repair reports it Up. A device failure never takes Web
+    /// Audio Down, nor a browser one Denice Audio.
+    /// </summary>
+    internal void ReportAudioLoss()
+    {
+        IStatus status = ServiceLookup.Get<IStatus>();
+        ReportDeviceOutput(status);
+        long since = Interlocked.Read(ref _redirectionFailuresAtOnline);
+        if (since >= 0 && RedirectionFailures > since && IsUp(status, IStatus.WebEngineAudio))
+        {
+            status.Report(IStatus.WebEngineAudio, PartState.Down, string.Create(CultureInfo.InvariantCulture, $"the browser audio redirection recorded {RedirectionFailures - since} failure(s) since the start went online, last: {Volatile.Read(ref _lastRedirectionFailure)?.Message}"));
+        }
+    }
+
+    /// <summary>
     /// Queues one of the host's own sounds to start at the sample of its planned moment, whatever else the run is doing
     /// then, after any queued before it.
     /// </summary>
@@ -266,15 +316,17 @@ internal sealed class MixerCore : IMixer
     /// <summary>
     /// Begins the start's warm-up in the mixer: from the next cycle the page's lead is taken from the browser stream that
     /// carries it and heard at its planned frame, and the cue's hit waits for the start's final boundary. Replacing it ends
-    /// the one before, whose lead and hit are never heard again.
+    /// the one before, whose lead and hit are never heard again: its hit is dropped, and the streams registered before the
+    /// new lead's own stay under the earlier lead's keep-out, so the earlier attempt's lead is never heard in this one. A
+    /// warm-up with no lead, the hit alone, keeps every stream under the earlier lead's keep-out.
     /// </summary>
-    /// <param name="leadIn">The attempt's browser lead-in, armed.</param>
+    /// <param name="leadIn">The attempt's browser lead-in, armed, or <see langword="null"/> for a start going on without the page's Web Audio.</param>
     /// <param name="hit">The attempt's cue hit, armed.</param>
-    internal void BeginWarmUp(BrowserLeadIn leadIn, CueHit hit)
+    internal void BeginWarmUp(BrowserLeadIn? leadIn, CueHit hit)
     {
-        ArgumentNullException.ThrowIfNull(leadIn);
         ArgumentNullException.ThrowIfNull(hit);
-        Volatile.Write(ref _warmUp, new WarmUp(leadIn, hit));
+        WarmUp? earlier = Volatile.Read(ref _warmUp);
+        Volatile.Write(ref _warmUp, new WarmUp(leadIn, hit) { Retiring = earlier?.LeadIn ?? earlier?.Retiring });
     }
 
     /// <summary>
@@ -284,6 +336,14 @@ internal sealed class MixerCore : IMixer
     /// <param name="hostNanoseconds">The moment, in host nanoseconds.</param>
     /// <returns>The frame.</returns>
     internal long FrameAt(long hostNanoseconds) => MixerClock.Frame(hostNanoseconds) + Volatile.Read(ref _frameOffset);
+
+    /// <summary>
+    /// Counts the sources registered now whose registration's place is <paramref name="sequence"/> or later (from
+    /// <see cref="NextRegistration"/>): those that joined since then and are still in the mixer, never one that left.
+    /// </summary>
+    /// <param name="sequence">The first registration's place counted.</param>
+    /// <returns>The count.</returns>
+    internal int RegisteredSince(long sequence) => Volatile.Read(ref _claims).Count(claim => claim.Sequence >= sequence);
 
     /// <summary>Gets the next registration's place: a stream registered from now on has at least this one.</summary>
     /// <returns>The sequence.</returns>
@@ -338,6 +398,10 @@ internal sealed class MixerCore : IMixer
         MainThreadTick?.Invoke();
     }
 
+    private static bool IsUp(IStatus status, string part) => status.Read(part) is { State: MachineFactState.Known, Value: PartState.Up };
+
+    private static bool IsDown(IStatus status, string part) => status.Read(part) is { State: MachineFactState.Known, Value: PartState.Down };
+
     private static void MixSource(MixerClaim claim, Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
     {
         if (!claim.TryEnter())
@@ -353,6 +417,44 @@ internal sealed class MixerCore : IMixer
         finally
         {
             claim.Exit();
+        }
+    }
+
+    // Main thread. Each failure seen starts a fresh baseline: the failure count is read before the device's accepted frames,
+    // so every frame accepted before that failure is already in the baseline and none of them can clear it. Denice Audio
+    // comes Up again only when the device has accepted frames since, with no newer failure recorded before or after reading
+    // them; a rendered cycle, or a device reopened, is not accepted output. The start's own step accounts for any failure
+    // before the start commits, so nothing is read before Denice Audio is first reported.
+    private void ReportDeviceOutput(IStatus status)
+    {
+        long failures = OutputFailures;
+        if (IsUp(status, IStatus.DeniceAudio))
+        {
+            if (failures > _deviceFailuresSeen)
+            {
+                _deviceFailuresSeen = failures;
+                _acceptedAtDeviceFailure = ServiceLookup.Get<IMixerOutput>().AcceptedFrames;
+                status.Report(IStatus.DeniceAudio, PartState.Down, string.Create(CultureInfo.InvariantCulture, $"the mixer's output recorded {failures} failure(s), first: {OutputFailure}"));
+            }
+
+            return;
+        }
+
+        if (_deviceFailuresSeen == 0 || !IsDown(status, IStatus.DeniceAudio))
+        {
+            return;
+        }
+
+        long accepted = ServiceLookup.Get<IMixerOutput>().AcceptedFrames;
+        if (failures > _deviceFailuresSeen)
+        {
+            // Another failure while it is Down: the baseline moves to it.
+            _deviceFailuresSeen = failures;
+            _acceptedAtDeviceFailure = accepted;
+        }
+        else if (accepted > _acceptedAtDeviceFailure && OutputFailures == failures)
+        {
+            status.Report(IStatus.DeniceAudio, PartState.Up, string.Create(CultureInfo.InvariantCulture, $"the output's device accepted {accepted - _acceptedAtDeviceFailure} frame(s) after its latest failure, {failures} failure(s) recorded in all"));
         }
     }
 
@@ -418,7 +520,12 @@ internal sealed class MixerCore : IMixer
         sourceLeft.Clear();
         sourceRight.Clear();
         MixSource(claim, sourceLeft, sourceRight, hostNanoseconds, cycle);
-        warmUp.LeadIn.Take(claim, sourceLeft, sourceRight, cycleFrame);
+        if (warmUp.Retiring is { } earlier && (warmUp.LeadIn is null || claim.Sequence < warmUp.LeadIn.EligibleFrom))
+        {
+            earlier.Take(claim, sourceLeft, sourceRight, cycleFrame);
+        }
+
+        warmUp.LeadIn?.Take(claim, sourceLeft, sourceRight, cycleFrame);
         for (int frame = 0; frame < count; frame++)
         {
             mixLeft[frame] += sourceLeft[frame];
@@ -436,19 +543,22 @@ internal sealed class MixerCore : IMixer
             if (!reported && clock.GetElapsedTime(started) > TimeSpan.FromSeconds(2))
             {
                 reported = true;
-                _ = Failures.Record(CallbackSites.Redirection, new RedirectionException("A browser audio stream's Chromium callback ran for more than two seconds while the stream was being stopped; its removal waits for it to return."));
+                _ = RecordFailure(CallbackSites.Redirection, new RedirectionException("A browser audio stream's Chromium callback ran for more than two seconds while the stream was being stopped; its removal waits for it to return."));
             }
 
             Task.Delay(TimeSpan.FromMilliseconds(1), clock).GetAwaiter().GetResult();
         }
     }
 
-    /// <summary>One attempt's warm-up in the mixer: its browser lead-in and its cue hit.</summary>
-    /// <param name="LeadIn">The browser lead-in.</param>
+    /// <summary>One attempt's warm-up in the mixer: its browser lead-in, if any, and its cue hit.</summary>
+    /// <param name="LeadIn">The browser lead-in, or <see langword="null"/> for the hit alone.</param>
     /// <param name="Hit">The cue hit.</param>
-    private sealed record WarmUp(BrowserLeadIn LeadIn, CueHit Hit)
+    private sealed record WarmUp(BrowserLeadIn? LeadIn, CueHit Hit)
     {
         private long? _offset;
+
+        /// <summary>Gets the warm-up's lead this one replaced, which keeps the streams registered before this lead's out of the mix.</summary>
+        internal BrowserLeadIn? Retiring { get; init; }
 
         // PulseAudio's continuous sample clock can have fallen behind the host while the browser was opening.
         // Align it once when the plan reaches the render thread. Later bunched callbacks still play consecutive samples.

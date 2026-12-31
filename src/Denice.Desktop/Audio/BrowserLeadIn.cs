@@ -22,6 +22,21 @@ namespace Denice.Desktop.Audio;
 /// </summary>
 internal sealed class BrowserLeadIn
 {
+    /// <summary>The lead's loss when it arrived earlier than its bound allows: a fixed description.</summary>
+    internal const string ArrivedEarly = "the browser's static and hum arrived earlier than their bound allows";
+
+    /// <summary>The lead's loss when the mixer's cycles skipped or repeated part of it: a fixed description.</summary>
+    internal const string Misplaced = "the mixer's cycles skipped or repeated part of the browser's static and hum";
+
+    /// <summary>The lead's loss when it did not arrive in time: a fixed description.</summary>
+    internal const string Late = "the browser's static and hum did not arrive in time";
+
+    /// <summary>The lead's loss when the stream carrying it ended: a fixed description.</summary>
+    internal const string StreamEnded = "the browser stream carrying the static and hum ended";
+
+    /// <summary>The lead's loss when the browser's frames differed from the page's lead: a fixed description.</summary>
+    internal const string Different = "the browser's static and hum differed from the page's lead";
+
     private readonly float[] _expectedLeft;
     private readonly float[] _expectedRight;
     private readonly float[] _heldLeft;
@@ -44,6 +59,7 @@ internal sealed class BrowserLeadIn
     private int _firstSoundExact;
     private long _lateLead = -1;
     private long _keptOutUntil = long.MinValue;
+    private long _streamLeadAt = -1;
     private long _misalignedBy;
     private int _misalignedCycle;
 
@@ -110,6 +126,9 @@ internal sealed class BrowserLeadIn
 
     /// <summary>Gets the frame of the mixer's clock at which the lead's first frame is heard.</summary>
     internal long HeardFrom => _heardFrom;
+
+    /// <summary>Gets the first registration that may carry the lead: streams registered before it never can.</summary>
+    internal long EligibleFrom => _eligibleFrom;
 
     /// <summary>Gets the frame of the mixer's clock of the cycle frame that carried the lead's first frame, or -1 before any did.</summary>
     internal long FirstArrived => Volatile.Read(ref _firstArrived);
@@ -196,7 +215,9 @@ internal sealed class BrowserLeadIn
 
             if (_received - _played >= _heldLeft.Length)
             {
-                Lose(LeadStatus.HeldTooLong, "the browser's static and hum arrived earlier than their bound allows");
+                // The stream carried the lead on through this cycle's last frame, which is where it stands now.
+                _streamLeadAt = _received + (frames - frame);
+                Lose(LeadStatus.HeldTooLong, ArrivedEarly);
                 left[..frames].Clear();
                 right[..frames].Clear();
                 return;
@@ -242,7 +263,7 @@ internal sealed class BrowserLeadIn
         {
             Volatile.Write(ref _misalignedBy, Math.Max(first, 0) - _played);
             Volatile.Write(ref _misalignedCycle, frames);
-            Lose(LeadStatus.Misaligned, "the mixer's cycles skipped or repeated part of the browser's static and hum");
+            Lose(LeadStatus.Misaligned, Misplaced);
             return;
         }
 
@@ -250,7 +271,7 @@ internal sealed class BrowserLeadIn
         {
             if (_played >= _received)
             {
-                Lose(LeadStatus.Missing, "the browser's static and hum did not arrive in time");
+                Lose(LeadStatus.Missing, Late);
                 return;
             }
 
@@ -281,9 +302,10 @@ internal sealed class BrowserLeadIn
 
     /// <summary>
     /// The attempt was cancelled, from any thread: the lead counts no more, and the stream carrying it is kept out of the mix
-    /// until the lead's last planned frame, so nothing of a cancelled attempt's lead is heard after this, delayed or live.
+    /// until the lead's last planned frame or the stream's own last lead frame, whichever is later, so nothing of a cancelled
+    /// attempt's lead is heard after this, delayed or live.
     /// </summary>
-    internal void Cancel() => Lose(LeadStatus.Cancelled, "the attempt was cancelled");
+    internal void Cancel() => Lose(LeadStatus.Cancelled, StartupCoordinator.AttemptCancelled);
 
     /// <summary>
     /// A stream left the mixer: when it carries the lead and the lead has not been heard to its end, the evidence is lost.
@@ -294,7 +316,7 @@ internal sealed class BrowserLeadIn
     {
         if (ReferenceEquals(Volatile.Read(ref _stream), claim) && Volatile.Read(ref _played) < _expectedLeft.Length)
         {
-            Lose(LeadStatus.Missing, "the browser stream carrying the static and hum ended");
+            Lose(LeadStatus.Missing, StreamEnded);
         }
     }
 
@@ -322,15 +344,30 @@ internal sealed class BrowserLeadIn
     }
 
     // Once the evidence is lost: the carrying stream stays out of the mix until the lead's last planned frame, or the last
-    // frame of a lead found only after the loss; a stream that starts the lead after the loss is found and kept out too.
+    // frame of a lead found only after the loss, and its own frames that still carry the lead stay out after that: the
+    // stream plays on from its last frame whatever frames the mixer's cycles skipped, so its lead can run past the planned
+    // last frame. The rest of its sound is mixed. A stream that starts the lead after the loss is found and kept out too.
     private bool OutOfMix(MixerClaim claim, Span<float> left, Span<float> right, long cycleFrame)
     {
         if (_stream is not null && ReferenceEquals(_stream, claim))
         {
+            int frames = Math.Min(left.Length, right.Length);
+            if (_streamLeadAt < 0)
+            {
+                _streamLeadAt = _received;
+            }
+
+            int carrying = (int)Math.Clamp(_expectedLeft.Length - _streamLeadAt, 0, frames);
+            _streamLeadAt += frames;
             if (cycleFrame < Math.Max(_heardFrom + _expectedLeft.Length, _keptOutUntil))
             {
                 left.Clear();
                 right.Clear();
+            }
+            else if (carrying > 0)
+            {
+                left[..carrying].Clear();
+                right[..carrying].Clear();
             }
 
             return true;
@@ -358,6 +395,7 @@ internal sealed class BrowserLeadIn
         _stream = claim;
         Volatile.Write(ref _lateLead, cycleFrame + from);
         _keptOutUntil = cycleFrame + from + (_expectedLeft.Length - _firstSounding);
+        _streamLeadAt = _firstSounding + (Math.Min(left.Length, right.Length) - from);
         left.Clear();
         right.Clear();
         return true;
@@ -491,7 +529,9 @@ internal sealed class BrowserLeadIn
             return;
         }
 
-        Lose(LeadStatus.Differed, "the browser's static and hum differed from the page's lead");
+        // The differing frame took the lead's place in the stream, which carried it on through this cycle's last frame.
+        _streamLeadAt = _received + (frames - frame);
+        Lose(LeadStatus.Differed, Different);
         left[..frames].Clear();
         right[..frames].Clear();
     }

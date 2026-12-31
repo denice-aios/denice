@@ -116,12 +116,12 @@ public sealed class BoundStatusStepTests
         _state = new ApplicationPageState(4, Address, null);
         page.Changed(4);
 
-        var coordinator = StartupCoordinator.Create(Guid.Empty);
+        var coordinator = StartupCoordinator.Create(Guid.Empty, static _ => null);
         _ = coordinator.BeginAttempt(CancellationToken.None);
         _clock.Advance(TimeSpan.FromMilliseconds(1));
         reporter.Drew(41, _clock.GetTimestamp());
         page.Ready(4, _clock.GetTimestamp());
-        foreach (string part in IStatus.Parts)
+        foreach (string part in StatusStep.Parts)
         {
             ServiceLookup.Get<IStatus>().Report(part, PartState.Up, "up");
         }

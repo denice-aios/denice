@@ -21,6 +21,15 @@ namespace Denice.Desktop.Startup;
 /// </summary>
 internal sealed class PageLeadIn : ILeadInPage
 {
+    /// <summary>The lead's loss when the page did not prepare it: a fixed description.</summary>
+    internal const string NotPrepared = "the page did not prepare the warm-up's lead";
+
+    /// <summary>The lead's loss when the page did not start it: a fixed description.</summary>
+    internal const string NotStarted = "the page did not start the warm-up's lead";
+
+    /// <summary>Why a repair failed when the page refused it: a fixed description, never the page's own words.</summary>
+    internal const string NotRecovered = "the page did not recover its Web Audio";
+
     private static readonly Lazy<JsonObject> Samples = new(() => new JsonObject
     {
         ["left"] = Convert.ToBase64String(MemoryMarshal.AsBytes(HostSound.Inviting.LeadLeft)),
@@ -38,14 +47,37 @@ internal sealed class PageLeadIn : ILeadInPage
         ArgumentNullException.ThrowIfNull(prepared);
         ArgumentNullException.ThrowIfNull(failed);
         var arguments = (JsonObject)Samples.Value.DeepClone();
-        Follow(ServiceLookup.Get<PageModuleCalls>().CallAsync(execution, PageOperation.LeadPrepare, arguments, stop), "prepare", prepared, () => failed("the page did not prepare the warm-up's lead"));
+        Follow(ServiceLookup.Get<PageModuleCalls>().CallAsync(execution, PageOperation.LeadPrepare, arguments, stop), "prepare", prepared, () => failed(NotPrepared));
     }
 
     /// <inheritdoc />
     public void Start(Guid execution, Action<string> failed, CancellationToken stop)
     {
         ArgumentNullException.ThrowIfNull(failed);
-        Follow(ServiceLookup.Get<PageModuleCalls>().CallAsync(execution, PageOperation.LeadStart, [], stop), "start", static () => { }, () => failed("the page did not start the warm-up's lead"));
+        Follow(ServiceLookup.Get<PageModuleCalls>().CallAsync(execution, PageOperation.LeadStart, [], stop), "start", static () => { }, () => failed(NotStarted));
+    }
+
+    /// <inheritdoc />
+    public void Recover(Guid execution, Action<int, string> recovered, Action<string> failed, CancellationToken stop)
+    {
+        ArgumentNullException.ThrowIfNull(recovered);
+        ArgumentNullException.ThrowIfNull(failed);
+        _ = ServiceLookup.Get<PageModuleCalls>().CallAsync(execution, PageOperation.RecoverWebAudio, [], stop).ContinueWith(
+            answered =>
+            {
+                if (answered.IsCompletedSuccessfully)
+                {
+                    JsonObject value = answered.Result.Value;
+                    recovered(Count(value, "opened") + Count(value, "woke"), Recovered(value));
+                }
+                else if (answered.IsFaulted)
+                {
+                    failed(NotRecovered);
+                }
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     /// <inheritdoc />
@@ -55,6 +87,15 @@ internal sealed class PageLeadIn : ILeadInPage
     /// <param name="state">The state.</param>
     internal static void Line(string state) =>
         ServiceLookup.Get<IConsole>().WriteLine(string.Create(CultureInfo.InvariantCulture, $"startup lead page state={state} ms={ServiceLookup.Get<IRunClock>().Milliseconds}"));
+
+    // The page's answer to a repair as its numbers alone.
+    private static string Recovered(JsonObject answer) => string.Create(
+        CultureInfo.InvariantCulture,
+        $"the page checked {Count(answer, "checked")} audio context(s), woke {Count(answer, "woke")} and opened {Count(answer, "opened")} silent one; its output time advanced from {Seconds(answer, "from"):R} s to {Seconds(answer, "contextTime"):R} s at page ms {Seconds(answer, "pageMs"):R}");
+
+    private static int Count(JsonObject answer, string name) => answer[name]?.GetValue<int>() ?? 0;
+
+    private static double Seconds(JsonObject answer, string name) => answer[name]?.GetValue<double>() ?? 0;
 
     // Follows one call: the run's line names only the outcome, never the page's own words.
     private static void Follow(Task<PageAnswer> call, string step, Action done, Action failed) =>

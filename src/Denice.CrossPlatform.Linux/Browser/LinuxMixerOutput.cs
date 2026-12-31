@@ -48,6 +48,10 @@ internal sealed class LinuxMixerOutput : IMixerOutput, IPulsePlaybackSource
     /// <param name="hostNanoseconds">The host timestamp when PulseAudio requested these samples.</param>
     internal delegate void PulseRenderObserver(ReadOnlySpan<float> left, ReadOnlySpan<float> right, long hostNanoseconds);
 
+    /// <inheritdoc />
+    /// <remarks>The ALSA device's whole-cycle writes, or the frames the PulseAudio server accepted from the stream.</remarks>
+    public long AcceptedFrames => _device?.AcceptedFrames ?? (_stream is { } stream ? ServiceLookup.Get<IPulseClient>().AcceptedFrames(stream) : 0);
+
     /// <summary>Gets or sets the optional diagnostic observer for completed PulseAudio renders.</summary>
     internal PulseRenderObserver? ObservePulseRender { get; set; }
 

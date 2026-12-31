@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Globalization;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Failures;
@@ -270,6 +271,19 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     }
 
     /// <summary>Runs recording work on the recording's thread, the frames thread, without waiting; before it starts, here.</summary>
+    // The run's loop's pace on the run's clock: one pump interval between passes.
+    private static void Pace() => Task.Delay(PumpInterval, ServiceLookup.Get<TimeProvider>()).GetAwaiter().GetResult();
+
+    // However the run's loop ended, the start is settled at its pace: a hit its mixer already committed is still the start's
+    // one transition, published at the first pass at or after its moment; any other start ends at once.
+    private static void Settle(StartupOwner owner)
+    {
+        while (owner.Closing())
+        {
+            Pace();
+        }
+    }
+
     private static void OnRecordingThread(Action work)
     {
         if (ServiceLookup.Get<IFrameRunner>() is { IsOpen: true } frames)
@@ -339,54 +353,60 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     {
         var follower = new ApplicationPageFollower();
         using StartupOwner owner = ServiceLookup.Get<StartupOwner>().Begin();
+        using var audio = new AudioHealth();
         bool firstFrameReported = ReportFirstFrame(frames, startup);
         bool showFinishedReported = false;
-        while (window.IsOpen && !ServiceLookup.Get<IPlatformBrowser>().IsClosed)
+        try
         {
-            using (window.BeginIteration())
+            while (window.IsOpen && !ServiceLookup.Get<IPlatformBrowser>().IsClosed)
             {
-                window.PumpEvents(frames.Fit);
-                ServiceLookup.Get<IPlatformBrowser>().Pump();
-                _graphics.ThrowIfFailed();
-                frameThread.ThrowIfFailed();
-                if (!window.IsOpen)
+                using (window.BeginIteration())
                 {
-                    break;
+                    PumpEvents(window, frames, frameThread);
+                    if (!window.IsOpen)
+                    {
+                        break;
+                    }
+
+                    FollowWindow(window, frames);
+                    frames.ShowPendingStatus();
+                    firstFrameReported = firstFrameReported || ReportFirstFrame(frames, startup);
+                    if (!showFinishedReported && frames.ShowFinished)
+                    {
+                        showFinishedReported = true;
+                        startup.ShowFinished();
+                    }
+
+                    follower.Tick(frames.HasPage, application, startup);
+
+                    // The start's one owner: it plans the finish once its steps are proven and writes the start's end once the
+                    // boundary committed; a loaded page alone ends nothing.
+                    owner.Tick(frames);
+                    audio.Tick();
+
+                    // The run's normal break point: code asked the run to end (a diagnostics script's application.stop or end).
+                    if (ServiceLookup.Get<IRunControl>().EndRequested)
+                    {
+                        break;
+                    }
+
+                    // One frame clock, two paces kept apart: the frame runner renders its slots, and this tick asks the browser
+                    // for the frame of each new slot whether or not it has been drawn, so a slow present or recording never
+                    // holds back the page's frames. The pump of a later iteration delivers that frame and the orb slot its page
+                    // reported in it, both shown in a later slot.
+                    frameThread.Tick();
+                    if (frames.TakeBrowserFrameRequest())
+                    {
+                        ServiceLookup.Get<IPlatformBrowser>().BeginFrame();
+                    }
                 }
 
-                FollowWindow(window, frames);
-                frames.ShowPendingStatus();
-                firstFrameReported = firstFrameReported || ReportFirstFrame(frames, startup);
-                if (!showFinishedReported && frames.ShowFinished)
-                {
-                    showFinishedReported = true;
-                    startup.ShowFinished();
-                }
-
-                follower.Tick(frames.HasPage, application, startup);
-
-                // The start's one owner: it plans the finish once its steps are proven and writes the start's end once the
-                // boundary committed; a loaded page alone ends nothing.
-                owner.Tick(frames);
-
-                // The run's normal break point: code asked the run to end (a diagnostics script's application.stop or end).
-                if (ServiceLookup.Get<IRunControl>().EndRequested)
-                {
-                    break;
-                }
-
-                // One frame clock, two paces kept apart: the frame runner renders its slots, and this tick asks the browser
-                // for the frame of each new slot whether or not it has been drawn, so a slow present or recording never
-                // holds back the page's frames. The pump of a later iteration delivers that frame and the orb slot its page
-                // reported in it, both shown in a later slot.
-                frameThread.Tick();
-                if (frames.TakeBrowserFrameRequest())
-                {
-                    ServiceLookup.Get<IPlatformBrowser>().BeginFrame();
-                }
+                Pace();
             }
-
-            Task.Delay(PumpInterval, ServiceLookup.Get<TimeProvider>()).GetAwaiter().GetResult();
+        }
+        finally
+        {
+            Settle(owner);
         }
     }
 
@@ -395,6 +415,16 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     /// CSS pixel is one point), resizing the browser when the scene follows a change of the window's size; draws the orb where
     /// the page last reported its slot, inside the orb area it reported with it; and plays the orb in the motion the OS's Reduce Motion setting asks for.
     /// </summary>
+    // One pass's input: the window's events and the browser's messages, then any failure the graphics or the frame thread
+    // recorded.
+    private void PumpEvents(IDesktopWindow window, DesktopFrames frames, IFrameRunner frameThread)
+    {
+        window.PumpEvents(frames.Fit);
+        ServiceLookup.Get<IPlatformBrowser>().Pump();
+        _graphics.ThrowIfFailed();
+        frameThread.ThrowIfFailed();
+    }
+
     private void FollowWindow(IDesktopWindow window, DesktopFrames frames)
     {
         frames.FollowWindow(window.PixelSize, window.PointSize);
@@ -460,7 +490,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
                 ServiceLookup.Get<IPlatformBrowser>().Pump();
             }
 
-            Task.Delay(PumpInterval, ServiceLookup.Get<TimeProvider>()).GetAwaiter().GetResult();
+            Pace();
         }
 
         if (!ServiceLookup.Get<IPlatformBrowser>().IsClosed)
@@ -516,5 +546,130 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         }
 
         return releaseFailed ? 1 : 0;
+    }
+
+    /// <summary>
+    /// The run's audio health on the main thread, each pass: each audio part goes Down on its own evidence
+    /// (<see cref="MixerCore.ReportAudioLoss"/>), and Web Audio has its one repair (#335), the same after a degraded start as
+    /// after a later failure. While Web Audio is Down, the page checks its live audio session, resuming what is not running,
+    /// or opens a silent one when that session has ended, and plays nothing (<see cref="ILeadInPage.Recover"/>). Web Audio is
+    /// Up again only once the page's audio clock advanced on every context it checked, for each context it opened or woke a
+    /// stream that joined the mixer during the check is in it when it answers, a browser stream is in the mixer at all, and
+    /// no browser audio failure was recorded during the check; otherwise it stays Down, and the repair is tried again on the page's own
+    /// timing: within <see cref="ApplicationPageFollower.LoadDeadline"/>, again after
+    /// <see cref="ApplicationPageFollower.FirstPageRetry"/>, each wait twice the one before up to
+    /// <see cref="ApplicationPageFollower.LongestPageRetry"/>. Each check runs under its own execution, which ending it
+    /// releases: what the check opened is closed, and a call still waiting fails; a context the page's own code made stays
+    /// its own.
+    /// </summary>
+    private sealed class AudioHealth : IDisposable
+    {
+        private TimeSpan _retry = ApplicationPageFollower.FirstPageRetry;
+        private long _nextAt = long.MinValue;
+        private Check? _check;
+
+        /// <summary>Ends a check still waiting: its execution is released in the page.</summary>
+        public void Dispose() => End();
+
+        /// <summary>One pass: the audio parts' losses, then Web Audio's repair.</summary>
+        internal void Tick()
+        {
+            MixerCore mixer = ServiceLookup.Get<MixerCore>();
+            mixer.ReportAudioLoss();
+            IStatus status = ServiceLookup.Get<IStatus>();
+            long now = ServiceLookup.Get<TimeProvider>().GetTimestamp();
+            if (_check is not { } check)
+            {
+                if (status.Read(IStatus.WebEngineAudio) is { State: MachineFactState.Known, Value: PartState.Down } && now >= _nextAt)
+                {
+                    _check = Check.Begin(mixer, now);
+                }
+
+                return;
+            }
+
+            string? recovered = check.Recovered;
+            if (recovered is null && !check.Failed && ServiceLookup.Get<TimeProvider>().GetElapsedTime(check.StartedAt, now) < ApplicationPageFollower.LoadDeadline)
+            {
+                return;
+            }
+
+            // Read while what the check opened or woke is still open: for each of them a stream that joined the mixer during the
+            // check is in it now. Only the streams in the mixer are counted, by their registration's place: one that left
+            // meanwhile (the previous check's, released as this one began) takes nothing away from one that joined, and one
+            // that joined and left again counts for nothing.
+            long failures = mixer.RedirectionFailures;
+            int sources = mixer.RegisteredSources;
+            int joined = mixer.RegisteredSince(check.JoinedFrom);
+            End();
+            if (recovered is not null && sources > 0 && joined >= check.Joining && failures == check.Failures)
+            {
+                _retry = ApplicationPageFollower.FirstPageRetry;
+                mixer.WatchRedirectionFrom(failures);
+                status.Report(IStatus.WebEngineAudio, PartState.Up, string.Create(CultureInfo.InvariantCulture, $"{recovered}, with {joined} browser stream(s) in the mixer that joined during the check, {sources} in all"));
+                return;
+            }
+
+            _nextAt = now + (long)(_retry.TotalSeconds * ServiceLookup.Get<TimeProvider>().TimestampFrequency);
+            _retry = TimeSpan.FromTicks(Math.Min(_retry.Ticks * 2, ApplicationPageFollower.LongestPageRetry.Ticks));
+        }
+
+        private void End()
+        {
+            if (_check is { } check)
+            {
+                _check = null;
+                ServiceLookup.Get<ILeadInPage>().Release(check.Execution);
+            }
+        }
+
+        /// <summary>
+        /// One check: what the mixer held as it began, and the page's outcome, written from any thread. A late outcome of an
+        /// ended check lands on its own check, never the next one.
+        /// </summary>
+        private sealed class Check
+        {
+            private string? _recovered;
+            private int _joining;
+            private bool _failed;
+
+            private Check(Guid execution, long startedAt, long failures, long joinedFrom)
+            {
+                Execution = execution;
+                StartedAt = startedAt;
+                Failures = failures;
+                JoinedFrom = joinedFrom;
+            }
+
+            internal Guid Execution { get; }
+
+            internal long StartedAt { get; }
+
+            internal long Failures { get; }
+
+            internal long JoinedFrom { get; }
+
+            internal string? Recovered => Volatile.Read(ref _recovered);
+
+            internal int Joining => Volatile.Read(ref _joining);
+
+            internal bool Failed => Volatile.Read(ref _failed);
+
+            internal static Check Begin(MixerCore mixer, long now)
+            {
+                var check = new Check(ServiceLookup.Get<IRandomGenerator>().NewGuid(), now, mixer.RedirectionFailures, mixer.NextRegistration());
+                ServiceLookup.Get<ILeadInPage>().Recover(check.Execution, check.OnRecovered, _ => check.OnFailed(), CancellationToken.None);
+                return check;
+            }
+
+            // The count first, so the evidence, once seen, comes with it.
+            private void OnRecovered(int joining, string evidence)
+            {
+                Volatile.Write(ref _joining, joining);
+                Volatile.Write(ref _recovered, evidence);
+            }
+
+            private void OnFailed() => Volatile.Write(ref _failed, true);
+        }
     }
 }

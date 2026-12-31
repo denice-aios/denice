@@ -23,14 +23,14 @@ namespace Denice.CrossPlatform.Tests;
 /// </summary>
 public sealed class MixerWarmUpTests : IDisposable
 {
-    private const int Cycle = 480;
-    private const long HeardFrom = 48_000;
-    private const int Bound = 4_800;
-    private const float Speech = 0.0001f;
+    internal const int Cycle = 480;
+    internal const long HeardFrom = 48_000;
+    internal const float Speech = 0.0001f;
+    internal const int Bound = 4_800;
 
-    private static readonly HostSound Sound = HostSound.Inviting;
-    private static readonly HostSound Hit = Sound.FromCue();
-    private static readonly long HitAt = HeardFrom + Sound.CueFrame;
+    internal static readonly HostSound Sound = HostSound.Inviting;
+    internal static readonly HostSound Hit = Sound.FromCue();
+    internal static readonly long HitAt = HeardFrom + Sound.CueFrame;
 
     // The coordinator reads its plan and each attempt's steps from the lookup, so every test runs in a layer of its own that
     // registers exactly its steps, with nothing of production's.
@@ -280,6 +280,96 @@ public sealed class MixerWarmUpTests : IDisposable
     }
 
     [Fact]
+    public void ALostLeadThatPlaysOnPastItsPlannedEnd_StaysOutOfTheMixToItsOwnLastLeadFrame_AndTheStreamsOtherSoundIsHeard()
+    {
+        // The page's stream starts its lead 2,000 frames early; the mixer then skips 2,608 frames (the osx-x64 runner's desktop
+        // loss) that the stream never skips, so its lead plays on 608 frames past the lead's planned last frame.
+        const int Skipped = 2_608;
+        const float AfterLead = 1f / 512;
+        var run = new WarmUpRun(_layer);
+        _ = run.PageStream(startFrame: HeardFrom - 2_000, afterLead: AfterLead);
+        long skippedAt = run.RenderThrough(HeardFrom + 48_000).Length;
+        run.SkipFrames(Skipped);
+        float[] mixed = run.RenderThrough(HitAt + Hit.Frames + Cycle);
+
+        run.Lead.Status.Should().Be(BrowserLeadIn.LeadStatus.Misaligned);
+        run.Cue.State.Should().Be(CueHit.HitState.Cancelled);
+        long leadEnds = HitAt - 2_000 + Skipped;
+        mixed[(int)(skippedAt + Skipped)..(int)leadEnds].Should().AllBeEquivalentTo(Speech, "nothing of the lost lead is heard, to its own last frame, and no hit");
+        mixed[(int)leadEnds..].Should().AllBeEquivalentTo(Speech + AfterLead, "the stream's sound after its lead is mixed as it is");
+    }
+
+    [Fact]
+    public void ALostLeadsStream_StaysOutOfTheMixOnceTheNextAttemptArms_AndOnlyTheNextStreamProvesTheNextLead()
+    {
+        // The first attempt's stream carries its lead exactly; the mixer then skips 2,608 frames that the stream never skips,
+        // so the lead is lost. The next attempt arms while that stream plays on with the rest of the same lead, which overlaps
+        // the next lead's first frames, and a new stream, joined after the re-arming, carries the next lead.
+        const int Skipped = 2_608;
+        var run = new WarmUpRun(_layer);
+        _ = run.PageStream(startFrame: HeardFrom);
+        long skippedAt = run.RenderThrough(HeardFrom + 48_000).Length;
+        run.SkipFrames(Skipped);
+        int rearmedAt = run.RenderThrough(skippedAt + Skipped + (Cycle * 2)).Length;
+        run.Lead.Status.Should().Be(BrowserLeadIn.LeadStatus.Misaligned);
+
+        int nextHeardFrom = rearmedAt + 48_000;
+        Attempt next = run.Rearm(nextHeardFrom);
+        _ = run.PageStream(startFrame: nextHeardFrom);
+        int nextHitAt = nextHeardFrom + Sound.CueFrame;
+        float[] mixed = run.RenderThrough(nextHitAt + Hit.Frames);
+
+        next.Lead.Status.Should().Be(BrowserLeadIn.LeadStatus.Proven, "the stream that joined after the re-arming carries the next lead, and the lost lead never takes it");
+        next.Cue.State.Should().Be(CueHit.HitState.Released);
+        (HeardFrom + Sound.CueFrame + Skipped).Should().BeGreaterThan(nextHeardFrom, "the old stream's lead still plays when the next lead is heard");
+
+        // From the re-arming to the next hit's end: one successful attempt, with nothing of the old stream's lead.
+        float[] expected = OneAttemptOverSpeech(rearmedAt, nextHeardFrom);
+        mixed.AsSpan(rearmedAt, expected.Length).SequenceEqual(expected).Should().BeTrue("one lead and its hit over speech, with nothing of the lost lead");
+    }
+
+    [Fact]
+    public void ACycleSkipAcrossTheLeadBeforeAnyStreamJoined_LeavesTheNextAttemptsStreamWholeForItsLead_AndOnlyItsHitPlays()
+    {
+        // No stream has joined when the mixer's cycles skip 2,608 frames across the frame the lead is heard from: the lead is
+        // lost with nothing received, and the lost lead never has a stream of its own. The next attempt arms, and the first
+        // stream to join, after the re-arming, carries the next lead: the lost lead takes none of it, and its hit never plays.
+        const int Skipped = 2_608;
+        var run = new WarmUpRun(_layer);
+        long skippedAt = run.RenderThrough(HeardFrom - (Cycle * 4)).Length;
+        run.SkipFrames(Skipped);
+        int rearmedAt = run.RenderThrough(skippedAt + Skipped + (Cycle * 2)).Length;
+        run.Lead.Status.Should().Be(BrowserLeadIn.LeadStatus.Misaligned);
+        run.Lead.Received.Should().Be(0, "no stream had joined when the cycles skipped across the lead's first frame");
+        (skippedAt + Skipped).Should().BeGreaterThan(HeardFrom, "the skip carries the cycles past the lead's first frame");
+
+        int nextHeardFrom = rearmedAt + 48_000;
+        Attempt next = run.Rearm(nextHeardFrom);
+        _ = run.PageStream(startFrame: nextHeardFrom);
+        int nextHitAt = nextHeardFrom + Sound.CueFrame;
+        float[] mixed = run.RenderThrough(nextHitAt + Hit.Frames);
+
+        next.Lead.Status.Should().Be(BrowserLeadIn.LeadStatus.Proven, "the stream that joined after the re-arming carries the next lead");
+        next.Lead.Received.Should().Be(Sound.CueFrame, "every frame of the next lead came from that stream, none taken by the lost lead");
+        next.Cue.State.Should().Be(CueHit.HitState.Released);
+        run.Cue.State.Should().Be(CueHit.HitState.Armed, "the re-arming replaced the lost attempt's hit before its frame, so the mixer never reached it");
+        HitAt.Should().BeInRange(rearmedAt, nextHitAt, "the lost attempt's hit was due inside the span checked below");
+
+        // From the re-arming to the next hit's end: one successful attempt, with nothing of the lost one's hit.
+        float[] expected = OneAttemptOverSpeech(rearmedAt, nextHeardFrom);
+        mixed.AsSpan(rearmedAt, expected.Length).SequenceEqual(expected).Should().BeTrue("one lead and its hit over speech, and no other hit");
+
+        // Reached anyway, in the cycle holding its own first frame, the lost attempt's hit cannot commit its retired boundary,
+        // so it adds nothing.
+        float[] left = new float[Cycle];
+        float[] right = new float[Cycle];
+        run.Cue.MixInto(left, right, HitAt);
+        run.Cue.State.Should().Be(CueHit.HitState.Cancelled, "the boundary of an attempt that ended refuses to commit");
+        left.Should().AllBeEquivalentTo(0f, "a hit whose boundary refused adds no frame");
+        right.Should().AllBeEquivalentTo(0f, "a hit whose boundary refused adds no frame");
+    }
+
+    [Fact]
     public void AnExactLeadAfterThePageWasProvenThenReplaced_ProvesTheLead_AndTheHitPlays()
     {
         // The page step proven once for the start: a page replaced after that is the page status's to degrade and recover,
@@ -472,6 +562,111 @@ public sealed class MixerWarmUpTests : IDisposable
         mixed.Skip((int)HitAt).Should().AllBeEquivalentTo(Speech, "the hit never entered the buffer");
     }
 
+    [Fact]
+    public void AWholeLeadWhoseLastFramesArriveInTheHitsOwnCycle_ProvesThere_AndTheDeadlinesBoundaryCommitsTheStartWhole()
+    {
+        // The stream carries the lead exactly as it is due, and the cycle that holds the hit's first frame starts 10 frames
+        // before it: the lead's last 10 frames arrive, prove it and are heard in that cycle, before it decides the boundary.
+        var run = new WarmUpRun(_layer, degraded: true)
+        {
+            CycleFrames = static frame => frame < HitAt - 10 && frame + Cycle > HitAt - 10 ? (int)(HitAt - 10 - frame) : Cycle,
+        };
+        _ = run.PageStream(startFrame: HeardFrom);
+        _ = run.RenderThrough(HitAt - 10);
+        run.Lead.Status.Should().Be(BrowserLeadIn.LeadStatus.Arriving, "the lead's last frames have not arrived yet");
+        run.Coordinator.IsCommitted.Should().BeFalse();
+
+        float[] mixed = run.RenderThrough(HitAt + Hit.Frames);
+
+        HeardTheLeadThenTheHit(run, mixed);
+        run.Coordinator.Publish().Should().BeTrue();
+        run.Coordinator.Online!.Value.Degraded.Should().BeEmpty("a complete, correctly played lead counts through the final audio decision");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AProvenLeadWhoseHeldTailTheOutputSkipsBeforeTheHit_IsLost_SoAnOrdinaryBoundaryWithholdsTheHit_AndTheDeadlinesCommitsDegraded(bool degraded)
+    {
+        // The stream carries the lead 2,000 frames early: the whole lead has arrived, and is proven, while its last 2,000 frames
+        // are still held. The output then skips one cycle, 960 frames before the hit's: the held tail can no longer be heard as
+        // planned.
+        var run = new WarmUpRun(_layer, degraded: degraded);
+        _ = run.PageStream(startFrame: HeardFrom - 2_000);
+        _ = run.RenderThrough(HitAt - 1_440);
+        run.Lead.Status.Should().Be(BrowserLeadIn.LeadStatus.Proven, "the whole lead arrived");
+
+        run.SkipFrames(Cycle);
+        float[] mixed = run.RenderThrough(HitAt + Hit.Frames);
+
+        run.Lead.Status.Should().Be(BrowserLeadIn.LeadStatus.Misaligned, "the held tail was not heard as planned, so the proof is lost");
+        mixed.AsSpan((int)(HitAt - 1_440 + Cycle), 1_440 - Cycle).ToArray().Should().AllBeEquivalentTo(Speech, "nothing of the lost lead's tail is heard after the skip");
+        if (!degraded)
+        {
+            run.Cue.State.Should().Be(CueHit.HitState.Cancelled, "an ordinary boundary needs the browser audio step's proof");
+            run.Coordinator.IsCommitted.Should().BeFalse();
+            mixed.Skip((int)HitAt).Should().AllBeEquivalentTo(Speech, "no hit");
+            return;
+        }
+
+        run.Cue.State.Should().Be(CueHit.HitState.Released, "the deadline's boundary commits with every mandatory step proven");
+        float[] hit = Hit.Left.ToArray().Select(value => value + Speech).ToArray();
+        mixed.AsSpan((int)HitAt, hit.Length).SequenceEqual(hit).Should().BeTrue("the hit is heard from its first frame");
+
+        // A report after the commit, such as a late callback proving the lead again, changes nothing that went online.
+        run.Browser.ReportReady();
+        run.Coordinator.Publish().Should().BeTrue();
+        OnlineEvent online = run.Coordinator.Online!.Value;
+        online.Degraded.Should().Equal(["browser audio"], "only the browser audio step went online unproven");
+        online.Evidence[online.Steps.ToList().IndexOf("browser audio")].Should().Be("unproven: the mixer's cycles skipped or repeated part of the browser's static and hum");
+        online.Causes.Should().Equal([BrowserLeadIn.Misplaced], "the event keeps the loss as it was reported");
+    }
+
+    /// <summary>
+    /// Checks a run whose lead was proven and whose hit was released: every lead frame is the page's, heard at its planned
+    /// frame over speech, and the hit follows the lead's last frame exactly.
+    /// </summary>
+    /// <param name="run">The run.</param>
+    /// <param name="mixed">What it rendered.</param>
+    internal static void HeardTheLeadThenTheHit(WarmUpRun run, float[] mixed)
+    {
+        run.Lead.Status.Should().Be(BrowserLeadIn.LeadStatus.Proven);
+        run.Cue.State.Should().Be(CueHit.HitState.Released);
+        run.Coordinator.IsCommitted.Should().BeTrue();
+        run.Coordinator.Publish().Should().BeTrue();
+        run.Coordinator.Online!.Value.Degraded.Should().BeEmpty("the lead was heard in full, so the start went online with every step");
+        run.Coordinator.Online!.Value.Causes.Should().BeEmpty();
+        float[] lead = Sound.LeadLeft.ToArray().Select(value => value + Speech).ToArray();
+        float[] hit = Hit.Left.ToArray().Select(value => value + Speech).ToArray();
+        mixed.AsSpan((int)HeardFrom, lead.Length).SequenceEqual(lead).Should().BeTrue("every lead frame is the page's, heard at its planned frame");
+        mixed.AsSpan((int)HitAt, hit.Length).SequenceEqual(hit).Should().BeTrue("the hit follows the lead's last frame exactly, with no gap or overlap");
+    }
+
+    /// <summary>
+    /// From a frame to the end of an attempt's hit, the mix of one successful attempt: speech, with the attempt's lead at its
+    /// planned frames and then its hit added, nothing else.
+    /// </summary>
+    /// <param name="from">The first frame of the mix it gives.</param>
+    /// <param name="heardFrom">The frame the attempt's lead is heard from.</param>
+    /// <returns>The mix from that frame to the end of the attempt's hit.</returns>
+    internal static float[] OneAttemptOverSpeech(int from, int heardFrom)
+    {
+        int hitAt = heardFrom + Sound.CueFrame;
+        float[] expected = new float[hitAt + Hit.Frames - from];
+        Array.Fill(expected, Speech);
+        for (int frame = heardFrom; frame < hitAt; frame++)
+        {
+            expected[frame - from] = Sound.LeadLeft[frame - heardFrom] + Speech;
+        }
+
+        for (int frame = hitAt; frame < hitAt + Hit.Frames; frame++)
+        {
+            expected[frame - from] = Hit.Left[frame - hitAt] + Speech;
+        }
+
+        return expected;
+    }
+
     // Frames from the hit's moment whose sample is exactly speech plus the hit's frame the map names (speech alone off the hit).
     private static int MatchingFrames(float[] mixed, Func<long, long> hitFrame)
     {
@@ -590,16 +785,190 @@ public sealed class MixerWarmUpTests : IDisposable
 
         float[] mixed = run.RenderThrough(HitAt + Hit.Frames + Cycle);
 
-        run.Lead.Status.Should().Be(BrowserLeadIn.LeadStatus.Proven);
-        run.Cue.State.Should().Be(CueHit.HitState.Released);
-        run.Coordinator.IsCommitted.Should().BeTrue();
-        float[] lead = Sound.LeadLeft.ToArray().Select(value => value + Speech).ToArray();
-        float[] hit = Hit.Left.ToArray().Select(value => value + Speech).ToArray();
-        mixed.AsSpan((int)HeardFrom, lead.Length).SequenceEqual(lead).Should().BeTrue("every lead frame is the page's, heard at its planned frame");
-        mixed.AsSpan((int)HitAt, hit.Length).SequenceEqual(hit).Should().BeTrue("the hit follows the lead's last frame exactly, with no gap or overlap");
-
+        HeardTheLeadThenTheHit(run, mixed);
         mixed[(int)(HeardFrom - 1_000)].Should().Be(Speech, "the page's frames are taken out of the mix when they arrive, and heard only when due");
     }
+
+    /// <summary>A source that plays the lead on both channels exactly as the page does, from a frame on, then its own other sound.</summary>
+    // As a browser stream, it plays its own samples in order from the first cycle that pulls it, whatever each cycle's
+    // host moment says.
+    internal sealed class LeadSource(long startFrame, int mutedFromLeadFrame, int corruptLeadFrame, float afterLead = 0f) : IMixerSource
+    {
+        private long? _next;
+
+        public void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
+        {
+            long first = _next ?? MixerClock.Frame(hostNanoseconds);
+            _next = first + left.Length;
+            for (int frame = 0; frame < left.Length; frame++)
+            {
+                long index = first + frame - startFrame;
+                if (index >= 0 && index < Sound.CueFrame && index < mutedFromLeadFrame)
+                {
+                    float corrupt = index == corruptLeadFrame ? 1f / 1024 : 0f;
+                    left[frame] += Sound.LeadLeft[(int)index] + corrupt;
+                    right[frame] += Sound.LeadRight[(int)index] + corrupt;
+                }
+                else if (index >= Sound.CueFrame)
+                {
+                    left[frame] += afterLead;
+                    right[frame] += afterLead;
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// One attempt's warm-up: a coordinator with graphics and browser audio, the mixer armed, speech playing. Its cycles are
+    /// <see cref="Cycle"/> frames rendered straight into the mixer unless a test gives each cycle's length and its output
+    /// path (the macOS mixer tests run it through the Core Audio cycle).
+    /// </summary>
+    internal sealed class WarmUpRun
+    {
+        private readonly MixerCore _mixer = new();
+        private readonly List<float> _mixed = [];
+        private readonly EvidenceStep _graphics = new("graphics");
+        private readonly EvidenceStep _browser;
+        private readonly int _bound;
+
+        internal WarmUpRun(TestLayer layer, bool oldPageBeforeArming = false, IStartupStep? page = null, Action? beforeArming = null, int bound = Bound, bool degraded = false)
+        {
+            _bound = bound;
+
+            // Registered, as production registers the start's steps, so the coordinator finds the plan's own; degraded, with
+            // production's permission for the browser audio step to start degraded, and the boundary the deadline arms.
+            _browser = degraded ? new PermittedEvidenceStep("browser audio") : new EvidenceStep("browser audio");
+            _ = layer.Add<IStartupStep>(_graphics).Add<IStartupStep>(_browser);
+            if (degraded)
+            {
+                _ = layer.Add(new StartupCoordinator.DegradedPermission(typeof(PermittedEvidenceStep), [.. BrowserAudioStep.LossDescriptions]));
+            }
+
+            if (page is not null)
+            {
+                _ = layer.Add(page);
+            }
+
+            if (oldPageBeforeArming)
+            {
+                _ = _mixer.Register(new LeadSource(HeardFrom - 2_000, int.MaxValue, -1));
+            }
+
+            Coordinator = StartupCoordinator.Create(Guid.Empty, static _ => null);
+            _ = Coordinator.BeginAttempt(CancellationToken.None);
+            _graphics.Evidence!.ReportReady();
+            beforeArming?.Invoke();
+            StartupCoordinator.Boundary boundary = degraded
+                ? Coordinator.ArmDegradedBoundary(MixerClock.Nanoseconds(HitAt), OnScreenAnimation.Drawn)
+                : Coordinator.ArmBoundary(MixerClock.Nanoseconds(HitAt), OnScreenAnimation.Drawn);
+            Lead = new BrowserLeadIn(Sound.LeadLeft, Sound.LeadRight, HeardFrom, _bound, _mixer.NextRegistration(), _browser.Evidence!);
+            Cue = new CueHit(Hit, HitAt, boundary);
+            _mixer.BeginWarmUp(Lead, Cue);
+            _mixer.QueueSpeech(Enumerable.Repeat(Speech, (int)(HitAt + Hit.Frames + (Cycle * 4))).ToArray());
+        }
+
+        internal StartupCoordinator Coordinator { get; }
+
+        internal BrowserLeadIn Lead { get; }
+
+        internal CueHit Cue { get; }
+
+        internal IStartupEvidence Graphics => _graphics.Evidence!;
+
+        internal IStartupEvidence Browser => _browser.Evidence!;
+
+        internal float[] Mixed => [.. _mixed];
+
+        internal CallbackFailures Failures => _mixer.Failures;
+
+        internal long Cycles => _mixer.Cycles;
+
+        internal int Reanchors => _mixer.Reanchors;
+
+        /// <summary>Gets or sets what each cycle's host moment is off by, in nanoseconds, from the cycle's frame (its stamp's jitter).</summary>
+        internal Func<long, long> Stamped { get; set; } = static _ => 0;
+
+        internal long CaptureLag { get; init; }
+
+        /// <summary>Gets how many frames the cycle that starts at a heard frame holds; <see cref="Cycle"/> unless given.</summary>
+        internal Func<long, int> CycleFrames { get; init; } = static _ => Cycle;
+
+        /// <summary>
+        /// Gets the output path that renders one cycle into the mixer, given the cycle's first heard frame; unless given, the
+        /// mixer's own render with the stamps above.
+        /// </summary>
+        internal Action<MixerCore, float[], float[], long>? Output { get; init; }
+
+        internal long LargestPlacementGap => _mixer.LargestPlacementGap;
+
+        internal long LargestHostJump => _mixer.LargestHostJump;
+
+        internal long LargestDrift => _mixer.LargestDrift;
+
+        internal LeadSource PageStream(long startFrame, int mutedFromLeadFrame = int.MaxValue, int corruptLeadFrame = -1, float afterLead = 0f)
+        {
+            var page = new LeadSource(startFrame, mutedFromLeadFrame, corruptLeadFrame, afterLead);
+            _ = _mixer.Register(page);
+            return page;
+        }
+
+        internal void SkipFrames(int frames) => _mixed.AddRange(new float[frames]);
+
+        /// <summary>
+        /// Arms the next attempt's warm-up as the start's retry does: a new attempt with its graphics proven, a lead heard from
+        /// <paramref name="heardFrom"/> that only a stream joining from now on can carry, and speech queued on through its hit.
+        /// </summary>
+        /// <param name="heardFrom">The frame of the mixer's clock the next lead is heard from.</param>
+        /// <returns>The next attempt's lead and hit.</returns>
+        internal Attempt Rearm(long heardFrom)
+        {
+            _ = Coordinator.BeginAttempt(CancellationToken.None);
+            _graphics.Evidence!.ReportReady();
+            long hitAt = heardFrom + Sound.CueFrame;
+            StartupCoordinator.Boundary boundary = Coordinator.ArmBoundary(MixerClock.Nanoseconds(hitAt), OnScreenAnimation.Drawn);
+            var lead = new BrowserLeadIn(Sound.LeadLeft, Sound.LeadRight, heardFrom, _bound, _mixer.NextRegistration(), _browser.Evidence!);
+            var cue = new CueHit(Hit, hitAt, boundary);
+            _mixer.BeginWarmUp(lead, cue);
+            _mixer.QueueSpeech(Enumerable.Repeat(Speech, (int)(hitAt + Hit.Frames + (Cycle * 4) - _mixed.Count)).ToArray());
+            return new Attempt(lead, cue);
+        }
+
+        internal void Register(IMixerSource source) => _ = _mixer.Register(source);
+
+        internal void Drain(IPlatformBrowserAudioSink sink) => _mixer.DrainTo(sink);
+
+        internal void Unregister(IMixerSource page) => _mixer.Unregister(page);
+
+        internal float[] RenderThrough(long endFrame)
+        {
+            while (_mixed.Count < endFrame)
+            {
+                int frames = CycleFrames(_mixed.Count);
+                var left = new float[frames];
+                var right = new float[frames];
+                if (Output is { } output)
+                {
+                    output(_mixer, left, right, _mixed.Count);
+                }
+                else
+                {
+                    long timestamp = MixerClock.Nanoseconds(_mixed.Count);
+                    long host = timestamp + Stamped(_mixed.Count);
+                    long capture = CaptureLag == 0 ? host : timestamp - CaptureLag;
+                    _mixer.RenderCycle(left, right, host, capture, capture);
+                }
+
+                _mixed.AddRange(left);
+            }
+
+            return [.. _mixed];
+        }
+    }
+
+    /// <summary>One attempt's lead and hit, as <see cref="WarmUpRun.Rearm"/> arms them.</summary>
+    /// <param name="Lead">The attempt's lead.</param>
+    /// <param name="Cue">The attempt's hit.</param>
+    internal sealed record Attempt(BrowserLeadIn Lead, CueHit Cue);
 
     /// <summary>A browser stream whose frames are a function of the mixer's clock.</summary>
     private sealed class SignalSource(Func<long, float> signal) : IMixerSource
@@ -665,122 +1034,14 @@ public sealed class MixerWarmUpTests : IDisposable
         }
     }
 
-    /// <summary>A source that plays the lead on both channels exactly as the page does, from a frame on.</summary>
-    // As a browser stream, it plays its own samples in order from the first cycle that pulls it, whatever each cycle's
-    // host moment says.
-    private sealed class LeadSource(long startFrame, int mutedFromLeadFrame, int corruptLeadFrame) : IMixerSource
-    {
-        private long? _next;
-
-        public void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
-        {
-            long first = _next ?? MixerClock.Frame(hostNanoseconds);
-            _next = first + left.Length;
-            for (int frame = 0; frame < left.Length; frame++)
-            {
-                long index = first + frame - startFrame;
-                if (index >= 0 && index < Sound.CueFrame && index < mutedFromLeadFrame)
-                {
-                    float corrupt = index == corruptLeadFrame ? 1f / 1024 : 0f;
-                    left[frame] += Sound.LeadLeft[(int)index] + corrupt;
-                    right[frame] += Sound.LeadRight[(int)index] + corrupt;
-                }
-            }
-        }
-    }
-
-    /// <summary>One attempt's warm-up: a coordinator with graphics and browser audio, the mixer armed, speech playing.</summary>
-    private sealed class WarmUpRun
-    {
-        private readonly MixerCore _mixer = new();
-        private readonly List<float> _mixed = [];
-        private readonly EvidenceStep _graphics = new("graphics");
-        private readonly EvidenceStep _browser = new("browser audio");
-
-        internal WarmUpRun(TestLayer layer, bool oldPageBeforeArming = false, IStartupStep? page = null, Action? beforeArming = null)
-        {
-            // Registered, as production registers the start's steps, so the coordinator finds the plan's own.
-            _ = layer.Add<IStartupStep>(_graphics).Add<IStartupStep>(_browser);
-            if (page is not null)
-            {
-                _ = layer.Add(page);
-            }
-
-            if (oldPageBeforeArming)
-            {
-                _ = _mixer.Register(new LeadSource(HeardFrom - 2_000, int.MaxValue, -1));
-            }
-
-            Coordinator = StartupCoordinator.Create(Guid.Empty);
-            _ = Coordinator.BeginAttempt(CancellationToken.None);
-            _graphics.Evidence!.ReportReady();
-            beforeArming?.Invoke();
-            StartupCoordinator.Boundary boundary = Coordinator.ArmBoundary(MixerClock.Nanoseconds(HitAt), OnScreenAnimation.Drawn);
-            Lead = new BrowserLeadIn(Sound.LeadLeft, Sound.LeadRight, HeardFrom, Bound, _mixer.NextRegistration(), _browser.Evidence!);
-            Cue = new CueHit(Hit, HitAt, boundary);
-            _mixer.BeginWarmUp(Lead, Cue);
-            _mixer.QueueSpeech(Enumerable.Repeat(Speech, (int)(HitAt + Hit.Frames + (Cycle * 4))).ToArray());
-        }
-
-        internal StartupCoordinator Coordinator { get; }
-
-        internal BrowserLeadIn Lead { get; }
-
-        internal CueHit Cue { get; }
-
-        internal IStartupEvidence Graphics => _graphics.Evidence!;
-
-        internal float[] Mixed => [.. _mixed];
-
-        internal CallbackFailures Failures => _mixer.Failures;
-
-        internal long Cycles => _mixer.Cycles;
-
-        internal int Reanchors => _mixer.Reanchors;
-
-        /// <summary>Gets or sets what each cycle's host moment is off by, in nanoseconds, from the cycle's frame (its stamp's jitter).</summary>
-        internal Func<long, long> Stamped { get; set; } = static _ => 0;
-
-        internal long CaptureLag { get; init; }
-
-        internal LeadSource PageStream(long startFrame, int mutedFromLeadFrame = int.MaxValue, int corruptLeadFrame = -1)
-        {
-            var page = new LeadSource(startFrame, mutedFromLeadFrame, corruptLeadFrame);
-            _ = _mixer.Register(page);
-            return page;
-        }
-
-        internal void SkipFrames(int frames) => _mixed.AddRange(new float[frames]);
-
-        internal void Register(IMixerSource source) => _ = _mixer.Register(source);
-
-        internal void Drain(IPlatformBrowserAudioSink sink) => _mixer.DrainTo(sink);
-
-        internal void Unregister(IMixerSource page) => _mixer.Unregister(page);
-
-        internal float[] RenderThrough(long endFrame)
-        {
-            var left = new float[Cycle];
-            var right = new float[Cycle];
-            while (_mixed.Count < endFrame)
-            {
-                long timestamp = MixerClock.Nanoseconds(_mixed.Count);
-                long host = timestamp + Stamped(_mixed.Count);
-                long capture = CaptureLag == 0 ? host : timestamp - CaptureLag;
-                _mixer.RenderCycle(left, right, host, capture, capture);
-                _mixed.AddRange(left);
-            }
-
-            return [.. _mixed];
-        }
-    }
-
     /// <summary>A registered step that keeps its evidence handle for the test to report through.</summary>
-    private sealed class EvidenceStep(string name) : IStartupStep
+    private class EvidenceStep(string name) : IStartupStep
     {
         public string Name { get; } = name;
 
         public string Proof => Name + "'s evidence";
+
+        public Type? Source => null;
 
         internal IStartupEvidence? Evidence { get; private set; }
 
@@ -790,4 +1051,7 @@ public sealed class MixerWarmUpTests : IDisposable
             return Task.CompletedTask;
         }
     }
+
+    /// <summary>The browser audio step of a degraded run: the one step of its type, which the run's registration permits to start degraded.</summary>
+    private sealed class PermittedEvidenceStep(string name) : EvidenceStep(name);
 }

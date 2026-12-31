@@ -2,6 +2,7 @@
 
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Operations;
 
 namespace Denice.Analyzers;
 
@@ -37,6 +38,8 @@ internal static class OneDoorRule
     private const string NotTheDoor = "' is not the permitted door";
 
     private const string FailureSeparator = "; and ";
+
+    private const string MethodGroupFailure = "' is taken as a method group, which carries it past its permitted site";
 
     // The site requirement of the two gates that pin a door to Denice.Engine.Registration.Register, and of the gate that
     // places no requirement on the site.
@@ -175,6 +178,74 @@ internal static class OneDoorRule
         });
     }
 
+    /// <summary>
+    /// Registers a MEMBER gate for the calling assemblies <paramref name="isCallingAssembly"/> admits: each guarded member
+    /// has its own permitted site, given by <paramref name="siteOf"/> (null for a member the gate does not guard). A use of
+    /// a guarded member is reported when its innermost enclosing symbol fails that member's site, and always when it is a
+    /// method-group reference, because a delegate made from the member can be invoked from any site. This is the shape of
+    /// the start's final transition (DN0125), where several members of one assembly each have one permitted caller.
+    /// </summary>
+    /// <param name="context">The analysis context to register on.</param>
+    /// <param name="rule">The descriptor to report.</param>
+    /// <param name="isCallingAssembly">Whether a compilation, by its assembly name, is guarded by the gate.</param>
+    /// <param name="siteOf">The permitted site of a used member and its declaring type, or null when it is not guarded.</param>
+    internal static void RegisterMemberSiteGate(
+        AnalysisContext context,
+        DiagnosticDescriptor rule,
+        Func<string?, bool> isCallingAssembly,
+        Func<ISymbol, INamedTypeSymbol, SiteRequirement?> siteOf)
+    {
+        context.RegisterCompilationStartAction(startContext =>
+        {
+            if (!isCallingAssembly(startContext.Compilation.AssemblyName))
+            {
+                return;
+            }
+
+            MemberUseScanner.Register(
+                startContext,
+                (operationContext, member, type) => InspectGuardedMember(operationContext, rule, member, type, siteOf));
+        });
+    }
+
+    // A use of a member with its own permitted site: a method group anywhere, or any other use outside that site.
+    private static void InspectGuardedMember(
+        OperationAnalysisContext context,
+        DiagnosticDescriptor rule,
+        ISymbol member,
+        INamedTypeSymbol type,
+        Func<ISymbol, INamedTypeSymbol, SiteRequirement?> siteOf)
+    {
+        SiteRequirement? site = siteOf(member, type);
+        if (site is null)
+        {
+            return;
+        }
+
+        string? failure;
+        if (context.Operation is IMethodReferenceOperation)
+        {
+            failure = "the member '" + MemberUseScanner.Describe(member, type) + MethodGroupFailure;
+        }
+        else
+        {
+            ISymbol? enclosing = SymbolResolution.EnclosingSymbol(
+                context.Operation.SemanticModel,
+                context.Operation.Syntax,
+                context.ContainingSymbol,
+                context.CancellationToken);
+            failure = site.IsPermitted(enclosing)
+                ? null
+                : "the use of '" + MemberUseScanner.Describe(member, type) + "' is outside its site: " + site.Description;
+        }
+
+        if (failure is not null)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(
+                rule, context.Operation.Syntax.GetLocation(), context.Compilation.AssemblyName, failure));
+        }
+    }
+
     // A member use: the target filter first — a use that does not reach the guarded assembly at all is not this rule's
     // business, so neither the door nor the site is considered for it.
     private static void InspectCall(
@@ -281,17 +352,24 @@ internal static class OneDoorRule
         return subjectFailed ? subject : siteFailure;
     }
 
-    // Where a call to a gate's door may be made, and the condition a message names when it is made elsewhere.
-    private sealed class SiteRequirement
+    /// <summary>
+    /// Where a call to a gate's door may be made, and the condition a message names when it is made elsewhere.
+    /// </summary>
+    internal sealed class SiteRequirement
     {
+        /// <summary>Initializes a new instance of the <see cref="SiteRequirement"/> class.</summary>
+        /// <param name="isPermitted">The site test for the symbol enclosing a use.</param>
+        /// <param name="description">The condition a message names when the site test fails.</param>
         internal SiteRequirement(Func<ISymbol?, bool> isPermitted, string description)
         {
             IsPermitted = isPermitted;
             Description = description;
         }
 
+        /// <summary>Gets the site test for the symbol enclosing a use.</summary>
         internal Func<ISymbol?, bool> IsPermitted { get; }
 
+        /// <summary>Gets the condition a message names when the site test fails.</summary>
         internal string Description { get; }
     }
 }

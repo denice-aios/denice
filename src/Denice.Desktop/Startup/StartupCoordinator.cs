@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Composition;
+using Denice.Desktop.Recording;
 
 namespace Denice.Desktop.Startup;
 
@@ -22,6 +23,15 @@ internal sealed class StartupCoordinator : IStartupState
     /// <summary>The most required steps one plan can hold: two bits each in the state word, proven and lost.</summary>
     internal const int MaximumSteps = 15;
 
+    /// <summary>The loss of every step a cancelled attempt had not already lost: a fixed description.</summary>
+    internal const string AttemptCancelled = "the attempt was cancelled";
+
+    // The evidence of a step permitted to start degraded that went online unproven, and the losses the coordinator reports
+    // itself for a step's start: fixed descriptions, which that evidence may name. An error's own text never follows them.
+    private const string UnprovenProof = "unproven";
+    private const string StartCancelled = "its start was cancelled";
+    private const string StartFailed = "its start failed";
+
     private const int LostShift = 15;
     private const int AttemptShift = 30;
     private const int BoundaryShift = 45;
@@ -29,8 +39,13 @@ internal sealed class StartupCoordinator : IStartupState
     private const long CommittedBit = 1L << 62;
 
     private readonly string[] _names;
+    private readonly Type[] _types;
+    private readonly Type?[] _sources;
     private readonly string?[] _lost;
+    private readonly string?[] _described;
+    private readonly IReadOnlyList<string>[] _declared;
     private readonly long _all;
+    private readonly long _degradable;
     private readonly Lock _gate = new();
     private readonly TaskCompletionSource<OnlineEvent> _online = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly List<Action<long>> _followers = [];
@@ -44,11 +59,16 @@ internal sealed class StartupCoordinator : IStartupState
     private Boundary? _previous;
     private long _onlineAt;
 
-    private StartupCoordinator(IStartupStep[] steps, Guid run)
+    private StartupCoordinator(IStartupStep[] steps, long degradable, Guid run)
     {
         _run = run;
+        _degradable = degradable;
         _names = Array.ConvertAll(steps, step => step.Name);
+        _types = Array.ConvertAll(steps, step => step.GetType());
+        _sources = Array.ConvertAll(steps, step => step.Source);
         _lost = new string?[steps.Length];
+        _described = new string?[steps.Length];
+        _declared = Array.ConvertAll(_types, Declared);
         _all = (1L << steps.Length) - 1;
     }
 
@@ -56,47 +76,36 @@ internal sealed class StartupCoordinator : IStartupState
     public Task<OnlineEvent> WhenOnline => _online.Task;
 
     /// <inheritdoc />
-    public string? WaitingFor
+    public string? WaitingFor => WaitingIn(Volatile.Read(ref _state));
+
+    /// <summary>
+    /// Gets a value indicating whether a step of the current attempt has lost its result: no ordinary boundary of the attempt
+    /// can commit.
+    /// </summary>
+    internal bool IsLost => LostIn(Volatile.Read(ref _state));
+
+    /// <summary>Gets a value indicating whether the registration permits a step of the plan to start degraded.</summary>
+    internal bool PermitsDegraded => _degradable != 0;
+
+    /// <summary>
+    /// Gets a value indicating whether a step the plan requires of every start, one its registration did not permit to start
+    /// degraded, has lost its result in the current attempt: then no boundary of the attempt can commit, degraded or not.
+    /// </summary>
+    internal bool IsMandatoryLost => MandatoryLostIn(Volatile.Read(ref _state));
+
+    /// <summary>
+    /// Gets a value indicating whether every step the plan requires of every start is proven in the current attempt and none
+    /// of them is lost: what a degraded boundary needs, whatever a step permitted to start degraded holds.
+    /// </summary>
+    internal bool MandatoryProven
     {
         get
         {
-            lock (_gate)
-            {
-                long state = Volatile.Read(ref _state);
-                if ((state & CommittedBit) != 0)
-                {
-                    return null;
-                }
-
-                if (AttemptOf(state) == 0)
-                {
-                    return "the start has not begun";
-                }
-
-                // A lost step is what the attempt lacks before any step still unproven: the loss ended it.
-                for (int index = 0; index < _names.Length; index++)
-                {
-                    if ((state & (1L << index)) == 0 && (state & (1L << (LostShift + index))) != 0 && Volatile.Read(ref _lost[index]) is { } reason)
-                    {
-                        return $"{_names[index]} ({reason})";
-                    }
-                }
-
-                for (int index = 0; index < _names.Length; index++)
-                {
-                    if ((state & (1L << index)) == 0)
-                    {
-                        return _names[index];
-                    }
-                }
-
-                return BoundaryOf(state) == 0 ? "the final boundary to be planned" : "the final boundary";
-            }
+            long state = Volatile.Read(ref _state);
+            long mandatory = _all & ~_degradable;
+            return AttemptOf(state) != 0 && (state & mandatory) == mandatory && ((state >> LostShift) & mandatory) == 0;
         }
     }
-
-    /// <summary>Gets a value indicating whether a step of the current attempt has lost its result: the attempt can no longer commit.</summary>
-    internal bool IsLost => ((Volatile.Read(ref _state) >> LostShift) & FieldMask) != 0;
 
     /// <summary>Gets the published online event; null until <see cref="Publish"/> has published it.</summary>
     internal OnlineEvent? Online
@@ -113,6 +122,24 @@ internal sealed class StartupCoordinator : IStartupState
     /// <summary>Gets a value indicating whether the transition has been committed.</summary>
     internal bool IsCommitted => (Volatile.Read(ref _state) & CommittedBit) != 0;
 
+    /// <summary>Gets the boundary the start committed with, the winning one, or <see langword="null"/> before the commit.</summary>
+    internal Boundary? CommittedBoundary
+    {
+        get
+        {
+            long state = Volatile.Read(ref _state);
+            if ((state & CommittedBit) == 0)
+            {
+                return null;
+            }
+
+            lock (_gate)
+            {
+                return Winner(state);
+            }
+        }
+    }
+
     /// <summary>Gets the current attempt; 0 before the first.</summary>
     internal int Attempt => AttemptOf(Volatile.Read(ref _state));
 
@@ -121,9 +148,28 @@ internal sealed class StartupCoordinator : IStartupState
     /// whole plan, frozen from here on. No caller supplies them.
     /// </summary>
     /// <param name="run">The run whose start it coordinates: its online event names it.</param>
+    /// <param name="missing">
+    /// Gives the name of a step its maker needs that the steps lack, or <see langword="null"/>: checked once, on the plan as
+    /// it is made; every attempt then starts exactly the plan's steps, by name and by type.
+    /// </param>
     /// <returns>The coordinator, before its first attempt.</returns>
-    /// <exception cref="InvalidOperationException">The registered steps are none, too many, or register a step twice or under an empty name.</exception>
-    internal static StartupCoordinator Create(Guid run) => new(Validated(ServiceLookup.All<IStartupStep>()), run);
+    /// <exception cref="InvalidOperationException">The registered steps are none, too many, register a step twice or under an empty name, or lack one its maker needs.</exception>
+    internal static StartupCoordinator Create(Guid run, Func<IReadOnlyList<IStartupStep>, string?> missing)
+    {
+        ArgumentNullException.ThrowIfNull(missing);
+        IStartupStep[] steps = Validated(ServiceLookup.All<IStartupStep>());
+        if (missing(steps) is { } lacking)
+        {
+            throw new InvalidOperationException($"The start's plan lacks {lacking}: the start could never prove it, so it stays closed.");
+        }
+
+        return new(steps, Degradable(steps), run);
+    }
+
+    /// <summary>Whether a step has lost its result in a word of the coordinator's state.</summary>
+    /// <param name="state">The state word.</param>
+    /// <returns><see langword="true"/> when any step's lost bit is set.</returns>
+    internal static bool LostIn(long state) => ((state >> LostShift) & FieldMask) != 0;
 
     /// <summary>
     /// Tells <paramref name="online"/> the committed boundary's moment once this coordinator publishes its one transition
@@ -180,7 +226,7 @@ internal sealed class StartupCoordinator : IStartupState
     /// <param name="stop">Ends the steps' work for this attempt.</param>
     /// <returns>The attempt.</returns>
     /// <exception cref="InvalidOperationException">
-    /// The registered steps are not exactly the plan's: one was added, removed, or registered twice.
+    /// The registered steps are not exactly the plan's (one was added, removed, or registered twice), or lack one its maker needs.
     /// </exception>
     /// <exception cref="InvalidOperationException">The transition has been committed, or attempts have run out.</exception>
     internal int BeginAttempt(CancellationToken stop)
@@ -205,6 +251,7 @@ internal sealed class StartupCoordinator : IStartupState
 
             Change(attempt, static (attempt, _) => (long)attempt << AttemptShift);
             Array.Clear(_lost);
+            Array.Clear(_described);
             _armed = null;
             _previous = null;
             for (int index = 0; index < handles.Length; index++)
@@ -232,7 +279,7 @@ internal sealed class StartupCoordinator : IStartupState
             }
 
             _ = started.ContinueWith(
-                static (task, held) => ((Evidence)held!).Failed(task.IsCanceled ? "its start was cancelled" : $"failed: {task.Exception!.GetBaseException().Message}"),
+                static (task, held) => ((Evidence)held!).Failed(task.IsCanceled ? StartCancelled : $"failed: {task.Exception!.GetBaseException().Message}", task.IsCanceled ? null : StartFailed),
                 handle,
                 CancellationToken.None,
                 TaskContinuationOptions.NotOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously,
@@ -248,33 +295,38 @@ internal sealed class StartupCoordinator : IStartupState
     /// </summary>
     /// <param name="atNanoseconds">The boundary's moment, in host nanoseconds of the mixer's cycles.</param>
     /// <param name="animation">The final animation the decision requires on screen.</param>
+    /// <param name="commitBefore">
+    /// The lookup's clock's timestamp from which the boundary can no longer commit, read in the cycle that decides it:
+    /// Denice Audio's cycle that came too late; <see cref="long.MaxValue"/> for none.
+    /// </param>
     /// <returns>The boundary, the one thing that can commit the transition.</returns>
     /// <exception cref="InvalidOperationException">No attempt has begun, the transition is committed, or boundaries have run out.</exception>
-    internal Boundary ArmBoundary(long atNanoseconds, IFinalAnimation animation)
+    internal Boundary ArmBoundary(long atNanoseconds, IFinalAnimation animation, long commitBefore = long.MaxValue) => Arm(atNanoseconds, animation, degraded: false, commitBefore);
+
+    /// <summary>
+    /// Arms the final boundary for the current attempt as <see cref="ArmBoundary"/> does, but one that commits with every
+    /// mandatory result proven while a step its registration permits to start degraded (<see cref="DegradedPermission"/>) is
+    /// unproven or lost; a mandatory step unproven or lost still refuses it. The owner arms it only once the start's deadline
+    /// allows a degraded start.
+    /// </summary>
+    /// <param name="atNanoseconds">The boundary's moment, in host nanoseconds of the mixer's cycles.</param>
+    /// <param name="animation">The final animation the decision requires on screen.</param>
+    /// <param name="commitBefore">
+    /// The lookup's clock's timestamp from which the boundary can no longer commit, read in the cycle that decides it:
+    /// Denice Audio's cycle that came too late; <see cref="long.MaxValue"/> for none.
+    /// </param>
+    /// <returns>The boundary, the one thing that can commit the transition.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// No step may start degraded, no attempt has begun, the transition is committed, or boundaries have run out.
+    /// </exception>
+    internal Boundary ArmDegradedBoundary(long atNanoseconds, IFinalAnimation animation, long commitBefore = long.MaxValue)
     {
-        ArgumentNullException.ThrowIfNull(animation);
-        lock (_gate)
+        if (_degradable == 0)
         {
-            long state = Volatile.Read(ref _state);
-            if ((state & CommittedBit) != 0 || AttemptOf(state) == 0)
-            {
-                throw new InvalidOperationException("The final boundary is armed only during an attempt, before the start is online.");
-            }
-
-            long sequence = BoundaryOf(state) + 1;
-            if (sequence > FieldMask)
-            {
-                throw new InvalidOperationException("The start has run out of boundaries.");
-            }
-
-            // The new boundary is assigned only once the word holds its sequence: no commit can name it before it is
-            // returned, and a commit that names the one it replaces wins only before that change.
-            Change(sequence, static (sequence, state) => (state & ~(FieldMask << BoundaryShift)) | (sequence << BoundaryShift));
-            var boundary = new Boundary(this, _key, AttemptOf(state), sequence, atNanoseconds, animation);
-            _previous = _armed;
-            _armed = boundary;
-            return boundary;
+            throw new InvalidOperationException("No step of the start's plan is permitted to start degraded, so no boundary may commit without one.");
         }
+
+        return Arm(atNanoseconds, animation, degraded: true, commitBefore);
     }
 
     /// <summary>
@@ -299,11 +351,46 @@ internal sealed class StartupCoordinator : IStartupState
     }
 
     /// <summary>
+    /// What the start waits for in a word of the coordinator's state: <see cref="WaitingFor"/> of the current word, or of the word
+    /// a boundary was decided with (<see cref="Boundary.DecidedState"/>), so a refusal names what it lacked at its decision.
+    /// </summary>
+    /// <param name="state">The state word.</param>
+    /// <returns>The waiting text, or <see langword="null"/> once committed.</returns>
+    internal string? WaitingIn(long state)
+    {
+        lock (_gate)
+        {
+            if ((state & CommittedBit) != 0)
+            {
+                return null;
+            }
+
+            if (AttemptOf(state) == 0)
+            {
+                return "the start has not begun";
+            }
+
+            // Every mandatory step before any the registration permits to start degraded, whose own result never blocks a
+            // degraded start: with no permission, the plan's steps in order, as one group.
+            return Lacking(state, _all & ~_degradable) ?? Lacking(state, _degradable)
+                ?? (BoundaryOf(state) == 0 ? "the final boundary to be planned" : "the final boundary");
+        }
+    }
+
+    /// <summary>Whether a step the plan requires of every start has lost its result in a word of the coordinator's state.</summary>
+    /// <param name="state">The state word.</param>
+    /// <returns><see langword="true"/> when a mandatory step's lost bit is set.</returns>
+    internal bool MandatoryLostIn(long state) => ((state >> LostShift) & FieldMask & ~_degradable) != 0;
+
+    /// <summary>
     /// Publishes the committed transition to its observers, off the audio thread; nothing before the commit, and the same
     /// event every time after it.
     /// </summary>
+    /// <param name="announce">
+    /// Told the event once, as it is made and before any observer: the event's task and the followers are told after it.
+    /// </param>
     /// <returns><see langword="true"/> when the transition has been committed and its event is published.</returns>
-    internal bool Publish()
+    internal bool Publish(Action<OnlineEvent>? announce = null)
     {
         long state = Volatile.Read(ref _state);
         if ((state & CommittedBit) == 0)
@@ -317,15 +404,22 @@ internal sealed class StartupCoordinator : IStartupState
         {
             if (!_online.Task.IsCompleted)
             {
-                // The word committed with the sequence of the boundary armed last, or of the one before it when that one won
-                // just before the word took the new sequence (then the re-arm failed and the new one was never assigned).
-                long sequence = BoundaryOf(state);
-                Boundary winner = _armed?.Sequence == sequence ? _armed : _previous!;
-                at = _onlineAt = winner.AtNanoseconds;
+                Boundary winner = Winner(state);
+                at = _onlineAt = winner.TransitionNanoseconds;
                 told = [.. _followers];
                 _followers.Clear();
-                string[] evidence = [.. Registered().Select(static step => step.Proof)];
-                _published = new OnlineEvent(_run, winner.Attempt, winner.AtNanoseconds, Array.AsReadOnly(_names), Array.AsReadOnly(evidence));
+
+                // The committed word no longer changes: the steps permitted to start degraded that it holds unproven are the
+                // ones the start went online without. Each has the committed state's word as its evidence, whatever its own
+                // proof says later: a report that came after the commit never changes what went online.
+                long without = _degradable & ~state & _all;
+                IStartupStep[] registered = Registered();
+                string[] evidence = [.. Enumerable.Range(0, registered.Length).Select(index => (without & (1L << index)) != 0 ? Unproven(state, index) : registered[index].Proof)];
+                int[] places = [.. Enumerable.Range(0, _names.Length).Where(index => (without & (1L << index)) != 0)];
+                string[] degraded = [.. places.Select(index => _names[index])];
+                string?[] causes = [.. places.Select(index => Lost(state, index))];
+                _published = new OnlineEvent(_run, winner.Attempt, at, Array.AsReadOnly(_names), Array.AsReadOnly(evidence), Array.AsReadOnly(degraded), Array.AsReadOnly(causes));
+                announce?.Invoke(_published.Value);
                 _ = _online.TrySetResult(_published.Value);
             }
         }
@@ -374,9 +468,117 @@ internal sealed class StartupCoordinator : IStartupState
         return [.. steps];
     }
 
+    // The plan's steps the registration permits to start degraded, as a mask of their places: each permission names the type
+    // of exactly one registered step, so only a registration grants one, never a step itself; one naming a type that no step,
+    // or more than one step, of the plan is, or naming a step twice, is refused.
+    private static long Degradable(IStartupStep[] steps)
+    {
+        long mask = 0;
+        foreach (DegradedPermission permission in ServiceLookup.All<DegradedPermission>())
+        {
+            Type? type = permission?.Step;
+            int[] places = type is null ? [] : [.. Enumerable.Range(0, steps.Length).Where(index => steps[index].GetType() == type)];
+            if (places.Length != 1)
+            {
+                throw new InvalidOperationException(type is null
+                    ? "A permission to start degraded is registered for no step type."
+                    : $"A permission to start degraded is registered for {type.Name}, which {places.Length} steps of the plan are: it must name exactly one.");
+            }
+
+            int index = places[0];
+
+            long place = 1L << index;
+            if ((mask & place) != 0)
+            {
+                throw new InvalidOperationException($"The permission for the step '{steps[index].Name}' to start degraded is registered twice.");
+            }
+
+            mask |= place;
+        }
+
+        return mask;
+    }
+
+    // The fixed descriptions of a loss the registration's permission declares for a step of this type: none without one.
+    private static IReadOnlyList<string> Declared(Type type) =>
+        ServiceLookup.All<DegradedPermission>().FirstOrDefault(permission => permission?.Step == type)?.Descriptions ?? [];
+
     private static int AttemptOf(long state) => (int)((state >> AttemptShift) & FieldMask);
 
     private static long BoundaryOf(long state) => (state >> BoundaryShift) & FieldMask;
+
+    private static string Named(Type? source) => source is null ? "no source" : source.Name;
+
+    // The boundary a committed word won with, under the gate: the boundary armed last, or the one before it when that one won
+    // just before the word took the new sequence (then the re-arm failed and the new one was never assigned).
+    private Boundary Winner(long state)
+    {
+        long sequence = BoundaryOf(state);
+        return _armed?.Sequence == sequence ? _armed : _previous!;
+    }
+
+    // The first step of a group of the plan's steps that the state lacks: a lost step, with why, before any step still
+    // unproven, since the loss ended the attempt for that step.
+    private string? Lacking(long state, long group)
+    {
+        for (int index = 0; index < _names.Length; index++)
+        {
+            if ((group & (1L << index)) != 0 && (state & (1L << index)) == 0 && (state & (1L << (LostShift + index))) != 0 && Volatile.Read(ref _lost[index]) is { } reason)
+            {
+                return $"{_names[index]} ({reason})";
+            }
+        }
+
+        for (int index = 0; index < _names.Length; index++)
+        {
+            if ((group & (1L << index)) != 0 && (state & (1L << index)) == 0)
+            {
+                return _names[index];
+            }
+        }
+
+        return null;
+    }
+
+    // The evidence of a step permitted to start degraded that the committed state holds unproven: "unproven", followed by its
+    // loss's fixed description only, the coordinator's own (a failed start's, in place of the error's text it was reported
+    // with) or one the step's permission declares. Any other reason, which may carry an error's own words, stays in the online
+    // event's causes alone.
+    private string Unproven(long state, int index) =>
+        Lost(state, index) is { } reason && (Volatile.Read(ref _described[index]) ?? reason) is var description
+            && (description is AttemptCancelled or StartCancelled or StartFailed || _declared[index].Contains(description, StringComparer.Ordinal))
+            ? $"{UnprovenProof}: {description}"
+            : UnprovenProof;
+
+    // The reason of a step's loss as it was reported, when the state holds it lost.
+    private string? Lost(long state, int index) => (state & (1L << (LostShift + index))) != 0 ? Volatile.Read(ref _lost[index]) : null;
+
+    private Boundary Arm(long atNanoseconds, IFinalAnimation animation, bool degraded, long commitBefore)
+    {
+        ArgumentNullException.ThrowIfNull(animation);
+        lock (_gate)
+        {
+            long state = Volatile.Read(ref _state);
+            if ((state & CommittedBit) != 0 || AttemptOf(state) == 0)
+            {
+                throw new InvalidOperationException("The final boundary is armed only during an attempt, before the start is online.");
+            }
+
+            long sequence = BoundaryOf(state) + 1;
+            if (sequence > FieldMask)
+            {
+                throw new InvalidOperationException("The start has run out of boundaries.");
+            }
+
+            // The new boundary is assigned only once the word holds its sequence: no commit can name it before it is
+            // returned, and a commit that names the one it replaces wins only before that change.
+            Change(sequence, static (sequence, state) => (state & ~(FieldMask << BoundaryShift)) | (sequence << BoundaryShift));
+            var boundary = new Boundary(this, _key, AttemptOf(state), sequence, atNanoseconds, animation, degraded, commitBefore);
+            _previous = _armed;
+            _armed = boundary;
+            return boundary;
+        }
+    }
 
     // The steps registered now, from one lookup, which the attempt starts: exactly the plan's, by name, in the plan's order,
     // each registered once, by instance and by name. A step added, removed or registered twice since the plan was made is
@@ -387,6 +589,27 @@ internal sealed class StartupCoordinator : IStartupState
         if (!steps.Select(static step => step.Name).SequenceEqual(_names, StringComparer.Ordinal))
         {
             throw new InvalidOperationException($"The registered start steps ({string.Join(", ", steps.Select(static step => step.Name))}) are not the plan's ({string.Join(", ", _names)}).");
+        }
+
+        // Each step is of the very type the plan's step was, proven by the same type of source: a step of another type in its
+        // name, or one whose source changed or went, is not the plan's.
+        for (int index = 0; index < steps.Length; index++)
+        {
+            if (steps[index].GetType() != _types[index])
+            {
+                throw new InvalidOperationException($"The registered start step '{_names[index]}' is a {steps[index].GetType().Name}, not the plan's {_types[index].Name}.");
+            }
+
+            if (steps[index].Source != _sources[index])
+            {
+                throw new InvalidOperationException($"The registered start step '{_names[index]}' is proven by {Named(steps[index].Source)}, not the plan's {Named(_sources[index])}.");
+            }
+        }
+
+        // The permissions to start degraded are the plan's too: one granted, withdrawn or moved since is refused.
+        if (Degradable(steps) != _degradable)
+        {
+            throw new InvalidOperationException("The registered permissions to start degraded are not the plan's.");
         }
 
         return steps;
@@ -409,7 +632,8 @@ internal sealed class StartupCoordinator : IStartupState
                 long lost = state;
                 foreach (int index in handles.Select(handle => handle.Index).Where(index => (lost & (1L << (LostShift + index))) == 0))
                 {
-                    Volatile.Write(ref _lost[index], "the attempt was cancelled");
+                    Volatile.Write(ref _lost[index], AttemptCancelled);
+                    Volatile.Write(ref _described[index], null);
                 }
 
                 long next = (state & ~_all) | (_all << LostShift);
@@ -455,7 +679,7 @@ internal sealed class StartupCoordinator : IStartupState
     /// audio thread included, may report: it counts only while the handle's attempt is current, its step has not been lost
     /// in that attempt and the transition is not committed. A loss marks the step lost for the attempt in the same change.
     /// </summary>
-    private bool Report(Evidence handle, bool ready, string? reason)
+    private bool Report(Evidence handle, bool ready, string? reason, string? described = null)
     {
         long proven = 1L << handle.Index;
         long lost = 1L << (LostShift + handle.Index);
@@ -471,6 +695,7 @@ internal sealed class StartupCoordinator : IStartupState
             {
                 // Written before the change: when the change loses to a commit, the reason is never read.
                 Volatile.Write(ref _lost[handle.Index], reason);
+                Volatile.Write(ref _described[handle.Index], described);
             }
 
             long next = ready ? state | proven : (state & ~proven) | lost;
@@ -497,6 +722,10 @@ internal sealed class StartupCoordinator : IStartupState
         private long _animationGap;
         private bool _animationRefused;
         private bool _turnShown;
+        private bool _expired;
+        private bool _missed;
+        private long _decidedState;
+        private long _decidedAt = long.MinValue;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="Boundary"/> class. Made only by <see cref="ArmBoundary"/>, which alone
@@ -508,8 +737,10 @@ internal sealed class StartupCoordinator : IStartupState
         /// <param name="sequence">Its place among the boundaries armed.</param>
         /// <param name="atNanoseconds">Its moment, in host nanoseconds of the mixer's cycles.</param>
         /// <param name="animation">The final animation its decision requires on screen.</param>
+        /// <param name="degraded">Whether it commits with a step permitted to start degraded unproven or lost.</param>
+        /// <param name="commitBefore">The lookup's clock's timestamp from which it can no longer commit; <see cref="long.MaxValue"/> for none.</param>
         /// <exception cref="InvalidOperationException">The key is not the coordinator's.</exception>
-        internal Boundary(StartupCoordinator owner, object key, int attempt, long sequence, long atNanoseconds, IFinalAnimation animation)
+        internal Boundary(StartupCoordinator owner, object key, int attempt, long sequence, long atNanoseconds, IFinalAnimation animation, bool degraded, long commitBefore = long.MaxValue)
         {
             ArgumentNullException.ThrowIfNull(owner);
             if (!ReferenceEquals(key, owner._key))
@@ -522,13 +753,48 @@ internal sealed class StartupCoordinator : IStartupState
             Attempt = attempt;
             Sequence = sequence;
             AtNanoseconds = atNanoseconds;
+            Degraded = degraded;
+            CommitBefore = commitBefore;
         }
 
         /// <summary>Gets the attempt the boundary belongs to.</summary>
         internal int Attempt { get; }
 
-        /// <summary>Gets the boundary's moment, in host nanoseconds of the mixer's cycles.</summary>
+        /// <summary>
+        /// Gets a value indicating whether the boundary commits with a step its registration permits to start degraded unproven
+        /// or lost (<see cref="ArmDegradedBoundary"/>).
+        /// </summary>
+        internal bool Degraded { get; }
+
+        /// <summary>Gets the lookup's clock's timestamp from which it can no longer commit; <see cref="long.MaxValue"/> for none.</summary>
+        internal long CommitBefore { get; }
+
+        /// <summary>Gets a value indicating whether it was refused because the cycle that decided it came at or after <see cref="CommitBefore"/>.</summary>
+        internal bool Expired => Volatile.Read(ref _outcome) == Refused && _expired;
+
+        /// <summary>
+        /// Gets a value indicating whether it was refused because the first cycle to reach it started after its moment: the
+        /// output skipped the scheduled sample, so no cycle ever held it.
+        /// </summary>
+        internal bool Missed => Volatile.Read(ref _outcome) == Refused && _missed;
+
+        /// <summary>
+        /// Gets the coordinator's state word as the cycle that decided the boundary left it: the steps proven and lost at the
+        /// decision, whatever is reported after it. Read once <see cref="IsCommitted"/> or <see cref="IsRefused"/>.
+        /// </summary>
+        internal long DecidedState => Volatile.Read(ref _decidedState);
+
+        /// <summary>Gets the boundary's moment, in host nanoseconds of the mixer's cycles: the hit's scheduled sample.</summary>
         internal long AtNanoseconds { get; }
+
+        /// <summary>
+        /// Gets the transition's moment once the boundary committed, in host nanoseconds of the mixer's cycles: the later of its
+        /// scheduled sample (<see cref="AtNanoseconds"/>) and the lookup's clock read in the cycle that decided it, so a cycle
+        /// rendered after its moment (an output whose sample clock paused) is never announced before it was decided. A
+        /// boundary armed with no commit limit is decided against no clock: its moment is its scheduled sample.
+        /// </summary>
+        internal long TransitionNanoseconds =>
+            Volatile.Read(ref _decidedAt) is var decided && decided != long.MinValue ? Math.Max(AtNanoseconds, FrameClock.Nanoseconds(decided)) : AtNanoseconds;
 
         /// <summary>
         /// Gets a value indicating whether this boundary was decided and committed the start: the audio cycle that holds its hit
@@ -586,7 +852,9 @@ internal sealed class StartupCoordinator : IStartupState
             }
 
             bool committed = false;
-            if (cycleStartNanoseconds <= AtNanoseconds)
+            long seen = Volatile.Read(ref _owner._state);
+            _missed = cycleStartNanoseconds > AtNanoseconds;
+            if (!_missed)
             {
                 // Each step that can lose its result without a callback reads it now, so a loss already reported reaches
                 // the state word before the commit compares it.
@@ -598,9 +866,37 @@ internal sealed class StartupCoordinator : IStartupState
                 _turnShown = _animation.TurnShown;
                 _animationRefused = !_turnShown;
                 long expected = _owner._all | ((long)Attempt << AttemptShift) | (Sequence << BoundaryShift);
-                committed = !_animationRefused && Interlocked.CompareExchange(ref _owner._state, expected | CommittedBit, expected) == expected;
+
+                // Read last, just before the compare-exchange that commits: a cycle that comes at or after the limit (Denice
+                // Audio stalled, or this callback stalled inside the checks above) never commits. The lookup answers a shared
+                // service already answered with no lock and nothing allocated, and the clock read is the same. The reading is
+                // the decision's moment too, written before the compare-exchange that makes a commit visible, so whoever sees
+                // the commit sees it.
+                if (CommitBefore != long.MaxValue)
+                {
+                    long now = ServiceLookup.Get<TimeProvider>().GetTimestamp();
+                    _expired = now >= CommitBefore;
+                    Volatile.Write(ref _decidedAt, now);
+                }
+
+                if (_animationRefused || _expired)
+                {
+                    seen = Volatile.Read(ref _owner._state);
+                }
+                else if (Degraded)
+                {
+                    committed = CommitDegraded(expected, out seen);
+                }
+                else
+                {
+                    seen = Interlocked.CompareExchange(ref _owner._state, expected | CommittedBit, expected);
+                    committed = seen == expected;
+                }
             }
 
+            // The word the decision was made on: the one the commit's compare-exchange compared, or the one read at a refusal
+            // that compared none; committed, with its committed bit.
+            Volatile.Write(ref _decidedState, committed ? seen | CommittedBit : seen);
             Volatile.Write(ref _outcome, committed ? Committed : Refused);
             return committed;
         }
@@ -622,6 +918,63 @@ internal sealed class StartupCoordinator : IStartupState
                 }
             }
         }
+
+        /// <summary>
+        /// Commits a degraded boundary: the word must hold this attempt and boundary, every mandatory result proven and none of
+        /// them lost; a step permitted to start degraded may hold anything, and a report of its own that races the commit only
+        /// makes it compare again. Allocation-free.
+        /// </summary>
+        /// <param name="expected">The word an ordinary commit requires: every result proven, this attempt and boundary.</param>
+        /// <param name="seen">The word the decision was made on: the one committed, or the one that failed the required results.</param>
+        /// <returns>Whether this call committed the transition.</returns>
+        private bool CommitDegraded(long expected, out long seen)
+        {
+            long degradable = _owner._degradable | (_owner._degradable << LostShift);
+            long required = expected & ~degradable;
+            long state = Volatile.Read(ref _owner._state);
+            while ((state & ~degradable) == required)
+            {
+                long compared = Interlocked.CompareExchange(ref _owner._state, state | CommittedBit, state);
+                if (compared == state)
+                {
+                    seen = state;
+                    return true;
+                }
+
+                state = compared;
+            }
+
+            // The word that failed the required mask.
+            seen = state;
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// The registration's permission for one step of the start's plan to start degraded (#335): registered beside the step, for
+    /// the type of exactly one step the plan registers, so only a registration grants it and never a step itself. With it, the
+    /// step's result is still required at every boundary but a degraded one, which the owner arms only once the start's
+    /// deadline allows it; production grants it to the browser audio step alone.
+    /// </summary>
+    internal sealed class DegradedPermission
+    {
+        /// <summary>Initializes a new instance of the <see cref="DegradedPermission"/> class. Made only in a Register method.</summary>
+        /// <param name="step">The type of the one registered step it permits.</param>
+        /// <param name="descriptions">
+        /// The fixed descriptions of a loss the step's evidence may report, which its evidence names when the start goes online
+        /// without it; any other reason is written as unproven alone.
+        /// </param>
+        internal DegradedPermission(Type step, params string[] descriptions)
+        {
+            Step = step ?? throw new ArgumentNullException(nameof(step));
+            Descriptions = Array.AsReadOnly(descriptions ?? []);
+        }
+
+        /// <summary>Gets the type of the one registered step it permits.</summary>
+        internal Type Step { get; }
+
+        /// <summary>Gets the fixed descriptions of a loss the step's evidence may report, which its unproven evidence names.</summary>
+        internal IReadOnlyList<string> Descriptions { get; }
     }
 
     /// <summary>One step's evidence for one attempt, made only by the coordinator; it never counts again once it reports a loss.</summary>
@@ -647,7 +1000,8 @@ internal sealed class StartupCoordinator : IStartupState
         }
 
         /// <summary>The step's start failed or was cancelled: its evidence is lost for this attempt, with why.</summary>
-        /// <param name="reason">Why.</param>
-        internal void Failed(string reason) => _ = Owner.Report(this, ready: false, reason);
+        /// <param name="reason">Why, as reported: a failed start's carries the error's own text.</param>
+        /// <param name="described">The fixed description an unproven step's evidence names in its place; <see langword="null"/> for the reason itself.</param>
+        internal void Failed(string reason, string? described) => _ = Owner.Report(this, ready: false, reason, described);
     }
 }

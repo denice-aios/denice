@@ -208,12 +208,57 @@ public sealed class DesktopFramesTests : IDisposable
         animation.BehindNanoseconds.Should().BeLessThanOrEqualTo(animation.AllowedBehindNanoseconds, "every slot is drawn on screen");
         animation.TurnShown.Should().BeFalse("no frame has yet laid out the coin's turn finished");
         frames.FinalAnimation(plan with { JitterAt = plan.JitterAt + 1 }).TurnShown.Should().BeFalse();
+        frames.FinalAnimation(plan with { Plan = plan.Plan + 1 }).TurnShown.Should().BeFalse();
 
         NextSlot(frames);
         NextSlot(frames);
 
         animation.TurnShown.Should().BeTrue("a frame on screen laid out the turn finished");
         frames.FinalAnimation(plan with { JitterAt = plan.JitterAt + 1 }).TurnShown.Should().BeFalse("only its own plan's turn counts");
+        frames.FinalAnimation(plan with { Plan = plan.Plan + 1 }).TurnShown.Should().BeFalse("only its own plan's turn counts");
+    }
+
+    [Fact]
+    public void AFrameLaidOutForAWithdrawnPlan_ShowsNoTurnForTheNextPlan_ThoughItReachesTheScreenAfterTheReplan()
+    {
+        // The first attempt's plan is withdrawn and the second's made while a frame laid out for the first, its coin's turns
+        // done, is being presented: that frame proves nothing for either plan, whatever their jitter times.
+        using var host = FakeDesktopHost.Begin(_clock);
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        frames.Start(encoders: null);
+        NextSlot(frames);
+        FinishPlan first = frames.PlanFinish(frames.Seconds, static () => false) ?? throw new InvalidOperationException("The finish was not planned.");
+        while (frames.Seconds + 0.017 < first.JitterAt - BootShow.CoinStillSeconds)
+        {
+            NextSlot(frames);
+        }
+
+        var replanned = new List<FinishPlan>();
+        int presents = 0;
+        host.Window.DuringPresent = () =>
+        {
+            if (++presents == 2)
+            {
+                frames.WithdrawFinish().Should().BeTrue();
+                replanned.Add(frames.PlanFinish(frames.Seconds, static () => false) ?? throw new InvalidOperationException("The finish was not planned again."));
+            }
+        };
+        NextSlot(frames);
+        NextSlot(frames);
+        FinishPlan next = replanned.Should().ContainSingle("the plan was withdrawn and made again while the frame was presented").Subject;
+
+        frames.FinalAnimation(first).TurnShown.Should().BeFalse("its plan was withdrawn");
+        frames.FinalAnimation(next).TurnShown.Should().BeFalse("the frame on screen was laid out for the withdrawn plan");
+        frames.FinalAnimation(next with { JitterAt = first.JitterAt }).TurnShown.Should().BeFalse("a plan is known by its identity, not its jitter time");
+
+        host.Window.DuringPresent = null;
+        while (frames.Seconds < next.JitterAt - BootShow.CoinStillSeconds + 0.034)
+        {
+            NextSlot(frames);
+        }
+
+        frames.FinalAnimation(next).TurnShown.Should().BeTrue("a frame on screen laid out the second plan's turns done");
+        frames.FinalAnimation(first).TurnShown.Should().BeFalse();
     }
 
     [Fact]

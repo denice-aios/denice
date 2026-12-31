@@ -35,4 +35,12 @@ public interface IPulseClient
     /// <summary>Disconnects and releases a stream; its callbacks stop.</summary>
     /// <param name="stream">The stream.</param>
     void CloseStream(Handle stream);
+
+    /// <summary>
+    /// Gets the frames the server has accepted from a stream: each successful write into the server's buffer adds its frames.
+    /// A fill, or a write the server refused, adds nothing. Read from any thread.
+    /// </summary>
+    /// <param name="stream">The stream.</param>
+    /// <returns>The frames accepted since the stream was opened.</returns>
+    long AcceptedFrames(Handle stream);
 }

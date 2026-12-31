@@ -195,7 +195,7 @@ public sealed class StatusStepTests
 
         Observe(steps);
 
-        steps[IStatus.Parts.ToList().IndexOf(IStatus.WebEnginePage)].Proven.Should().BeTrue();
+        steps[StatusStep.Parts.ToList().IndexOf(IStatus.WebEnginePage)].Proven.Should().BeTrue();
     });
 
     [Fact]
@@ -214,7 +214,7 @@ public sealed class StatusStepTests
         AllUp(status, steps);
         _ = coordinator.BeginAttempt(CancellationToken.None);
         Observe(steps);
-        foreach (string part in IStatus.Parts)
+        foreach (string part in StatusStep.Parts)
         {
             status.Report(part, PartState.Down, "restarting for the new attempt");
         }
@@ -230,12 +230,12 @@ public sealed class StatusStepTests
     private static void Run(Action<IStatus, StartupCoordinator, StatusStep[]> test)
     {
         IStatus status = RecordingStatus.Create(new StatusLog());
-        StatusStep[] steps = [.. IStatus.Parts.Select(part => new StatusStep(part))];
+        StatusStep[] steps = [.. StatusStep.Parts.Select(part => new StatusStep(part))];
 
         // Registered, as production registers them, so each boundary's decision reads them.
         using TestLayer layer = TestLookup.Begin(Unfaked.Fail).Use(status).Use<TimeProvider>(new FakeTimeProvider())
             .Add<IStartupStep>(steps[0]).Add<IStartupStep>(steps[1]).Add<IStartupStep>(steps[2]);
-        var coordinator = StartupCoordinator.Create(Guid.Empty);
+        var coordinator = StartupCoordinator.Create(Guid.Empty, static _ => null);
         _ = coordinator.BeginAttempt(CancellationToken.None);
         test(status, coordinator, steps);
     }
@@ -254,7 +254,7 @@ public sealed class StatusStepTests
 
         using TestLayer layer = TestLookup.Begin(Unfaked.Fail).Use(status).Use<TimeProvider>(bound.Clock)
             .Add<IStartupStep>(steps[0]).Add<IStartupStep>(steps[1]).Add<IStartupStep>(steps[2]);
-        var coordinator = StartupCoordinator.Create(Guid.Empty);
+        var coordinator = StartupCoordinator.Create(Guid.Empty, static _ => null);
         bound.BegunAt = bound.Clock.GetTimestamp();
         _ = coordinator.BeginAttempt(CancellationToken.None);
         bound.Clock.Advance(TimeSpan.FromMilliseconds(1));
@@ -263,7 +263,7 @@ public sealed class StatusStepTests
 
     private static void AllUp(IStatus status, StatusStep[] steps)
     {
-        foreach (string part in IStatus.Parts)
+        foreach (string part in StatusStep.Parts)
         {
             status.Report(part, PartState.Up, "up");
         }

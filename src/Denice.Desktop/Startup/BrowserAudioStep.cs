@@ -3,6 +3,7 @@
 using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
+using Denice.Abstractions.Contracts;
 using Denice.Desktop.Audio;
 
 namespace Denice.Desktop.Startup;
@@ -15,6 +16,12 @@ namespace Denice.Desktop.Startup;
 /// </summary>
 internal sealed class BrowserAudioStep : IStartupStep
 {
+    /// <summary>The step's name.</summary>
+    internal const string StepName = "browser audio";
+
+    /// <summary>The status part this step is the start's one check of.</summary>
+    internal const string Part = IStatus.WebEngineAudio;
+
     private BrowserLeadIn? _lead;
 
     /// <summary>Initializes a new instance of the <see cref="BrowserAudioStep"/> class. Made only in the assembly's Register method.</summary>
@@ -23,13 +30,23 @@ internal sealed class BrowserAudioStep : IStartupStep
     }
 
     /// <inheritdoc />
-    public string Name => "browser audio";
+    public string Name => StepName;
+
+    /// <inheritdoc />
+    public Type? Source => null;
 
     /// <inheritdoc />
     public string Proof =>
         Volatile.Read(ref _lead) is { Status: BrowserLeadIn.LeadStatus.Proven } lead
             ? string.Create(CultureInfo.InvariantCulture, $"lead stream {lead.FirstStream} heard from frame {lead.HeardFrom}, {lead.Received} frames")
             : "unproven";
+
+    /// <summary>
+    /// Gets the fixed descriptions of a loss this step's evidence may report, the lead's and the page's, which the
+    /// registration's permission to start degraded declares.
+    /// </summary>
+    internal static IReadOnlyList<string> LossDescriptions { get; } =
+        [BrowserLeadIn.ArrivedEarly, BrowserLeadIn.Misplaced, BrowserLeadIn.Late, BrowserLeadIn.StreamEnded, BrowserLeadIn.Different, PageLeadIn.NotPrepared, PageLeadIn.NotStarted];
 
     /// <inheritdoc />
     public Task StartAsync(IStartupEvidence evidence, CancellationToken stop)

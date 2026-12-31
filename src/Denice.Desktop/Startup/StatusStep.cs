@@ -44,21 +44,21 @@ internal sealed class StatusStep : IStartupStep
     /// Initializes a new instance of the <see cref="StatusStep"/> class, unbound: its Up alone proves it. Made only in the
     /// assembly's Register method.
     /// </summary>
-    /// <param name="part">The status part, one of <see cref="IStatus.Parts"/>.</param>
+    /// <param name="part">The status part, one of <see cref="Parts"/>.</param>
     internal StatusStep(string part)
         : this(part, source: null)
     {
     }
 
     /// <summary>Initializes a new instance of the <see cref="StatusStep"/> class. Made only in the assembly's Register method.</summary>
-    /// <param name="part">The status part, one of <see cref="IStatus.Parts"/>.</param>
+    /// <param name="part">The status part, one of <see cref="Parts"/>.</param>
     /// <param name="source">The source whose evidence the step's proof is bound to; null for none.</param>
     internal StatusStep(string part, IStatusEvidence? source)
     {
         _source = source;
-        if (!IStatus.Parts.Contains(part, StringComparer.Ordinal))
+        if (!Parts.Contains(part, StringComparer.Ordinal))
         {
-            throw new ArgumentException($"'{part}' is not a status part.", nameof(part));
+            throw new ArgumentException($"'{part}' is not a status part a status step checks.", nameof(part));
         }
 
         _part = part;
@@ -66,6 +66,9 @@ internal sealed class StatusStep : IStartupStep
 
     /// <inheritdoc />
     public string Name => _part;
+
+    /// <inheritdoc />
+    public Type? Source => _source?.GetType();
 
     /// <inheritdoc />
     public string Proof
@@ -81,6 +84,12 @@ internal sealed class StatusStep : IStartupStep
             return _proofTaken ? _source.Describe(_proof) : "unproven";
         }
     }
+
+    /// <summary>
+    /// Gets the status parts a status step checks at the start: every part but the two audio parts, whose one check each is
+    /// their own step (<see cref="BrowserAudioStep"/> for Web Audio, <see cref="MixerOutputStep"/> for Denice Audio).
+    /// </summary>
+    internal static IReadOnlyList<string> Parts { get; } = [.. IStatus.Parts.Except([BrowserAudioStep.Part, MixerOutputStep.Part], StringComparer.Ordinal)];
 
     /// <summary>Gets a value indicating whether the step is proven for the current attempt.</summary>
     internal bool Proven => _proven;
