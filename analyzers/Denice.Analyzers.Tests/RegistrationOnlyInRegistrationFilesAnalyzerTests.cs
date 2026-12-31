@@ -59,6 +59,10 @@ public class RegistrationOnlyInRegistrationFilesAnalyzerTests
             locatedImplementations: []
         """;
 
+    private const string DesktopAssembly = "Denice.Desktop";
+
+    private const string StartRegistrationPath = "src/Denice.Desktop/Startup/Registration.cs";
+
     // Denice.Engine's real classified contracts, in the shapes of the real types: IRunClock and RunClock and PartStatus are
     // support services, IApplicationHost the web server binding's provider.
     private const string EngineTypes = """
@@ -195,8 +199,8 @@ public class RegistrationOnlyInRegistrationFilesAnalyzerTests
 
     [Theory]
     [InlineData("r.Shared<App.RunClock>(_ => new App.RunClock());", "Denice.Engine", "App.RunClock")]
-    [InlineData("r.Each<Denice.Engine.PartStatus>(_ => new Denice.Engine.PartStatus());", "Denice.Desktop", "Denice.Engine.PartStatus")]
-    [InlineData("r.Add<Denice.Engine.IApplicationHost>(new Denice.Engine.ApplicationHost());", "Denice.Desktop", "Denice.Engine.IApplicationHost")]
+    [InlineData("r.Each<Denice.Engine.PartStatus>(_ => new Denice.Engine.PartStatus());", DesktopAssembly, "Denice.Engine.PartStatus")]
+    [InlineData("r.Add<Denice.Engine.IApplicationHost>(new Denice.Engine.ApplicationHost());", DesktopAssembly, "Denice.Engine.IApplicationHost")]
     public async Task AClassifiedNameInAnotherNamespaceOrAnotherAssembly_IsReported(string body, string assembly, string located)
     {
         // A classification is the exact assembly and contract: the same simple name elsewhere, or the same contract
@@ -210,7 +214,7 @@ public class RegistrationOnlyInRegistrationFilesAnalyzerTests
     [Fact]
     public async Task TheStartsRegistration_WithItsFiveBindingsAndItsPermission_IsNotReported()
     {
-        Assert.Empty(await RunAsync(StartRegistration, "src/Denice.Desktop/Startup/Registration.cs", "Denice.Desktop", StartTypes));
+        Assert.Empty(await RunAsync(StartRegistration, StartRegistrationPath, DesktopAssembly, StartTypes));
     }
 
     [Theory]
@@ -219,7 +223,7 @@ public class RegistrationOnlyInRegistrationFilesAnalyzerTests
     [InlineData("r.Each<Denice.Desktop.Startup.IStartupStep>(l => l.Get<Denice.Desktop.Startup.IStartupStep>());")]
     public async Task AStepOfNoBinding_IsReported(string body)
     {
-        Diagnostic diagnostic = Assert.Single(await RunAsync(body, "src/Denice.Desktop/Startup/Registration.cs", "Denice.Desktop", StartTypes));
+        Diagnostic diagnostic = Assert.Single(await RunAsync(body, StartRegistrationPath, DesktopAssembly, StartTypes));
 
         diagnostic.AssertReported(RegistrationOnlyInRegistrationFilesAnalyzer.DiagnosticId);
         Assert.Contains("which is the step of none of the five required startup proof bindings", diagnostic.Message(), StringComparison.Ordinal);
@@ -231,7 +235,7 @@ public class RegistrationOnlyInRegistrationFilesAnalyzerTests
     public async Task APermissionForAnyStepButBrowserAudio_IsReported(string step)
     {
         string body = $"r.Add(new Denice.Desktop.Startup.StartupCoordinator.DegradedPermission(typeof({step}), new string[0]));";
-        Diagnostic diagnostic = Assert.Single(await RunAsync(body, "src/Denice.Desktop/Startup/Registration.cs", "Denice.Desktop", StartTypes));
+        Diagnostic diagnostic = Assert.Single(await RunAsync(body, StartRegistrationPath, DesktopAssembly, StartTypes));
 
         diagnostic.AssertReported(RegistrationOnlyInRegistrationFilesAnalyzer.DiagnosticId);
         Assert.Contains($"the permission names {step}; only Denice.Desktop.Startup.BrowserAudioStep may start degraded", diagnostic.Message(), StringComparison.Ordinal);
@@ -242,7 +246,7 @@ public class RegistrationOnlyInRegistrationFilesAnalyzerTests
     {
         const string body = "Denice.Desktop.Startup.IStatusEvidence source = new Denice.Desktop.Startup.ExtraEvidence(); "
             + "r.Add<Denice.Desktop.Startup.IStartupStep>(new Denice.Desktop.Startup.StatusStep(\"webengine.graphics\", source));";
-        Diagnostic diagnostic = Assert.Single(await RunAsync(body, "src/Denice.Desktop/Startup/Registration.cs", "Denice.Desktop", StartTypes));
+        Diagnostic diagnostic = Assert.Single(await RunAsync(body, StartRegistrationPath, DesktopAssembly, StartTypes));
 
         diagnostic.AssertReported(RegistrationOnlyInRegistrationFilesAnalyzer.DiagnosticId);
         Assert.Contains("'Denice.Desktop.Startup.ExtraEvidence' in Denice.Desktop is not classified: it is status evidence bound to none", diagnostic.Message(), StringComparison.Ordinal);
