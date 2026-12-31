@@ -320,6 +320,8 @@ public class DesktopRunOneDoorAnalyzerTests
     [InlineData("_ = frames.WithdrawFinish();", "DesktopFrames.WithdrawFinish")]
     [InlineData("_ = frames.FinalAnimation(new object());", "DesktopFrames.FinalAnimation")]
     [InlineData("mixer.BeginWarmUp(null!);", "MixerCore.BeginWarmUp")]
+    [InlineData("_ = Denice.Desktop.Audio.HostSound.Inviting;", "HostSound.Inviting")]
+    [InlineData("_ = sound.FromCue();", "HostSound.FromCue")]
     public async Task TheStartsTransition_FromAnyOtherCaller_IsReported(string use, string member)
     {
         Diagnostic diagnostic = Assert.Single(await RunStartupAsync(mixInto: string.Empty, bypass: use));
@@ -346,16 +348,6 @@ public class DesktopRunOneDoorAnalyzerTests
     public async Task TheCommit_FromALambdaOrLocalFunctionInMixInto_IsReported(string use)
     {
         Assert.Single(await RunStartupAsync(mixInto: use, bypass: string.Empty)).AssertReported(StartupTransitionId);
-    }
-
-    [Theory]
-    [InlineData("_ = Denice.Desktop.Audio.HostSound.Inviting;", "HostSound.Inviting")]
-    [InlineData("_ = sound.FromCue();", "HostSound.FromCue")]
-    public async Task TheStartsSound_FromAnyOtherReader_IsReported(string use, string member)
-    {
-        Diagnostic diagnostic = Assert.Single(await RunStartupAsync(mixInto: string.Empty, bypass: use));
-        diagnostic.AssertReported(StartupTransitionId);
-        Assert.Contains("'" + member + "' is outside its site", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), System.StringComparison.Ordinal);
     }
 
     [Fact]
