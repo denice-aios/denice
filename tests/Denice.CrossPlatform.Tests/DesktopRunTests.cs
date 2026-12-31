@@ -44,7 +44,16 @@ public sealed class DesktopRunTests : IDisposable
     // the show's latest jitter for a start proven at once.
     private const double LossAt = 3.0;
     private const double TheShowsLatestJitter = 7.0;
+
+    // The late turn measured on an Intel machine: the last frame drawn 385 ms before the hit's scheduled frame, and the next
+    // after a 689 ms gap.
+    private const long LateTurnLastFrameBeforeHitMs = 385;
+    private const long LateTurnGapMs = 689;
     private static readonly Uri StartupPage = new("data:text/html,startup");
+
+    // The deadline injected for the frozen turn in place of production's 45 seconds: after the hit's scheduled frame, before
+    // the window closes.
+    private static readonly TimeSpan FrozenTurnDeadline = TimeSpan.FromSeconds(6);
     private readonly PacingClock _clock = new();
     private readonly IApplicationSession _session = FixedApplicationSession.Create(StartupPage);
     private readonly List<string> _startupLines = [];
@@ -679,7 +688,7 @@ public sealed class DesktopRunTests : IDisposable
         // the committed boundary's moment (ReportOnline).
         long commandedMs = OwnerMilliseconds(command);
         long lostMs = OwnerMilliseconds(loss);
-        long hitMs = ServiceLookup.Get<IRunClock>().MillisecondsAt(FrameClock.Timestamp(MixerClock.Nanoseconds(PlannedHitFrame(host))));
+        long hitMs = RunMillisecondsAtFrame(PlannedHitFrame(host));
         _output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"run clock: lead commanded at {commandedMs} ms, attempt lost at {lostMs} ms, hit planned at {hitMs} ms"));
         lostMs.Should().BeGreaterThan(commandedMs, "the lead fails after it was commanded");
         lostMs.Should().BeLessThan(hitMs, "the attempt is lost strictly before the hit's planned sample");
@@ -760,7 +769,12 @@ public sealed class DesktopRunTests : IDisposable
     [Fact]
     public void FramesStalledFromTheFinishsPlanThroughTheHitsCycle_RefuseTheBoundary_NamingTheFinalAnimation_AndTheStartStaysOffline()
     {
+        // The frames never draw again after the finish is planned: the hit waits, silent, for a frame of the finished turn
+        // that never comes, through a deadline injected for the test in place of production's 45 seconds.
+        int diagnosticsStarts = 0;
+        _timeline = new StartupTimeline(_zero, _startupLines.Add, () => { }, () => diagnosticsStarts++);
         using var host = FakeDesktopHost.Begin(_clock);
+        host.StartupLimit = FrozenTurnDeadline;
         host.Script.Ready = true;
         FakeDesktopHost.ReportPartsUp();
         host.Window.OnPump = _ =>
@@ -780,6 +794,80 @@ public sealed class DesktopRunTests : IDisposable
         end.Should().Contain(" step=\"the final animation\" lead=Proven ");
         owner.Should().NotContain(line => line.StartsWith("startup owner online ", StringComparison.Ordinal));
         _startupLines.Should().NotContain(line => line.StartsWith("startup event=ready", StringComparison.Ordinal) || line.StartsWith("startup event=thump", StringComparison.Ordinal));
+        diagnosticsStarts.Should().Be(0, "the diagnostics run starts only from the thump");
+
+        // The hit was scheduled inside the deadline, the attempt ended after it, and nothing of the hit was ever heard.
+        long scheduled = PlannedHitFrame(host);
+        long scheduledMs = RunMillisecondsAtFrame(scheduled);
+        scheduledMs.Should().BeLessThan((long)FrozenTurnDeadline.TotalMilliseconds, "the scheduled hit lies inside the deadline, so the wait for the turn is what the deadline ends");
+        OwnerMilliseconds(end).Should().BeGreaterThanOrEqualTo(scheduledMs, "the hit waits for the finished turn past its scheduled frame rather than refusing there");
+        Silent(host.MixedOver(scheduled, (int)(host.RenderedThrough - scheduled)), "no frame of the hit is heard while the turn is never shown");
+    }
+
+    // A late turn, as measured on an Intel machine: the last frame was drawn 385 ms before the hit's scheduled frame, and the
+    // next 689 ms later, 304 ms after it, with the lead Proven throughout. The hit waits, silent, through the gap; it is
+    // released by the existing commit, in the later mixer cycle after a frame of the finished turn is shown: one attempt, one
+    // THUMP, one Online and one diagnostics run at the actual transition, the whole hit once, and no retry.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ATurnShownLateAfterTheHitsScheduledFrame_ReleasesTheWholeHitOnceAtTheLaterCycle_SilentUntilThen(bool reducedMotion)
+    {
+        int diagnosticsStarts = 0;
+        long callbackMs = -1;
+        _timeline = new StartupTimeline(_zero, _startupLines.Add, () => { }, () =>
+        {
+            diagnosticsStarts++;
+            callbackMs = RunMilliseconds();
+        });
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.Motion.On = reducedMotion;
+        host.Script.Ready = true;
+        FakeDesktopHost.ReportPartsUp();
+        long? scheduledMs = null;
+        host.Window.OnPump = _ =>
+        {
+            Frames(host).OnAcceleratedFrame(new FakeFrame(PageTexture), CefColorType.Bgra8888, 1024, 768, 0, 0, 0, 0, popup: false);
+            if (scheduledMs is null && OwnerLines(host).Any(line => line.Contains("lead state=commanded", StringComparison.Ordinal)))
+            {
+                scheduledMs = RunMillisecondsAtFrame(PlannedHitFrame(host));
+            }
+
+            long now = RunMilliseconds();
+            host.FrameRunner.Held = scheduledMs is { } hit && now >= hit - LateTurnLastFrameBeforeHitMs && now < hit - LateTurnLastFrameBeforeHitMs + LateTurnGapMs;
+        };
+        CloseWindowAfter(host, TimeSpan.FromSeconds(9));
+
+        _ = Run(host, recordingPath: null);
+
+        string[] owner = OwnerLines(host);
+        long scheduled = PlannedHitFrame(host);
+        long resumedMs = RunMillisecondsAtFrame(scheduled) - LateTurnLastFrameBeforeHitMs + LateTurnGapMs;
+        string online = owner.Should().ContainSingle(line => line.StartsWith("startup owner online ", StringComparison.Ordinal), "the start goes online once").Subject;
+        online.Should().StartWith("startup owner online attempt=1 ", "the late turn is waited for in the same attempt, never retried");
+        online.Should().Contain(" animation-turn-shown=true ", "the commit came once a frame of the finished turn was on screen");
+        owner.Should().NotContain(line => line.Contains(" cause=", StringComparison.Ordinal), "the late turn ends no attempt");
+        host.LeadPage.Executions.Should().NotBeEmpty().And.OnlyContain(execution => execution == host.LeadPage.Executions[0], "the one attempt keeps its page execution");
+
+        // The actual release, read from the commit: after the scheduled frame, and no earlier than the frames resumed.
+        long released = (long)OwnerNumber(online, "boundary-frame");
+        long transition = (long)OwnerNumber(online, "transition-ms");
+        released.Should().BeGreaterThan(scheduled, "the hit is released in a later mixer cycle than its scheduled one");
+        transition.Should().BeGreaterThanOrEqualTo(resumedMs, "the transition is the hit's actual moment, after a frame of the finished turn could reach the screen");
+        _startupLines.Should().ContainSingle(line => line.StartsWith("startup event=ready ", StringComparison.Ordinal)).Which.Should().Be($"startup event=ready ms={transition}");
+        _startupLines.Should().ContainSingle(line => line.StartsWith("startup event=thump ", StringComparison.Ordinal)).Which.Should().Be($"startup event=thump ms={transition}");
+        OwnerMilliseconds(online).Should().BeGreaterThanOrEqualTo(transition, "the start is announced Online no earlier than its transition");
+        diagnosticsStarts.Should().Be(1, "one diagnostics run, from the one THUMP");
+        callbackMs.Should().BeGreaterThanOrEqualTo(transition, "the diagnostics start at the THUMP, never before it");
+
+        // Silent from the scheduled frame to the release, the whole hit from the release, and nothing of it again after.
+        Silent(host.MixedOver(scheduled, (int)(released - scheduled)), "the hit is silent until it is released");
+        WholeHit(HitSpan(host, released));
+        long after = released + HostSound.Inviting.Frames - HostSound.Inviting.CueFrame;
+        if (host.RenderedThrough > after)
+        {
+            Silent(host.MixedOver(after, (int)(host.RenderedThrough - after)), "the hit plays once");
+        }
     }
 
     [Fact]
@@ -2205,6 +2293,17 @@ public sealed class DesktopRunTests : IDisposable
     }
 
     private static long RunMilliseconds() => ServiceLookup.Get<IRunClock>().Milliseconds;
+
+    // A frame of the mixer's sequence as a moment on the run's clock, as StartupOwner logs a handoff's moment.
+    private static long RunMillisecondsAtFrame(long frame) =>
+        ServiceLookup.Get<IRunClock>().MillisecondsAt(FrameClock.Timestamp(MixerClock.Nanoseconds(frame)));
+
+    // Both channels of a span hold only silence.
+    private static void Silent(FakeDesktopHost.MixedSpan span, string because)
+    {
+        span.Left.AsSpan().IndexOfAnyExcept(0f).Should().Be(-1, because);
+        span.Right.AsSpan().IndexOfAnyExcept(0f).Should().Be(-1, because);
+    }
 
     // The positive control for a withheld hit's check: the span holds the whole hit, in both channels, from its first frame.
     private static void WholeHit(FakeDesktopHost.MixedSpan hit)

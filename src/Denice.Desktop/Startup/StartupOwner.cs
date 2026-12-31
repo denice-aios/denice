@@ -126,7 +126,7 @@ internal sealed class StartupOwner : IDisposable
         // a later attempt's is its own (the page refuses a released execution for good).
         Guid run = ServiceLookup.Get<IRandomGenerator>().NewGuid();
         _pageExecution = run;
-        _coordinator = StartupCoordinator.Create(run, Missing);
+        _coordinator = StartupCoordinator.Create(run, Missing, Announce);
     }
 
     /// <summary>Gets a value indicating whether the start's transition is committed: the hit's cycle decided it, published or not.</summary>
@@ -308,6 +308,13 @@ internal sealed class StartupOwner : IDisposable
             return true;
         }
 
+        // A late turn: the scheduled cycle came with every result proven but the turn not yet on screen, so the boundary
+        // waits, the hit held, and the logo holds its finished pose until a later cycle decides it.
+        if (boundary.WaitingForTurn)
+        {
+            return null;
+        }
+
         return ServiceLookup.Get<TimeProvider>().GetTimestamp() < boundary.CommitBefore ? null : false;
     }
 
@@ -417,7 +424,7 @@ internal sealed class StartupOwner : IDisposable
         if (!_published && Reached(winner.TransitionNanoseconds))
         {
             Report(waitingFor: null);
-            if (_coordinator.Publish(Announce))
+            if (_coordinator.Publish())
             {
                 _published = true;
                 ReportOnline(winner);
@@ -485,11 +492,12 @@ internal sealed class StartupOwner : IDisposable
         ReportLead();
     }
 
-    // The committed transition, once: the attempt, the boundary's scheduled sample the hit's cycle decided, as a frame of the
-    // mixer's sequence and in host nanoseconds, the event's transition on the run's clock, and the lead's evidence as it stood.
+    // The committed transition, once: the attempt, the hit's first frame as it was released (the boundary's scheduled sample,
+    // or after a late turn the first frame of the cycle that committed it), as a frame of the mixer's sequence and in host
+    // nanoseconds, the event's transition on the run's clock, and the lead's evidence as it stood.
     private void ReportOnline(StartupCoordinator.Boundary boundary)
     {
-        long at = boundary.AtNanoseconds;
+        long at = boundary.ReleaseNanoseconds;
         OnlineEvent online = _coordinator.Online ?? throw new InvalidOperationException("The start is online with no published event.");
         string evidence = string.Join("; ", online.Steps.Zip(online.Evidence, static (step, proof) => $"{step}: {proof}"));
         long transition = ServiceLookup.Get<IRunClock>().MillisecondsAt(FrameClock.Timestamp(online.AtNanoseconds));
@@ -721,7 +729,7 @@ internal sealed class StartupOwner : IDisposable
     {
         // A loss or a decided boundary already ends the attempt with its own cause.
         if (_timedOut || _coordinator.IsCommitted || (_coordinator.IsLost && !_audioGivenUp) || _boundary is { IsRefused: true }
-            || (_deadlinePlan && _boundary is { IsRefused: false })
+            || (_deadlinePlan && _boundary is { IsRefused: false }) || _boundary is { WaitingForTurn: true }
             || ServiceLookup.Get<TimeProvider>().GetTimestamp() < _deadlineAt)
         {
             return;
@@ -738,16 +746,21 @@ internal sealed class StartupOwner : IDisposable
     // the loss's; a commit that won first keeps the start online.
     private void Watch()
     {
+        // A boundary waiting for its late turn is decided by the cycles that keep coming, at the latest at its turn limit; the
+        // same cutoff after that limit names an output that stopped supplying them, so the wait never outlasts it.
+        bool waiting = _boundary is { WaitingForTurn: true };
         if (_stalled || _cancelled || _boundary is not { IsCommitted: false } boundary || _coordinator.IsCommitted
             || (boundary.IsRefused && !boundary.Expired)
-            || ServiceLookup.Get<TimeProvider>().GetTimestamp() < boundary.CommitBefore)
+            || ServiceLookup.Get<TimeProvider>().GetTimestamp() < (waiting ? CommitBefore(boundary.TurnBefore) : boundary.CommitBefore))
         {
             return;
         }
 
         // A callback whose compare-exchange came first committed the start: it is online, nothing is cancelled and no stall
         // is named. Once the loss is in the state word, no commit can follow it.
-        _coordinator.EvidenceOf(MixerOutputStep.StepName)?.ReportLost("Denice Audio did not supply the final output cycle within 200 ms of its scheduled handoff");
+        _coordinator.EvidenceOf(MixerOutputStep.StepName)?.ReportLost(waiting
+            ? "Denice Audio did not supply an output cycle within 200 ms of the late turn's limit"
+            : "Denice Audio did not supply the final output cycle within 200 ms of its scheduled handoff");
         if (!_coordinator.IsCommitted)
         {
             _attempt.Cancel();
@@ -910,7 +923,7 @@ internal sealed class StartupOwner : IDisposable
         // The boundary is the hit's own first frame, from the same frame the hit is placed at, so the cycle that holds the
         // hit always holds the boundary.
         long at = MixerClock.Nanoseconds(heardFrom + sound.CueFrame);
-        boundary = _coordinator.ArmBoundary(at, frames.FinalAnimation(planned), CommitBefore(FrameClock.Timestamp(at)));
+        boundary = _coordinator.ArmBoundary(at, frames.FinalAnimation(planned), CommitBefore(FrameClock.Timestamp(at)), _deadlineAt);
         _leadIn = new BrowserLeadIn(sound.LeadLeft, sound.LeadRight, heardFrom, LeadArrivalBoundFrames, _eligibleFrom, evidence);
         Audio()!.Planned(_leadIn);
         mixer.BeginWarmUp(_leadIn, new CueHit(sound.FromCue(), heardFrom + sound.CueFrame, boundary));

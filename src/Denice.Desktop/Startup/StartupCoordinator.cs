@@ -51,6 +51,7 @@ internal sealed class StartupCoordinator : IStartupState
     private readonly List<Action<long>> _followers = [];
     private readonly object _key = new();
     private readonly Guid _run;
+    private readonly Action<OnlineEvent>? _announce;
     private OnlineEvent? _published;
 
     private Evidence[] _handles = [];
@@ -59,9 +60,10 @@ internal sealed class StartupCoordinator : IStartupState
     private Boundary? _previous;
     private long _onlineAt;
 
-    private StartupCoordinator(IStartupStep[] steps, long degradable, Guid run)
+    private StartupCoordinator(IStartupStep[] steps, long degradable, Guid run, Action<OnlineEvent>? announce)
     {
         _run = run;
+        _announce = announce;
         _degradable = degradable;
         _names = Array.ConvertAll(steps, step => step.Name);
         _types = Array.ConvertAll(steps, step => step.GetType());
@@ -152,9 +154,13 @@ internal sealed class StartupCoordinator : IStartupState
     /// Gives the name of a step its maker needs that the steps lack, or <see langword="null"/>: checked once, on the plan as
     /// it is made; every attempt then starts exactly the plan's steps, by name and by type.
     /// </param>
+    /// <param name="announce">
+    /// Told the event once, as <see cref="Publish"/> makes it and before any observer: the event's task and the followers are
+    /// told after it. Bound here, once, and held by the coordinator alone.
+    /// </param>
     /// <returns>The coordinator, before its first attempt.</returns>
     /// <exception cref="InvalidOperationException">The registered steps are none, too many, register a step twice or under an empty name, or lack one its maker needs.</exception>
-    internal static StartupCoordinator Create(Guid run, Func<IReadOnlyList<IStartupStep>, string?> missing)
+    internal static StartupCoordinator Create(Guid run, Func<IReadOnlyList<IStartupStep>, string?> missing, Action<OnlineEvent>? announce = null)
     {
         ArgumentNullException.ThrowIfNull(missing);
         IStartupStep[] steps = Validated(ServiceLookup.All<IStartupStep>());
@@ -163,7 +169,7 @@ internal sealed class StartupCoordinator : IStartupState
             throw new InvalidOperationException($"The start's plan lacks {lacking}: the start could never prove it, so it stays closed.");
         }
 
-        return new(steps, Degradable(steps), run);
+        return new(steps, Degradable(steps), run, announce);
     }
 
     /// <summary>Whether a step has lost its result in a word of the coordinator's state.</summary>
@@ -299,9 +305,13 @@ internal sealed class StartupCoordinator : IStartupState
     /// The lookup's clock's timestamp from which the boundary can no longer commit, read in the cycle that decides it:
     /// Denice Audio's cycle that came too late; <see cref="long.MaxValue"/> for none.
     /// </param>
+    /// <param name="turnBefore">
+    /// The lookup's clock's timestamp until which a decision that lacks only the final animation's turn on screen waits for
+    /// it, the hit held, instead of refusing; <see cref="long.MaxValue"/> for no wait.
+    /// </param>
     /// <returns>The boundary, the one thing that can commit the transition.</returns>
     /// <exception cref="InvalidOperationException">No attempt has begun, the transition is committed, or boundaries have run out.</exception>
-    internal Boundary ArmBoundary(long atNanoseconds, IFinalAnimation animation, long commitBefore = long.MaxValue) => Arm(atNanoseconds, animation, degraded: false, commitBefore);
+    internal Boundary ArmBoundary(long atNanoseconds, IFinalAnimation animation, long commitBefore = long.MaxValue, long turnBefore = long.MaxValue) => Arm(atNanoseconds, animation, degraded: false, commitBefore, turnBefore);
 
     /// <summary>
     /// Arms the final boundary for the current attempt as <see cref="ArmBoundary"/> does, but one that commits with every
@@ -326,7 +336,7 @@ internal sealed class StartupCoordinator : IStartupState
             throw new InvalidOperationException("No step of the start's plan is permitted to start degraded, so no boundary may commit without one.");
         }
 
-        return Arm(atNanoseconds, animation, degraded: true, commitBefore);
+        return Arm(atNanoseconds, animation, degraded: true, commitBefore, long.MaxValue);
     }
 
     /// <summary>
@@ -384,13 +394,11 @@ internal sealed class StartupCoordinator : IStartupState
 
     /// <summary>
     /// Publishes the committed transition to its observers, off the audio thread; nothing before the commit, and the same
-    /// event every time after it.
+    /// event every time after it. Its one time is the committed winner's; the announcement bound at construction is told the
+    /// event first, as it is made.
     /// </summary>
-    /// <param name="announce">
-    /// Told the event once, as it is made and before any observer: the event's task and the followers are told after it.
-    /// </param>
     /// <returns><see langword="true"/> when the transition has been committed and its event is published.</returns>
-    internal bool Publish(Action<OnlineEvent>? announce = null)
+    internal bool Publish()
     {
         long state = Volatile.Read(ref _state);
         if ((state & CommittedBit) == 0)
@@ -419,7 +427,7 @@ internal sealed class StartupCoordinator : IStartupState
                 string[] degraded = [.. places.Select(index => _names[index])];
                 string?[] causes = [.. places.Select(index => Lost(state, index))];
                 _published = new OnlineEvent(_run, winner.Attempt, at, Array.AsReadOnly(_names), Array.AsReadOnly(evidence), Array.AsReadOnly(degraded), Array.AsReadOnly(causes));
-                announce?.Invoke(_published.Value);
+                _announce?.Invoke(_published.Value);
                 _ = _online.TrySetResult(_published.Value);
             }
         }
@@ -553,7 +561,7 @@ internal sealed class StartupCoordinator : IStartupState
     // The reason of a step's loss as it was reported, when the state holds it lost.
     private string? Lost(long state, int index) => (state & (1L << (LostShift + index))) != 0 ? Volatile.Read(ref _lost[index]) : null;
 
-    private Boundary Arm(long atNanoseconds, IFinalAnimation animation, bool degraded, long commitBefore)
+    private Boundary Arm(long atNanoseconds, IFinalAnimation animation, bool degraded, long commitBefore, long turnBefore)
     {
         ArgumentNullException.ThrowIfNull(animation);
         lock (_gate)
@@ -573,7 +581,7 @@ internal sealed class StartupCoordinator : IStartupState
             // The new boundary is assigned only once the word holds its sequence: no commit can name it before it is
             // returned, and a commit that names the one it replaces wins only before that change.
             Change(sequence, static (sequence, state) => (state & ~(FieldMask << BoundaryShift)) | (sequence << BoundaryShift));
-            var boundary = new Boundary(this, _key, AttemptOf(state), sequence, atNanoseconds, animation, degraded, commitBefore);
+            var boundary = new Boundary(this, _key, AttemptOf(state), sequence, atNanoseconds, animation, degraded, commitBefore, turnBefore);
             _previous = _armed;
             _armed = boundary;
             return boundary;
@@ -727,6 +735,12 @@ internal sealed class StartupCoordinator : IStartupState
         private long _decidedState;
         private long _decidedAt = long.MinValue;
 
+        // A decision that lacked only the final animation's turn on screen: the hit is held until a later cycle decides it
+        // (TryCommit), and a commit there releases the hit at that cycle's first frame (_releasedAt).
+        private int _waiting;
+        private bool _late;
+        private long _releasedAt;
+
         /// <summary>
         /// Initializes a new instance of the <see cref="Boundary"/> class. Made only by <see cref="ArmBoundary"/>, which alone
         /// holds the coordinator's key: any other construction is refused.
@@ -739,8 +753,9 @@ internal sealed class StartupCoordinator : IStartupState
         /// <param name="animation">The final animation its decision requires on screen.</param>
         /// <param name="degraded">Whether it commits with a step permitted to start degraded unproven or lost.</param>
         /// <param name="commitBefore">The lookup's clock's timestamp from which it can no longer commit; <see cref="long.MaxValue"/> for none.</param>
+        /// <param name="turnBefore">The lookup's clock's timestamp until which a decision lacking only the turn waits for it; <see cref="long.MaxValue"/> for no wait.</param>
         /// <exception cref="InvalidOperationException">The key is not the coordinator's.</exception>
-        internal Boundary(StartupCoordinator owner, object key, int attempt, long sequence, long atNanoseconds, IFinalAnimation animation, bool degraded, long commitBefore = long.MaxValue)
+        internal Boundary(StartupCoordinator owner, object key, int attempt, long sequence, long atNanoseconds, IFinalAnimation animation, bool degraded, long commitBefore = long.MaxValue, long turnBefore = long.MaxValue)
         {
             ArgumentNullException.ThrowIfNull(owner);
             if (!ReferenceEquals(key, owner._key))
@@ -755,6 +770,7 @@ internal sealed class StartupCoordinator : IStartupState
             AtNanoseconds = atNanoseconds;
             Degraded = degraded;
             CommitBefore = commitBefore;
+            TurnBefore = degraded ? long.MaxValue : turnBefore;
         }
 
         /// <summary>Gets the attempt the boundary belongs to.</summary>
@@ -768,6 +784,27 @@ internal sealed class StartupCoordinator : IStartupState
 
         /// <summary>Gets the lookup's clock's timestamp from which it can no longer commit; <see cref="long.MaxValue"/> for none.</summary>
         internal long CommitBefore { get; }
+
+        /// <summary>
+        /// Gets the lookup's clock's timestamp until which a decision that lacks only the final animation's turn on screen waits
+        /// for it; <see cref="long.MaxValue"/> for no wait. A degraded boundary never waits.
+        /// </summary>
+        internal long TurnBefore { get; }
+
+        /// <summary>
+        /// Gets a value indicating whether the boundary's scheduled cycle found every result proven but the final animation's
+        /// turn not yet on screen, and the boundary is still undecided: its hit is held, silent, until a later cycle decides it.
+        /// </summary>
+        internal bool WaitingForTurn => Volatile.Read(ref _waiting) != 0 && Volatile.Read(ref _outcome) == 0;
+
+        /// <summary>
+        /// Gets the hit's first frame as it was released, in host nanoseconds of the mixer's cycles: the scheduled sample
+        /// (<see cref="AtNanoseconds"/>), or for a late turn the first frame of the cycle that committed it.
+        /// </summary>
+        internal long ReleaseNanoseconds => Volatile.Read(ref _outcome) == Committed && _late ? _releasedAt : AtNanoseconds;
+
+        /// <summary>Gets a value indicating whether it committed in a later cycle, once a late turn was on screen.</summary>
+        internal bool CommittedLate => Volatile.Read(ref _outcome) == Committed && _late;
 
         /// <summary>Gets a value indicating whether it was refused because the cycle that decided it came at or after <see cref="CommitBefore"/>.</summary>
         internal bool Expired => Volatile.Read(ref _outcome) == Refused && _expired;
@@ -794,7 +831,7 @@ internal sealed class StartupCoordinator : IStartupState
         /// boundary armed with no commit limit is decided against no clock: its moment is its scheduled sample.
         /// </summary>
         internal long TransitionNanoseconds =>
-            Volatile.Read(ref _decidedAt) is var decided && decided != long.MinValue ? Math.Max(AtNanoseconds, FrameClock.Nanoseconds(decided)) : AtNanoseconds;
+            Volatile.Read(ref _decidedAt) is var decided && decided != long.MinValue ? Math.Max(ReleaseNanoseconds, FrameClock.Nanoseconds(decided)) : ReleaseNanoseconds;
 
         /// <summary>
         /// Gets a value indicating whether this boundary was decided and committed the start: the audio cycle that holds its hit
@@ -846,6 +883,11 @@ internal sealed class StartupCoordinator : IStartupState
         /// </returns>
         internal bool TryCommit(long cycleStartNanoseconds, long cycleEndNanoseconds)
         {
+            if (Volatile.Read(ref _waiting) != 0)
+            {
+                return Volatile.Read(ref _outcome) == 0 && CommitLate(cycleStartNanoseconds);
+            }
+
             if (cycleEndNanoseconds <= AtNanoseconds || Interlocked.CompareExchange(ref _decided, 1, 0) != 0)
             {
                 return false;
@@ -872,11 +914,9 @@ internal sealed class StartupCoordinator : IStartupState
                 // service already answered with no lock and nothing allocated, and the clock read is the same. The reading is
                 // the decision's moment too, written before the compare-exchange that makes a commit visible, so whoever sees
                 // the commit sees it.
-                if (CommitBefore != long.MaxValue)
+                if ((CommitBefore != long.MaxValue || TurnBefore != long.MaxValue) && WaitsForTurn(expected))
                 {
-                    long now = ServiceLookup.Get<TimeProvider>().GetTimestamp();
-                    _expired = now >= CommitBefore;
-                    Volatile.Write(ref _decidedAt, now);
+                    return false;
                 }
 
                 if (_animationRefused || _expired)
@@ -917,6 +957,72 @@ internal sealed class StartupCoordinator : IStartupState
                     check.CheckBeforeCommit();
                 }
             }
+        }
+
+        /// <summary>
+        /// Reads the clock for the scheduled cycle's decision: whether it came at or after the commit limit, and, when only the
+        /// final animation's turn is lacking, with every result proven, the cycle in time and a turn limit not yet passed,
+        /// starts the wait for the turn, the hit held, which a later cycle decides (CommitLate). Otherwise writes the
+        /// decision's moment when there is a commit limit.
+        /// </summary>
+        /// <param name="expected">The word an ordinary commit requires: every result proven, this attempt and boundary.</param>
+        /// <returns>Whether the decision now waits for the turn.</returns>
+        private bool WaitsForTurn(long expected)
+        {
+            long now = ServiceLookup.Get<TimeProvider>().GetTimestamp();
+            _expired = CommitBefore != long.MaxValue && now >= CommitBefore;
+            if (_animationRefused && !_expired && TurnBefore != long.MaxValue && now < TurnBefore && Volatile.Read(ref _owner._state) == expected)
+            {
+                Volatile.Write(ref _waiting, 1);
+                return true;
+            }
+
+            if (CommitBefore != long.MaxValue)
+            {
+                Volatile.Write(ref _decidedAt, now);
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Decides a boundary waiting for its late turn, in each cycle after its scheduled one, with the same checks: once the
+        /// turn is on screen it commits, the hit released at this cycle's first frame; a result lost meanwhile refuses it, as
+        /// does the turn limit passing with the turn still not shown; otherwise it waits on, nothing played. Allocation-free.
+        /// </summary>
+        /// <param name="cycleStartNanoseconds">The cycle's first frame, in host nanoseconds of the mixer's cycles.</param>
+        /// <returns>Whether this call committed the transition.</returns>
+        private bool CommitLate(long cycleStartNanoseconds)
+        {
+            CheckBeforeCommit();
+            bool shown = _animation.TurnShown;
+            long expected = _owner._all | ((long)Attempt << AttemptShift) | (Sequence << BoundaryShift);
+            long now = ServiceLookup.Get<TimeProvider>().GetTimestamp();
+            long seen = Volatile.Read(ref _owner._state);
+            bool inTime = now < TurnBefore;
+            if (!shown && inTime && seen == expected)
+            {
+                return false;
+            }
+
+            _animationBehind = _animation.BehindNanoseconds;
+            _animationGap = _animation.LongestGapNanoseconds;
+            _turnShown = shown;
+            _late = true;
+            _releasedAt = cycleStartNanoseconds;
+            Volatile.Write(ref _decidedAt, now);
+            bool committed = false;
+            if (shown && inTime && seen == expected)
+            {
+                seen = Interlocked.CompareExchange(ref _owner._state, expected | CommittedBit, expected);
+                committed = seen == expected;
+            }
+
+            // Refused with every result still proven: the turn never came by its limit.
+            _animationRefused = !committed && seen == expected;
+            Volatile.Write(ref _decidedState, committed ? seen | CommittedBit : seen);
+            Volatile.Write(ref _outcome, committed ? Committed : Refused);
+            return committed;
         }
 
         /// <summary>

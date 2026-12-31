@@ -2,6 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
+using Denice.Desktop.Audio;
 using Denice.Desktop.Startup;
 using Denice.TestHelpers;
 using FluentAssertions;
@@ -83,6 +84,153 @@ public sealed class StartupCoordinatorTests : IDisposable
         boundary.AnimationRefused.Should().BeTrue();
         boundary.AnimationTurnShown.Should().BeFalse();
         coordinator.IsCommitted.Should().BeFalse();
+    }
+
+    [Fact]
+    public void ATurnLateAtTheScheduledCycle_HoldsTheBoundaryUndecided_AndTheFirstCycleAfterItIsShownCommitsOnce_AtThatCyclesFirstFrame()
+    {
+        // The scheduled cycle comes in time with every result proven but the coin's turn not yet on screen: the boundary
+        // waits, undecided, past the 200 ms cutoff that is only for a missing cycle, and the first cycle after the turn is
+        // shown commits it, its release that cycle's first frame and its transition the clock at that decision.
+        var clock = new FakeTimeProvider(DateTimeOffset.MinValue);
+        _ = _layer.Use<TimeProvider>(clock);
+        StartupCoordinator coordinator = ProvenAttempt(Steps());
+        var late = new OnScreenAnimation { Turned = false };
+        StartupCoordinator.Boundary boundary = coordinator.ArmBoundary(Boundary, late, (Boundary / 100) + 1_000, (Boundary / 100) + 100_000);
+
+        boundary.TryCommit(Boundary, Boundary + 10).Should().BeFalse();
+        boundary.WaitingForTurn.Should().BeTrue("only the turn was lacking, so the decision waits for it");
+        boundary.IsCommitted.Should().BeFalse();
+        boundary.IsRefused.Should().BeFalse();
+        boundary.TryCommit(Boundary + 10, Boundary + 20).Should().BeFalse("the turn is still not on screen, so the next cycle waits on");
+        clock.Advance(TimeSpan.FromTicks(5_000));
+        late.Turned = true;
+
+        boundary.TryCommit(Boundary + 20, Boundary + 30).Should().BeTrue();
+        boundary.TryCommit(Boundary + 30, Boundary + 40).Should().BeFalse("a boundary commits once");
+        coordinator.IsCommitted.Should().BeTrue();
+        boundary.CommittedLate.Should().BeTrue();
+        boundary.WaitingForTurn.Should().BeFalse();
+        boundary.AnimationTurnShown.Should().BeTrue();
+        boundary.AtNanoseconds.Should().Be(Boundary, "the boundary keeps its scheduled sample");
+        boundary.ReleaseNanoseconds.Should().Be(Boundary + 20, "the hit is released at the first frame of the cycle that committed it");
+        boundary.TransitionNanoseconds.Should().Be(500_000, "the transition is the clock at the late decision, never backdated");
+    }
+
+    [Fact]
+    public void ATurnThatNeverComesByItsLimit_RefusesTheWaitingBoundary_ForTheFinalAnimation()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.MinValue);
+        _ = _layer.Use<TimeProvider>(clock);
+        StartupCoordinator coordinator = ProvenAttempt(Steps());
+        var frozen = new OnScreenAnimation { Turned = false };
+        StartupCoordinator.Boundary boundary = coordinator.ArmBoundary(Boundary, frozen, (Boundary / 100) + 1_000, 2_000);
+        boundary.TryCommit(Boundary, Boundary + 10).Should().BeFalse();
+        boundary.WaitingForTurn.Should().BeTrue();
+        clock.Advance(TimeSpan.FromTicks(2_000));
+
+        boundary.TryCommit(Boundary + 10, Boundary + 20).Should().BeFalse("the turn limit passed with the turn still not shown");
+
+        boundary.IsRefused.Should().BeTrue();
+        boundary.AnimationRefused.Should().BeTrue("every other result was proven: the turn is what never came");
+        boundary.AnimationTurnShown.Should().BeFalse();
+        boundary.WaitingForTurn.Should().BeFalse();
+        coordinator.IsCommitted.Should().BeFalse();
+    }
+
+    [Fact]
+    public void AResultLostWhileTheTurnIsLate_RefusesTheWaitingBoundary_AndTheTurnArrivingAfterwardsCannotCommit()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.MinValue);
+        _ = _layer.Use<TimeProvider>(clock);
+        Step[] steps = Steps();
+        StartupCoordinator coordinator = ProvenAttempt(steps);
+        var late = new OnScreenAnimation { Turned = false };
+        StartupCoordinator.Boundary boundary = coordinator.ArmBoundary(Boundary, late, (Boundary / 100) + 1_000, (Boundary / 100) + 100_000);
+        boundary.TryCommit(Boundary, Boundary + 10).Should().BeFalse();
+        steps[0].Evidence!.ReportLost("the graphics process ended");
+        late.Turned = true;
+
+        boundary.TryCommit(Boundary + 10, Boundary + 20).Should().BeFalse("a mandatory loss cannot commit");
+        boundary.TryCommit(Boundary + 20, Boundary + 30).Should().BeFalse();
+
+        boundary.IsRefused.Should().BeTrue();
+        boundary.AnimationRefused.Should().BeFalse("the loss refused it, not the animation");
+        coordinator.IsCommitted.Should().BeFalse();
+    }
+
+    [Fact]
+    public void AScheduledCycleMissedOrAnArmingWithNoTurnLimit_StillRefusesALateTurnAtOnce()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.MinValue);
+        _ = _layer.Use<TimeProvider>(clock);
+        StartupCoordinator coordinator = ProvenAttempt(Steps());
+        var late = new OnScreenAnimation { Turned = false };
+        StartupCoordinator.Boundary missed = coordinator.ArmBoundary(Boundary, late, (Boundary / 100) + 1_000, (Boundary / 100) + 100_000);
+
+        missed.TryCommit(Boundary + 1, Boundary + 10).Should().BeFalse();
+        missed.Missed.Should().BeTrue("no cycle held the scheduled sample");
+        missed.WaitingForTurn.Should().BeFalse();
+        StartupCoordinator.Boundary unlimited = coordinator.ArmBoundary(Boundary + 100, late, (Boundary / 100) + 1_000);
+        unlimited.TryCommit(Boundary + 100, Boundary + 110).Should().BeFalse();
+        unlimited.AnimationRefused.Should().BeTrue("with a commit limit but no turn limit the decision refuses at once, as before");
+        unlimited.WaitingForTurn.Should().BeFalse();
+    }
+
+    [Fact]
+    public void TheDeadlinesDegradedBoundary_NeverWaitsForALateTurn_AndRefusesAtOnce()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.MinValue);
+        _ = _layer.Use<TimeProvider>(clock);
+        Step[] steps = Steps();
+        StartupCoordinator coordinator = PermittingBrowserAudio(steps);
+        _ = coordinator.BeginAttempt(CancellationToken.None);
+        ProveAllBut(steps, "browser audio");
+        StartupCoordinator.Boundary deadline = coordinator.ArmDegradedBoundary(Boundary, new OnScreenAnimation { Turned = false }, (Boundary / 100) + 1_000);
+
+        deadline.TryCommit(Boundary, Boundary + 10).Should().BeFalse();
+
+        deadline.TurnBefore.Should().Be(long.MaxValue, "a degraded boundary has no turn limit");
+        deadline.WaitingForTurn.Should().BeFalse("the deadline's boundary never waits");
+        deadline.AnimationRefused.Should().BeTrue();
+        coordinator.IsCommitted.Should().BeFalse();
+    }
+
+    [Fact]
+    public void AHitWaitingForALateTurn_PlaysNothingWhileItWaits_AndTheWholeHitOnce_FromTheCycleThatCommitsIt()
+    {
+        const int Cycle = 480;
+        const long Start = 9_600;
+        var clock = new FakeTimeProvider(DateTimeOffset.MinValue);
+        _ = _layer.Use<TimeProvider>(clock);
+        StartupCoordinator coordinator = ProvenAttempt(Steps());
+        var late = new OnScreenAnimation { Turned = false };
+        StartupCoordinator.Boundary boundary = coordinator.ArmBoundary(MixerClock.Nanoseconds(Start), late, long.MaxValue, 100_000_000);
+        var cue = new CueHit(MixerWarmUpTests.Hit, Start, boundary);
+        var mixed = new List<float>();
+        long frame = Start - Cycle;
+        for (; frame < Start + (2 * Cycle); frame += Cycle)
+        {
+            mixed.AddRange(MixCycle(cue, frame, Cycle));
+        }
+
+        mixed.Should().OnlyContain(static sample => sample == 0f, "nothing plays before the hit's frame or while the turn is late");
+        boundary.WaitingForTurn.Should().BeTrue();
+        cue.State.Should().Be(CueHit.HitState.Armed);
+        late.Turned = true;
+        mixed.Clear();
+        long released = frame;
+        long end = released + MixerWarmUpTests.Hit.Frames + Cycle;
+        for (; frame < end; frame += Cycle)
+        {
+            mixed.AddRange(MixCycle(cue, frame, Cycle));
+        }
+
+        cue.Done.Should().BeTrue("the hit is mixed to its last frame within its own length after the committing cycle");
+        cue.State.Should().Be(CueHit.HitState.Released);
+        boundary.ReleaseNanoseconds.Should().Be(MixerClock.Nanoseconds(released));
+        mixed.Take(MixerWarmUpTests.Hit.Frames).Should().Equal(MixerWarmUpTests.Hit.Left.ToArray(), "the whole hit plays once from the committing cycle's first frame");
+        mixed.Skip(MixerWarmUpTests.Hit.Frames).Should().OnlyContain(static sample => sample == 0f, "and only once");
     }
 
     [Fact]
@@ -972,6 +1120,15 @@ public sealed class StartupCoordinatorTests : IDisposable
         }
 
         return StartupCoordinator.Create(Run, static _ => null);
+    }
+
+    // One cycle of the hit alone, as the mixer adds it: its left channel.
+    private static float[] MixCycle(CueHit cue, long cycleFrame, int frames)
+    {
+        var left = new float[frames];
+        var right = new float[frames];
+        cue.MixInto(left, right, cycleFrame);
+        return left;
     }
 
     private StartupCoordinator ProvenAttempt(Step[] steps, TestLayer? layer = null)
