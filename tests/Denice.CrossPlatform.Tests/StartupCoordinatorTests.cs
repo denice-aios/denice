@@ -115,6 +115,47 @@ public sealed class StartupCoordinatorTests : IDisposable
         boundary.AtNanoseconds.Should().Be(Boundary, "the boundary keeps its scheduled sample");
         boundary.ReleaseNanoseconds.Should().Be(Boundary + 20, "the hit is released at the first frame of the cycle that committed it");
         boundary.TransitionNanoseconds.Should().Be(500_000, "the transition is the clock at the late decision, never backdated");
+        boundary.WaitedForTurn.Should().BeTrue("the scheduled cycle held the hit for the turn");
+        boundary.WaitContinuous.Should().BeTrue("each cycle of the wait began where the one before it ended");
+        boundary.WaitedThroughNanoseconds.Should().Be(Boundary + 20, "the last cycle that found the turn lacking ended where the release began");
+    }
+
+    // The wait's proof is the coordinator's own: one cycle that starts anywhere but where the last waiting cycle ended, a gap
+    // or an overlap, inside the wait or at the release, breaks it, and the commit itself is unchanged.
+    [Theory]
+    [InlineData(11, 21, 21)]
+    [InlineData(9, 19, 19)]
+    [InlineData(10, 20, 31)]
+    [InlineData(10, 20, 19)]
+    public void AWaitWithAnyCycleNotBeginningWhereTheLastEnded_CommitsAsBefore_ButIsNotProvenContinuous(long second, long secondEnd, long release)
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.MinValue);
+        _ = _layer.Use<TimeProvider>(clock);
+        StartupCoordinator coordinator = ProvenAttempt(Steps());
+        var late = new OnScreenAnimation { Turned = false };
+        StartupCoordinator.Boundary boundary = coordinator.ArmBoundary(Boundary, late, (Boundary / 100) + 1_000, (Boundary / 100) + 100_000);
+        boundary.TryCommit(Boundary, Boundary + 10).Should().BeFalse("only the turn is lacking, so the scheduled cycle waits");
+        boundary.TryCommit(Boundary + second, Boundary + secondEnd).Should().BeFalse("the turn is still not on screen");
+        late.Turned = true;
+
+        boundary.TryCommit(Boundary + release, Boundary + release + 10).Should().BeTrue("the proof is evidence only: the commit is decided as before");
+
+        boundary.ReleaseNanoseconds.Should().Be(Boundary + release, "the hit is released at the committing cycle's first frame, as before");
+        boundary.WaitedForTurn.Should().BeTrue("the scheduled cycle held the hit for the turn");
+        boundary.WaitContinuous.Should().BeFalse("a gap or an overlap anywhere in the wait leaves it unproven");
+    }
+
+    [Fact]
+    public void ABoundaryThatNeverWaited_NamesNoWait()
+    {
+        StartupCoordinator coordinator = ProvenAttempt(Steps());
+        StartupCoordinator.Boundary boundary = coordinator.ArmBoundary(Boundary, new OnScreenAnimation());
+
+        boundary.TryCommit(Boundary, Boundary + 1).Should().BeTrue("every result is proven and the turn is on screen");
+
+        boundary.WaitedForTurn.Should().BeFalse("the scheduled cycle committed at once");
+        boundary.WaitContinuous.Should().BeFalse("there was no wait to prove");
+        boundary.WaitedThroughNanoseconds.Should().Be(long.MinValue, "no cycle waited for the turn");
     }
 
     [Fact]

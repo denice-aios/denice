@@ -12,7 +12,7 @@
 #
 # This build's script: diagnostics/this-build names ONE script in diagnostics/ (Tim: "only one can run with a build
 # that's what we are "proving" for that build. BUT it would be the same "test" or action in teh build to run it it just
-# get's a different istruciton."). Run as `denice gui --recording.outputPath <mp4> --recording.size <size> --run.diagnosticsScript <script>`, so the script's
+# get's a different istruciton."). Run as `denice gui --recording.outputPath <mp4> --recording.size <size> --run.diagnosticsScript <script> --updates.enabled false`, so the script's
 # application.stop and end close Denice, which finishes the recording. Passes when Denice exits 0, the MP4 is over 1 KB, the start's timeline has
 # first-frame, ready and show-finished, the run Passed, the log meets eng/check-diagnostics-log.sh's rules (every step
 # Passed, and Denice ended its services at
@@ -254,9 +254,12 @@ sample_teardown() {
 set -m
 started="$(date +%s)"
 killed=""
+# The run proves this build alone: its background update check is off by Denice's Setting updates.enabled on its command
+# line (kept for this run only, as the loader tests and the desktop smoke runs do), so it never downloads a published
+# release beside the layout it runs from, whose one version the sidecar names.
 HOME="$HOME_DIR" LOCALAPPDATA="$(native "$HOME_DIR")" \
   "$LOADER" gui --recording.outputPath "$(native "$VIDEO")" --recording.size "$RECORDING_SIZE" \
-    --run.diagnosticsScript "$(native "$SCRIPT")" < /dev/null >> "$LOG" 2>&1 &
+    --run.diagnosticsScript "$(native "$SCRIPT")" --updates.enabled false < /dev/null >> "$LOG" 2>&1 &
 pid=$!
 [ -z "$stall_note" ] || echo "$stall_note" >> "$LOG"
 while kill -0 "$pid" 2> /dev/null; do
