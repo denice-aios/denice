@@ -348,8 +348,20 @@ internal sealed class StartupOwner : IDisposable
 
     // The wait's proof on the online line: none for a boundary that never waited, invalid for a wait that was not one unbroken
     // run of cycles, otherwise the frame just after the last cycle that found the turn still lacking.
-    private static string WaitedThrough(StartupCoordinator.Boundary boundary) =>
-        !boundary.WaitedForTurn ? "none" : !boundary.WaitContinuous ? "invalid" : MixerClock.Frame(boundary.WaitedThroughNanoseconds).ToString(CultureInfo.InvariantCulture);
+    private static string WaitedThrough(StartupCoordinator.Boundary boundary)
+    {
+        if (!boundary.WaitedForTurn)
+        {
+            return "none";
+        }
+
+        if (!boundary.WaitContinuous)
+        {
+            return "invalid";
+        }
+
+        return MixerClock.Frame(boundary.WaitedThroughNanoseconds).ToString(CultureInfo.InvariantCulture);
+    }
 
     private static void Line(string text) =>
         ServiceLookup.Get<IConsole>().WriteLine(string.Create(CultureInfo.InvariantCulture, $"startup owner {text} ms={ServiceLookup.Get<IRunClock>().Milliseconds}"));
