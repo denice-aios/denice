@@ -45,7 +45,8 @@ internal static class BrowserAudioScenario
 
     /// <summary>
     /// Waits for the page to be shown, then clicks its button at (40, 40), up to three times, until the mixer hears a tone:
-    /// a click before the page is shown hits nothing.
+    /// a click before the page is shown hits nothing. Each click is followed until its tone has ended by itself, so what is
+    /// measured is the whole tone, not the part heard before the close.
     /// </summary>
     /// <param name="browser">The started browser.</param>
     /// <param name="pump">One pump of the browser and of what the OS's main thread must also run.</param>
@@ -65,13 +66,13 @@ internal static class BrowserAudioScenario
             browser.MouseClick(40, 40, 0, false, 1);
             browser.MouseClick(40, 40, 0, true, 1);
             stage($"button clicked (attempt {attempt})");
-            PumpUntil(pump, clock, TimeSpan.FromSeconds(4), () => log.Tones().Count > 0);
+            PumpUntil(pump, clock, TimeSpan.FromSeconds(4), () => log.Tones() is [{ Ended: true }, ..]);
         }
     }
 
     /// <summary>
-    /// Plays <see cref="ToneSpeechTonePage"/>: clicks until the first tone, then pumps until the second tone or 30 s, and
-    /// writes what the mixer heard.
+    /// Plays <see cref="ToneSpeechTonePage"/>: clicks until the first tone, then pumps until the second tone has ended by
+    /// itself or 30 s, and writes what the mixer heard.
     /// </summary>
     /// <param name="browser">The browser, started on <see cref="ToneSpeechTonePage"/>.</param>
     /// <param name="pump">One pump of the browser and of what the OS's main thread must also run.</param>
@@ -83,26 +84,51 @@ internal static class BrowserAudioScenario
     internal static void PlayToneSpeechTone(IPlatformBrowser browser, Action pump, TimeProvider clock, Func<bool> shown, SinkLog log, MixerCore mixer, Action<string> stage)
     {
         ClickUntilTone(browser, pump, clock, shown, log, stage);
-        PumpUntil(pump, clock, TimeSpan.FromSeconds(30), () => log.Tones().Count >= 2);
-        stage($"tones heard by the mixer: {string.Join(", ", log.Tones().Select(tone => $"{tone.Hertz:F0} Hz after {tone.SpeechFramesBefore} speech frames"))}; speech mixed {mixer.SpeechFramesMixed} frames");
+        PumpUntil(pump, clock, TimeSpan.FromSeconds(30), () => log.Tones() is [_, .., { Ended: true }]);
+        stage($"tones heard by the mixer: {string.Join(", ", log.Tones().Select(Describe))}; speech mixed {mixer.SpeechFramesMixed} frames");
     }
 
     /// <summary>
     /// Checks what <see cref="PlayToneSpeechTone"/> played: the first tone, the page speech, and the second tone after it
-    /// reached the mixer, and the browser audio ended cleanly.
+    /// reached the mixer, each tone whole (ended by itself before the close), and the browser audio ended cleanly.
     /// </summary>
     /// <param name="log">What the browser's audio sink received.</param>
     /// <param name="mixer">The browser mixer's core.</param>
     internal static void AssertToneSpeechTone(SinkLog log, MixerCore mixer)
     {
         IReadOnlyList<SinkLog.Tone> tones = log.Tones();
-        Assert.True(tones.Count >= 2, $"Expected the first tone and the tone started by the speech end event; saw {tones.Count}.");
-        Assert.InRange(tones[0].Hertz, 400, 480);
+        AssertTonePitches(tones);
+        AssertEnded(tones[0]);
         Assert.True(mixer.SpeechFramesMixed > MixerCore.SampleRate / 4, $"Page speech must reach the mixer; mixed {mixer.SpeechFramesMixed} frames.");
-        Assert.InRange(tones[^1].Hertz, 820, 940);
-        Assert.True(tones[^1].SpeechFramesBefore > 0, "The second tone must follow the speech the page waited for.");
+        AssertEnded(tones[^1]);
         AssertEndedCleanly(log, mixer);
     }
+
+    /// <summary>
+    /// Checks the tones' pitch and order: the first tone, 400 to 480 Hz, and the tone started by the speech end event, 820
+    /// to 940 Hz, after speech.
+    /// </summary>
+    /// <param name="tones">The tones the mixer heard.</param>
+    internal static void AssertTonePitches(IReadOnlyList<SinkLog.Tone> tones)
+    {
+        ArgumentNullException.ThrowIfNull(tones);
+        Assert.True(tones.Count >= 2, $"Expected the first tone and the tone started by the speech end event; saw {tones.Count}.");
+        Assert.InRange(tones[0].Hertz, 400, 480);
+        Assert.InRange(tones[^1].Hertz, 820, 940);
+        Assert.True(tones[^1].SpeechFramesBefore > 0, "The second tone must follow the speech the page waited for.");
+    }
+
+    /// <summary>Checks that a tone was heard whole: it stopped by itself before the close, so its pitch is the whole tone's.</summary>
+    /// <param name="tone">The tone.</param>
+    internal static void AssertEnded(SinkLog.Tone tone) =>
+        Assert.True(tone.Ended, $"The tone must end by itself before the close, not be cut off: {Describe(tone)}.");
+
+    /// <summary>Describes a tone for a stage line or a failure: its pitch, length, end and quiet stretches.</summary>
+    /// <param name="tone">The tone.</param>
+    /// <returns>The description.</returns>
+    internal static string Describe(SinkLog.Tone tone) => string.Create(
+        CultureInfo.InvariantCulture,
+        $"{tone.Hertz:F0} Hz over {tone.Sounding} sounding of {tone.Samples} samples after {tone.SpeechFramesBefore} speech frames, {(tone.Ended ? "ended by itself" : "cut off")}, quiet stretches [{string.Join(", ", tone.Interruptions.Select(quiet => $"{quiet.Samples} at {quiet.StartSample}"))}]");
 
     /// <summary>Checks that the browser audio ended cleanly: no mixer failure, no sink error, and the stream stopped.</summary>
     /// <param name="log">What the browser's audio sink received.</param>
@@ -137,6 +163,21 @@ internal static class BrowserAudioScenario
         IFileWriter files = ServiceLookup.Get<IFileWriter>();
         files.WriteAllBytesAsync(Path.Combine(directory, "audio-packets.csv"), Encoding.UTF8.GetBytes(csv.ToString()), CancellationToken.None).GetAwaiter().GetResult();
         files.WriteAllBytesAsync(Path.Combine(directory, "audio-left.f32"), samples.ToArray(), CancellationToken.None).GetAwaiter().GetResult();
+    }
+
+    /// <summary>
+    /// Notes in <paramref name="log"/> how many packets arrived before the close was requested, so a tone still sounding
+    /// then counts as cut off (<see cref="SinkLog.Tone.Ended"/>), then closes as <see cref="Close(IPlatformBrowser, Action, TimeProvider)"/>.
+    /// </summary>
+    /// <param name="browser">The started browser.</param>
+    /// <param name="pump">One pump of the browser and of what the OS's main thread must also run.</param>
+    /// <param name="clock">The real clock the fixture child runs on.</param>
+    /// <param name="log">What the browser's audio sink received.</param>
+    internal static void Close(IPlatformBrowser browser, Action pump, TimeProvider clock, SinkLog log)
+    {
+        ArgumentNullException.ThrowIfNull(log);
+        log.PacketsAtCloseRequest = log.Packets.Count;
+        Close(browser, pump, clock);
     }
 
     /// <summary>Requests the browser's close, pumps until CEF has closed it within 10 s, and shuts CEF down.</summary>

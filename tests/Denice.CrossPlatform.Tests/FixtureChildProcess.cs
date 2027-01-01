@@ -168,6 +168,36 @@ internal static class FixtureChildProcess
     }
 
     /// <summary>
+    /// Runs a repository tool to its end within its bound on the lookup's clock and keeps what it wrote. It does not see the
+    /// caller's BASH_ENV, so a shell startup file adds nothing to its output. A tool that outlives its bound is stopped and
+    /// the timeout is thrown.
+    /// </summary>
+    /// <param name="tool">The tool.</param>
+    /// <param name="arguments">Its arguments.</param>
+    /// <param name="timeout">How long it may run.</param>
+    /// <returns>Its exit code, standard output and standard error.</returns>
+    internal static async Task<ToolRun> RunToolAsync(string tool, IReadOnlyList<string> arguments, TimeSpan timeout)
+    {
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        using ITestProcess run = TestProcess.Start(new TestProcessStart(tool, arguments, ["BASH_ENV"], RedirectInput: false, RedirectOutput: true, RedirectError: true));
+        Task<string> output = ReadTextAsync(run.StandardOutput, null);
+        Task<string> error = ReadTextAsync(run.StandardError, null);
+        try
+        {
+            int exit = await run.WaitForExitAsync(timeout, clock).ConfigureAwait(false);
+            return new ToolRun(exit, await output.WaitAsync(CleanupTimeout, clock).ConfigureAwait(false), await error.WaitAsync(CleanupTimeout, clock).ConfigureAwait(false));
+        }
+        finally
+        {
+            if (!run.HasExited)
+            {
+                run.Kill(entireTree: true);
+                _ = await run.WaitForExitAsync(CleanupTimeout, clock).ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>
     /// Gets a fixture child's home (<see cref="TestLookup.BeginForProcess(Unfaked, string)"/>) from its arguments: a folder
     /// named for its scenario in its output folder, so the browser's cache and chromium.log stay with the fixture's evidence
     /// and no two scenarios that share an output folder share a browser cache.
@@ -308,6 +338,12 @@ internal static class FixtureChildProcess
     /// <summary>When the fixture child started, on the clock's timestamp base.</summary>
     /// <param name="Timestamp">The timestamp.</param>
     internal sealed record FixtureStart(long Timestamp);
+
+    /// <summary>A repository tool's run (<see cref="RunToolAsync"/>).</summary>
+    /// <param name="ExitCode">The tool's exit code.</param>
+    /// <param name="Output">What it wrote to standard output.</param>
+    /// <param name="Error">What it wrote to standard error.</param>
+    internal sealed record ToolRun(int ExitCode, string Output, string Error);
 
     /// <summary>How a fixture child ended.</summary>
     /// <param name="ExitCode">The child's exit code.</param>

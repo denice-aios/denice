@@ -8,7 +8,9 @@
     form, a layout without exactly one version, a pull_request payload without a head), which leave no sidecar.
   - eng/run-diagnostics.sh with a fake loader in a fake linux-x64 layout, as CI calls it: a passing run and a failing one
     each leave a sidecar whose result is the .txt's RESULT, whose recording hash is the .mp4's, and whose script, version
-    and commits are the run's own.
+    and commits are the run's own; run in place, as the GPU jobs call it, it downloads no published release beside the
+    layout (the fake loader does, as the real one's update check would, unless the run turns it off), and a layout that
+    already holds two versions is still refused.
 
 Usage: eng/test-diagnostics-sidecar.py
 """
@@ -151,14 +153,20 @@ class WriterTests(unittest.TestCase):
 
 
 # The fake loader: writes a recording at --recording.outputPath and prints a run that meets eng/run-diagnostics.sh's
-# checks for a script without a forced crash, or, with FAKE_FAIL set, ends at once with exit 1 and no recording.
+# checks for a script without a forced crash, or, with FAKE_FAIL set, ends at once with exit 1 and no recording. Like the
+# real loader's background update check, unless --updates.enabled false is on its command line it puts the published
+# release beside itself, as the Linux GPU run of PR 352 found 0.2.55+a5617b7 beside the build it ran.
+PUBLISHED = "0.2.55+a5617b7"
 FAKE_LOADER = textwrap.dedent("""\
     #!/usr/bin/env bash
     [ -z "${FAKE_FAIL:-}" ] || exit 1
+    updates=true
     while [ $# -gt 0 ]; do
       [ "$1" != --recording.outputPath ] || video="$2"
+      [ "$1" != --updates.enabled ] || updates="$2"
       shift
     done
+    [ "$updates" = false ] || mkdir -p "$(dirname "$0")/versions/%s"
     head -c 4096 /dev/zero | tr '\\0' v > "$video"
     echo 'startup event=first-frame ms=1'
     echo 'startup owner lead status=Proven received=109440 heard-from=2000 misaligned-by=0 ms=2320'
@@ -170,7 +178,7 @@ FAKE_LOADER = textwrap.dedent("""\
     echo 'diagnostics run state=Passed stage="Run ended"'
     echo 'Renderer: 30 captured frames into the video at 1920x1080; 0 dropped'
     echo 'shutdown disposed=3 kept=0 failed=0 duration-ms=12'
-    """)
+    """).replace("%s", PUBLISHED)
 
 
 class RunDiagnosticsTests(unittest.TestCase):
@@ -185,9 +193,11 @@ class RunDiagnosticsTests(unittest.TestCase):
         loader.chmod(0o755)
         self.out = Path(self.work.name, "out")
 
-    def record(self, **fake):
-        """Runs eng/run-diagnostics.sh on the fake layout as CI does; returns its exit code and the .txt's RESULT."""
-        run = subprocess.run(["bash", str(RUN), str(self.layout), "linux-x64", str(self.out), self.SCRIPT],
+    def record(self, in_place=False, **fake):
+        """Runs eng/run-diagnostics.sh on the fake layout as CI does; returns its exit code and the .txt's RESULT. In place:
+        with no repository script, as the Linux and Windows GPU jobs call it, so the loader runs from the layout itself."""
+        script = [] if in_place else [self.SCRIPT]
+        run = subprocess.run(["bash", str(RUN), str(self.layout), "linux-x64", str(self.out), *script],
                              capture_output=True, text=True, check=False,
                              env=environment(GITHUB_RUN_ID="77", GITHUB_RUN_ATTEMPT="3", GITHUB_EVENT_NAME="push",
                                              GITHUB_SHA="d" * 40, **fake))
@@ -207,6 +217,26 @@ class RunDiagnosticsTests(unittest.TestCase):
             "run_id": 77, "run_attempt": 3, "event": "push", "head_sha": checkout, "checkout_sha": checkout,
             "recording_sha256": hashlib.sha256((self.out / "diagnostics-linux.mp4").read_bytes()).hexdigest(),
             "result": "PASS"})
+
+    def test_a_run_in_place_downloads_no_other_build_and_names_its_own_version(self):
+        # With the update check on, the loader would put the published release beside the layout it runs from, and the
+        # sidecar would refuse a layout of two versions: the run turns it off on its command line. The script in place is
+        # this build's (diagnostics/this-build), whose own checks the fake loader's run need not meet: the sidecar is
+        # written for a passing and a failing run alike. Either way the exit code, the .txt's result and the sidecar's
+        # result agree exactly (0 and PASS, or 1 and FAIL), so a refused or broken run (exit 2) passes for neither.
+        code, result, output = self.record(in_place=True)
+        self.assertEqual(sorted(path.name for path in (self.layout / "versions").iterdir()), [VERSION],
+                         "the run downloaded no other build beside the layout")
+        sidecar = self.sidecar()
+        self.assertIn((code, result, sidecar["result"]), ((0, "RESULT: PASS", "PASS"), (1, "RESULT: FAIL", "FAIL")), output)
+        self.assertEqual(sidecar["version"], VERSION, output)
+
+    def test_a_layout_that_already_holds_two_versions_is_still_refused(self):
+        (self.layout / "versions" / PUBLISHED).mkdir()
+        code, _, output = self.record(in_place=True)
+        self.assertNotEqual(code, 0, output)
+        self.assertIn("holds 2 versions", output)
+        self.assertFalse((self.out / "diagnostics-linux.json").exists(), "a refused layout leaves no sidecar")
 
     def test_a_failing_run_leaves_a_sidecar_that_says_so(self):
         code, result, output = self.record(FAKE_FAIL="1")

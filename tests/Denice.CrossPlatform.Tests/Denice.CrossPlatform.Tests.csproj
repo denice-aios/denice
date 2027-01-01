@@ -51,6 +51,12 @@
     <None Include="Fixtures/CodeSignature/**" Exclude="Fixtures/CodeSignature/make-fixtures.sh" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- The diagnostics checker DesktopRunTests.MacOS.cs runs on the genuine late turn's lines, copied beside the test assembly:
+       in the build output, so a change to the checker changes the output a reused result is keyed on. -->
+  <ItemGroup>
+    <None Include="../../eng/check-diagnostics-log.sh" Link="check-diagnostics-log.sh" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <!-- The target RID, threaded to the per-OS implementation selection below (RID first, build-host OS fallback). -->
   <PropertyGroup>
     <DenicePlatformRid Condition="'$(DenicePlatformRid)' == ''">$(RuntimeIdentifier)</DenicePlatformRid>
@@ -91,6 +97,7 @@
   <ItemGroup Condition="!$(DenicePlatformRid.StartsWith('osx')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))">
     <Compile Remove="RecordingSpecTests.MacOS.cs" />
     <Compile Remove="DesktopExecutionTests.MacOS.cs" />
+    <Compile Remove="DesktopRunTests.MacOS.cs" />
     <Compile Remove="DesktopExecutionTests.FrameSignal.MacOS.cs" />
     <Compile Remove="BrowserAudioTests.MacOS.cs" />
     <Compile Remove="BrowserAudioMixerTests.MacOS.cs" />

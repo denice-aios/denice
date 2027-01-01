@@ -19,6 +19,9 @@ internal static partial class MixerHarness
     /// <summary>What the fake sink received.</summary>
     internal sealed class SinkLog
     {
+        /// <summary>The level at or below which a sample, and a packet whose peak it is, is quiet.</summary>
+        private const float Quiet = 0.01f;
+
         internal AudioFormat Format { get; set; }
 
         internal List<float[]> Packets { get; } = [];
@@ -67,7 +70,10 @@ internal static partial class MixerHarness
             }
         }
 
-        /// <summary>Finds runs of sounding packets during which no speech was mixed: the page's tones, with their pitch.</summary>
+        /// <summary>
+        /// Finds runs of sounding packets during which no speech was mixed and at least 4800 samples sound: the page's
+        /// tones, each with its pitch, its length, whether it ended before the close, and the quiet stretches inside it.
+        /// </summary>
         /// <returns>The tones in order.</returns>
         internal IReadOnlyList<Tone> Tones()
         {
@@ -82,7 +88,7 @@ internal static partial class MixerHarness
                 }
 
                 int first = index;
-                while (index < Packets.Count && Peak(Packets[index]) >= 0.01f && PacketSpeech[index] == PacketSpeech[first])
+                while (index < Packets.Count && Peak(Packets[index]) >= Quiet && PacketSpeech[index] == PacketSpeech[first])
                 {
                     index++;
                 }
@@ -90,7 +96,14 @@ internal static partial class MixerHarness
                 float[] run = [.. Packets.Skip(first).Take(index - first).SelectMany(packet => packet)];
                 if (run.Length >= 4800 && PacketSpeech[Math.Min(index, Packets.Count - 1)] == PacketSpeech[first])
                 {
-                    tones.Add(new Tone(Crossings(run) / 2.0 * 48000 / run.Length, PacketSpeech[first]));
+                    // Ended: the packet after the run is quiet, and it arrived before the driver requested the close, so
+                    // the tone stopped by itself; a run cut off by the close, or by the end of what was received, did not.
+                    bool ended = index < Packets.Count && Peak(Packets[index]) < Quiet && (PacketsAtCloseRequest is not { } close || index < close);
+                    Tone tone = Measure(run, PacketSpeech[first], ended);
+                    if (tone.Sounding >= 4800)
+                    {
+                        tones.Add(tone);
+                    }
                 }
             }
 
@@ -98,6 +111,24 @@ internal static partial class MixerHarness
         }
 
         private static float Peak(float[] samples) => samples.Max(Math.Abs);
+
+        /// <summary>
+        /// Measures a run: its pitch from its zero crossings over its sounding samples, the run less its quiet stretches, so
+        /// a dropout or the silence after a cut adds no length without crossings, while a wrong pitch anywhere in the run
+        /// still moves the average; and the quiet stretches themselves, each longer than the run's own half period (its
+        /// samples per crossing), which no sounding part of a tone is.
+        /// </summary>
+        /// <param name="run">The run's left-channel samples.</param>
+        /// <param name="speechFramesBefore">Speech frames mixed before it started.</param>
+        /// <param name="ended">Whether it ended before the close.</param>
+        /// <returns>The tone.</returns>
+        private static Tone Measure(float[] run, long speechFramesBefore, bool ended)
+        {
+            int crossings = Crossings(run);
+            List<Interruption> quiet = QuietStretches(run, crossings == 0 ? run.Length : (double)run.Length / crossings);
+            var tone = new Tone(0, speechFramesBefore, run.Length, ended, quiet);
+            return tone with { Hertz = crossings / 2.0 * 48000 / tone.Sounding };
+        }
 
         /// <summary>
         /// Counts the run's zero crossings with hysteresis: a crossing is a move from above +0.01 to below -0.01 or back, the
@@ -114,7 +145,7 @@ internal static partial class MixerHarness
             int side = 0;
             foreach (float sample in run)
             {
-                if (Math.Abs(sample) <= 0.01f)
+                if (Math.Abs(sample) <= Quiet)
                 {
                     continue;
                 }
@@ -130,11 +161,53 @@ internal static partial class MixerHarness
             return crossings;
         }
 
+        /// <summary>The run's stretches of quiet samples (at most 0.01) longer than its half period.</summary>
+        /// <param name="run">The run's left-channel samples.</param>
+        /// <param name="halfPeriod">The tone's half period, in samples.</param>
+        /// <returns>Each stretch, in order.</returns>
+        private static List<Interruption> QuietStretches(float[] run, double halfPeriod)
+        {
+            var stretches = new List<Interruption>();
+            int start = -1;
+            for (int sample = 0; sample <= run.Length; sample++)
+            {
+                bool quiet = sample < run.Length && Math.Abs(run[sample]) <= Quiet;
+                if (quiet && start < 0)
+                {
+                    start = sample;
+                }
+                else if (!quiet && start >= 0)
+                {
+                    if (sample - start > halfPeriod)
+                    {
+                        stretches.Add(new Interruption(start, sample - start));
+                    }
+
+                    start = -1;
+                }
+            }
+
+            return stretches;
+        }
+
         /// <summary>A tone heard by the mixer.</summary>
-        /// <param name="Hertz">Its pitch from zero crossings.</param>
+        /// <param name="Hertz">Its pitch from its zero crossings over its sounding samples.</param>
         /// <param name="SpeechFramesBefore">Speech frames mixed before it started.</param>
+        /// <param name="Samples">Its run's length in samples, quiet stretches included.</param>
+        /// <param name="Ended">Whether it stopped by itself before the close: a quiet packet followed it before the close request.</param>
+        /// <param name="Interruptions">Its quiet stretches longer than its half period: not counted as sounding, and otherwise reported, not judged.</param>
         [StructLayout(LayoutKind.Auto)]
-        internal readonly record struct Tone(double Hertz, long SpeechFramesBefore);
+        internal readonly record struct Tone(double Hertz, long SpeechFramesBefore, int Samples, bool Ended, IReadOnlyList<Interruption> Interruptions)
+        {
+            /// <summary>Gets its sounding samples: its run less its quiet stretches.</summary>
+            internal int Sounding => Samples - Interruptions.Sum(stretch => stretch.Samples);
+        }
+
+        /// <summary>A quiet stretch inside a tone.</summary>
+        /// <param name="StartSample">Its first sample, from the tone's start.</param>
+        /// <param name="Samples">Its length in samples.</param>
+        [StructLayout(LayoutKind.Auto)]
+        internal readonly record struct Interruption(int StartSample, int Samples);
     }
 
     /// <summary>Records what the browser audio sink receives; the browser reaches it through <see cref="DelegatingAudioSink"/>.</summary>

@@ -57,7 +57,8 @@ child="$work/hold/out/hold.dll"
 
 # The mute child: it serves a .NET diagnostics socket under its own id, as a .NET process does, and never answers on it,
 # so the real dotnet-stack waits on it for good. (A stopped .NET process refuses the connection and one that has ended
-# fails dotnet-stack at once, so neither keeps it waiting.)
+# fails dotnet-stack at once, so neither keeps it waiting.) Once its socket listens it says so on the fifo it is given,
+# so the fake loader announces the run only then and no teardown mark comes before dotnet-stack can reach the socket.
 cat > "$work/mute.py" <<'EOF'
 import os, socket, sys, tempfile, time
 path = os.path.join(tempfile.gettempdir(), f"dotnet-diagnostic-{os.getpid()}-0-socket")
@@ -65,6 +66,8 @@ server = socket.socket(socket.AF_UNIX)
 server.bind(path)
 server.listen(8)
 server.settimeout(0.2)
+with open(sys.argv[2], "w") as loader:
+    loader.write("listening\n")
 held = []
 try:
     end = time.time() + float(sys.argv[1])
@@ -81,14 +84,21 @@ EOF
 # layout whose loader starts the child, which prints a
 # started run and its end, then holds (the .NET child, or the command given); the loader waits for it, or with a stay of
 # its own ends then, leaving the child running. With held, the loader notes the child's id for the cleanup to end it.
+# With a stay the child is the mute child: the loader waits on its fifo until the socket listens, announces the run, and
+# becomes the stay's sleep (exec), so the mute child stays its only child.
 layout() {
-  local dir="$work/$1/layout"
+  local dir="$work/$1/layout" announce='echo "DENICE interface: fake"; echo "diagnostics run state=Passed stage=\"Run ended\""; ' first
   mkdir -p "$dir/Denice.app/Contents/MacOS" "$dir/versions/0"
+  first="$announce"
+  if [ -n "${3:-}" ]; then
+    mkfifo "$work/$1/listening"
+    first=""
+  fi
   cat > "$dir/Denice.app/Contents/MacOS/denice" <<EOF
 #!/bin/bash
-/bin/bash -c 'echo "DENICE interface: fake"; echo "diagnostics run state=Passed stage=\"Run ended\""; exec ${4:-dotnet "$child"} $2' &
+/bin/bash -c '${first}exec ${4:-dotnet "$child"} $2${3:+ $work/$1/listening}' &
 ${5:+echo \$! > "$work/$1/held"}
-${3:+sleep $3; exit 0}
+${3:+read -r < "$work/$1/listening"; ${announce}exec sleep $3}
 wait
 EOF
   chmod +x "$dir/Denice.app/Contents/MacOS/denice"
@@ -135,8 +145,8 @@ grep -Eq '^run-diagnostics: Denice ended 0\.[0-9] s after the run ended$' "$out/
   || fail "the log does not say the quick teardown took under a second: $(grep 'Denice ended' "$out/diagnostics-macos.log" || true)"
 ok "a quick teardown keeps no stacks, and the log says it took under a second"
 
-# The mute child stays and the loader ends at 2.3 s: at each mark dotnet-stack waits on the child, and the 1 s mark's
-# sample, 2 s long, is still running, when the wait of 0 s is over (the loader ends before the 2 s mark).
+# The mute child stays and the loader ends 2.3 s after the run ended, after both marks: at each mark dotnet-stack waits on
+# the child, and each mark's sample, 2 s long, is still running, when the wait of 0 s is over.
 out="$(run stopped 30 0 2.3 "python3 -I $work/mute.py" held)"
 for file in teardown-managed-1s.txt teardown-sample-1s.txt; do
   grep -q "^run-diagnostics: $file was not finished 0 s after Denice ended; the tool was stopped and the file removed$" "$out/diagnostics-macos.log" \
