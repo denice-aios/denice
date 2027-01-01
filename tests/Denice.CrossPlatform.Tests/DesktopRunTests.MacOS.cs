@@ -5,6 +5,7 @@ using System.IO;
 using System.Text;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
+using Denice.TestHelpers;
 using FluentAssertions;
 using Xunit;
 
@@ -30,13 +31,16 @@ public sealed partial class DesktopRunTests
     [Fact]
     public async Task TheRealCheckerPassesTheGenuineLateTurnsStart_AndRefusesEachLineChangedByOneFrame()
     {
-        string checker = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "check-diagnostics-log.sh");
         string[] log;
         using (var host = FakeDesktopHost.Begin(_clock))
         {
             _ = RunALateTurn(host, reducedMotion: false);
             log = [.. OwnerLines(host), .. _startupLines, .. RunWithoutTheStart];
         }
+
+        // The fake host's layer is gone: the checker's folder, files, process and clock are the real platform's.
+        using TestLayer real = TestLookup.BeginReal();
+        string checker = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "check-diagnostics-log.sh");
 
         string online = log.Should().ContainSingle(line => line.StartsWith("startup owner online ", StringComparison.Ordinal), "the start goes online once").Subject;
         long released = (long)OwnerNumber(online, "boundary-frame");
