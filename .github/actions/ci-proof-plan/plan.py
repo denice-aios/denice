@@ -107,16 +107,24 @@ def prepare_request(directory):
     outputs({"channel": probe["channel"], "version_tests": str(probe["version_tests"]).lower()})
 
 
+# Source excludes .github/ (each job hashes the definitions it uses) and what is no code (the ship step's rule): the docs
+# (the change records, docs/changes, among them), the design pages and every *.md, so a commit that changes only those
+# reuses every unit's proof.
+def not_source(path):
+    return path.startswith((".github/",) + NO_CODE) or path.endswith(".md")
+
+
+def not_test_support(path):
+    return path.startswith((".github/", "src/", "tests/", "analyzers/", "rust/") + NO_CODE) or path.endswith(".md")
+
+
 def run_plan(probe=None):
     legacy = env["EVENT"] == "workflow_dispatch" and probe is None
     units = probe["units"] if probe else load_yaml(CATALOG)
     by_id = {u["id"]: u for u in units}
     assert len(by_id) == len(units), "duplicate unit ids"
-    # Source excludes .github/ (each job hashes the definitions it uses) and what is no code (the ship step's rule): the
-    # docs, the design pages and every *.md, so a commit that changes only those reuses every unit's proof.
-    source = tree_hash(lambda path: path.startswith((".github/",) + NO_CODE) or path.endswith(".md"))
-    test_support = tree_hash(lambda path: path.startswith(
-        (".github/", "src/", "tests/", "analyzers/", "rust/") + NO_CODE) or path.endswith(".md"))
+    source = tree_hash(not_source)
+    test_support = tree_hash(not_test_support)
     definitions = Definitions(env["WORKFLOW"])
 
     def is_ref(name):

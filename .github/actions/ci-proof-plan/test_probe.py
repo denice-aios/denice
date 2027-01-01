@@ -1563,5 +1563,56 @@ class PrePublicationInstall(unittest.TestCase):
         self.assertEqual(between, [self.INSTALL, self.STANDARD_USER])
 
 
+
+class ChangeRecordsAreNoCode(unittest.TestCase):
+    """#319's change records (validate.py CHANGES_DIR, docs/changes/<change>.json): adding one leaves every proof input
+    (the source and test-support hashes) and the ship step's answer exactly as they were, for a docs-only change and for
+    a code change alike; the code itself still changes them."""
+
+    def repository(self):
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root)
+        git = lambda *args: subprocess.run(["git", "-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com",
+                                            *args], capture_output=True, text=True, check=True).stdout
+        git("init", "-q")
+        for name, text in (("src/app.cs", "class App {}\n"), ("docs/guide.md", "guide\n")):
+            Path(root, name).parent.mkdir(parents=True, exist_ok=True)
+            Path(root, name).write_text(text)
+        git("add", "-A")
+        git("commit", "-q", "-m", "base")
+        return root, git
+
+    def hashes(self, root):
+        with contextlib.chdir(root):
+            return plan.tree_hash(plan.not_source), plan.tree_hash(plan.not_test_support)
+
+    @staticmethod
+    def ships(changed):
+        """The ship step's own rule (ci.yml, step ship): nothing but docs/, design/ and *.md changed ships nothing."""
+        step = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        pattern = re.search(r"grep -vE '([^']+)'", step[step.index("- id: ship"):]).group(1)
+        return any(not re.search(pattern, path) for path in changed)
+
+    def test_adding_a_record_changes_no_proof_input_and_ships_nothing_by_itself(self):
+        record = "docs/changes/" + "a" * 64 + ".json"
+        for kind, edit, changes_code in (("docs only", ("docs/guide.md", "guide, revised\n"), False),
+                                         ("code", ("src/app.cs", "class App { int x; }\n"), True)):
+            with self.subTest(kind):
+                root, git = self.repository()
+                before = self.hashes(root)
+                Path(root, edit[0]).write_text(edit[1])
+                git("add", "-A")
+                git("commit", "-q", "-m", kind)
+                without = self.hashes(root)
+                Path(root, "docs/changes").mkdir(parents=True, exist_ok=True)
+                Path(root, record).write_text("{}\n")
+                git("add", "-A")
+                git("commit", "-q", "-m", kind + " and its record")
+                self.assertEqual(self.hashes(root), without, "adding the record changed a proof input")
+                self.assertEqual(without != before, changes_code)
+                self.assertEqual(self.ships([edit[0], record]), self.ships([edit[0]]))
+                self.assertEqual(self.ships([edit[0]]), changes_code)
+                self.assertFalse(self.ships([record]))
+
 if __name__ == "__main__":
     unittest.main()
