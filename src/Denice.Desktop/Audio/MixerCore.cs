@@ -175,6 +175,7 @@ internal sealed class MixerCore : IMixer
             Span<float> mixRight = right[..count];
             MixerClaim[] claims = Volatile.Read(ref _claims);
             WarmUp? warmUp = Volatile.Read(ref _warmUp);
+            bool warming = warmUp is { Over: false };
             long placement = placementNanoseconds ?? captureNanoseconds;
             NoteJumps(hostNanoseconds, placement, frames);
             long cycleFrame = PlaceCycle(placement, frames) + (warmUp?.HostOffset(hostNanoseconds, placement) ?? 0);
@@ -199,11 +200,10 @@ internal sealed class MixerCore : IMixer
                 warmUp.Hit.MixInto(mixLeft, mixRight, cycleFrame);
             }
 
-            // A cycle with no source, no speech and no host sound is silence: it is not queued, which keeps the queue empty
-            // while CEF starts up and the main thread cannot drain it. A known sample-clock boundary can commit the
-            // whole silent cycle. Without one, only its start is safe: the next cycle can be timestamped before its
-            // predecessor's inferred end, and committing silence that far could cut off its first sound.
-            if (claims.Length > 0 || speech > 0 || sound > 0 || warmUp is not null)
+            // A cycle with no source, speech, host sound or warm-up still mixing (read before it mixed) is silence:
+            // not queued, so the queue stays empty while CEF starts up or shutdown holds the main thread. It commits
+            // the silence: all at a known sample-clock boundary, else only its start (the next may be stamped earlier).
+            if (claims.Length > 0 || speech > 0 || sound > 0 || warming)
             {
                 _ = _mixed.TryWrite(mixLeft, mixRight, captureNanoseconds);
             }
@@ -559,6 +559,13 @@ internal sealed class MixerCore : IMixer
 
         /// <summary>Gets the warm-up's lead this one replaced, which keeps the streams registered before this lead's out of the mix.</summary>
         internal BrowserLeadIn? Retiring { get; init; }
+
+        /// <summary>
+        /// Gets a value indicating whether the warm-up has nothing left to mix: its hit is over and its lead, if any,
+        /// finished. The warm-up itself stays, so any stream still in the mix keeps every protection it gives; render
+        /// thread.
+        /// </summary>
+        internal bool Over => Hit.Done && (LeadIn?.Finished ?? true);
 
         // PulseAudio's continuous sample clock can have fallen behind the host while the browser was opening.
         // Align it once when the plan reaches the render thread. Later bunched callbacks still play consecutive samples.

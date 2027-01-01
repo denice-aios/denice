@@ -163,6 +163,12 @@ internal sealed class BrowserLeadIn
     /// <summary>Gets the frames of the lead that have arrived exactly.</summary>
     internal int Received => _received;
 
+    /// <summary>
+    /// Gets a value indicating whether the lead has nothing left to mix: it ended, heard whole or lost, and every frame
+    /// taken from another stream has been given back; render thread.
+    /// </summary>
+    internal bool Finished => (Lost || _played >= _expectedLeft.Length) && _returnedFrom >= _returnedCount;
+
     private bool Lost => Status >= LeadStatus.Differed;
 
     /// <summary>
