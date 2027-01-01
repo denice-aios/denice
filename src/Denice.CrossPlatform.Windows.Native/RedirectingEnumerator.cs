@@ -77,7 +77,7 @@ internal sealed partial class RedirectingEnumerator : IMMDeviceEnumerator
     private int WrapInPlace(ref nint device)
     {
         IComRuntime com = ServiceLookup.Get<IComRuntime>();
-        IMMDevice wrapped = ComNative.Take<IMMDevice>(device);
+        IMMDevice wrapped = ServiceLookup.Get<IComShapes>().Take<IMMDevice>(device);
         _ = wrapped.GetId(out nint id);
         string name = com.ReadString(id);
         com.FreeTaskMemory(id);

@@ -69,6 +69,9 @@ internal sealed class PulseClient : IPulseClient
     /// <inheritdoc />
     public void CloseStream(Handle stream) => Close(OwnHandles.Value<PulseClientStream, PulseClientPlayback>(stream));
 
+    /// <inheritdoc />
+    public long AcceptedFrames(Handle stream) => OwnHandles.Value<PulseClientStream, PulseClientPlayback>(stream).AcceptedFrames;
+
     private static void Close(PulseClientPlayback stream)
     {
         if (stream.Stream == 0)

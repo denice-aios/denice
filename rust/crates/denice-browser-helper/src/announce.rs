@@ -1,7 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-//! Announces Chromium's graphics process to Denice. When Chromium's graphics run as their own process (Denice's setting
-//! `webengine.gpuProcess: own-process`), Denice gives each graphics process it starts the switch
+//! Announces Chromium's graphics process to Denice. Chromium's graphics always run as their own process, and Denice gives
+//! each graphics process it starts the switch
 //! `--denice-announce=<port>:<secret>`. The helper, running as that process (`--type=gpu-process`), connects to Denice on
 //! that loopback port and sends one line, `<secret> <pid>`, before CEF's process runs; Denice then waits on that process
 //! with the OS's exit signal. A failed announcement leaves the graphics running and is reported on standard error.

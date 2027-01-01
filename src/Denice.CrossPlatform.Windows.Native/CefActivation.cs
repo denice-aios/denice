@@ -72,7 +72,7 @@ internal sealed class CefActivation(ICefAudioSink sink) : IComActivationTarget
             return status;
         }
 
-        IMMDeviceEnumerator endpoints = ServiceLookup.Get<ICefImportsProbe>().Endpoints(ComNative.Take<IMMDeviceEnumerator>(real), sink);
+        IMMDeviceEnumerator endpoints = ServiceLookup.Get<ICefImportsProbe>().Endpoints(ServiceLookup.Get<IComShapes>().Take<IMMDeviceEnumerator>(real), sink);
         instance = com.Expose(new RedirectingEnumerator(endpoints, sink), iid);
         sink.Count("MMDeviceEnumerator wrapped", 1);
         if (sink.IsTracing)

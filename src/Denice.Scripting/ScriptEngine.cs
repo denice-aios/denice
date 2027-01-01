@@ -50,4 +50,17 @@ public sealed class ScriptEngine
         ScriptRules.Check(script);
         return ScriptCompiler.Compile(script, calls);
     }
+
+    /// <summary>
+    /// Makes the engine over a given action list: the production list's actions (<see cref="ActionCatalogue.Actions"/>)
+    /// with a test's own added, such as the native fixtures' <c>fixture.wait</c>, which only the test side has. Production
+    /// code makes its engine with <see cref="Create()"/>.
+    /// </summary>
+    /// <param name="actions">The action list.</param>
+    /// <returns>The engine.</returns>
+    internal static ScriptEngine Create(ActionCatalogue actions)
+    {
+        ArgumentNullException.ThrowIfNull(actions);
+        return new(actions);
+    }
 }

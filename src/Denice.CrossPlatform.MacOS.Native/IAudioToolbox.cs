@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 
 namespace Denice.CrossPlatform.MacOS.Native;
 
@@ -26,8 +27,9 @@ public interface IAudioToolbox
 
     /// <summary>
     /// Replaces the <c>AudioComponentInstanceNew</c>, <c>AudioUnitSetProperty</c>, <c>AudioOutputUnitStart</c>,
-    /// <c>AudioOutputUnitStop</c> and <c>AudioComponentInstanceDispose</c> imports of the first loaded image whose path
-    /// ends with <paramref name="imageSuffix"/>, once per process. Each replacement reports to <paramref name="target"/> and
+    /// <c>AudioOutputUnitStop</c> and <c>AudioComponentInstanceDispose</c> imports, and Core Audio's
+    /// <c>AudioObjectGetPropertyData</c> import, of the first loaded image whose path ends with
+    /// <paramref name="imageSuffix"/>, once per process. Each replacement reports to <paramref name="target"/> and
     /// calls the real function for whatever the target does not take over. The replacements stay until the process exits.
     /// </summary>
     /// <param name="imageSuffix">The end of the image's path.</param>
@@ -38,7 +40,7 @@ public interface IAudioToolbox
 
     /// <summary>
     /// Render thread: pulls a client's render callback (from <see cref="IAudioUnitHookTarget.OnRenderCallback"/>) into the
-    /// buffers' first <paramref name="channels"/> channels. Allocates nothing.
+    /// buffers' first <paramref name="channels"/> channels. [AllocationFree]: DN0118 checks it and every implementation.
     /// </summary>
     /// <param name="callback">The render callback.</param>
     /// <param name="time">The time the callback is given.</param>
@@ -46,6 +48,7 @@ public interface IAudioToolbox
     /// <param name="channels">The channels to fill.</param>
     /// <param name="frames">The frames to fill, at most the buffers' capacity.</param>
     /// <returns>The callback's OSStatus; anything but zero means the buffers hold no usable samples.</returns>
+    [AllocationFree]
     int Render(Handle callback, AudioCycleTime time, RenderBufferList buffers, int channels, int frames);
 
     /// <summary>Creates a high-quality AudioConverter between two non-interleaved float stereo rates.</summary>
@@ -56,12 +59,16 @@ public interface IAudioToolbox
     /// <returns>The OSStatus of <c>AudioConverterNew</c>; zero on success.</returns>
     int CreateConverter(double sourceRate, double destinationRate, IAudioConverterSource source, out OpenedConverter? converter);
 
-    /// <summary>Render thread: converts into the first two channels of <paramref name="output"/>. Allocates nothing.</summary>
+    /// <summary>
+    /// Render thread: converts into the first two channels of <paramref name="output"/>. [AllocationFree]: DN0118 checks it
+    /// and every implementation, and the converter's input procedure it runs.
+    /// </summary>
     /// <param name="converter">The converter.</param>
     /// <param name="output">The stereo output buffers.</param>
     /// <param name="frames">The frames to produce.</param>
     /// <param name="produced">Receives the frames produced.</param>
     /// <returns>The OSStatus of <c>AudioConverterFillComplexBuffer</c>.</returns>
+    [AllocationFree]
     int Convert(Handle converter, RenderBufferList output, int frames, out int produced);
 
     /// <summary>Forgets the converter's history (<c>AudioConverterReset</c>).</summary>

@@ -67,9 +67,20 @@ public sealed class DiagnosticsScreen
         Change(() => _open = true);
     }
 
+    /// <summary>Closes Diagnostics, and returns once the screen has closed it. The cards shown stay for when it opens again.</summary>
+    /// <param name="cancellation">The caller's bound.</param>
+    /// <returns>A task that completes once Diagnostics is closed.</returns>
+    /// <exception cref="MessageException">The screen refused, or disconnected first.</exception>
+    public async Task CloseAsync(CancellationToken cancellation)
+    {
+        _ = await _channel.RequestAsync(DiagnosticsMessages.Close, Empty.Value, cancellation).ConfigureAwait(false);
+        Change(() => _open = false);
+    }
+
     /// <summary>
-    /// Shows a card, and returns once its entrance has ended. An OS or CPU card already shown stays, and is not shown
-    /// again; every message is a card of its own, below the cards before it.
+    /// Shows a card, always asking the screen to open Diagnostics first (Tim: any show opens what it needs; the screen's
+    /// open does nothing when it is open already, whoever opened or closed it), and returns once its entrance has ended. An OS or CPU card already shown stays, and is not shown again; every message is a card of its
+    /// own, below the cards before it.
     /// </summary>
     /// <param name="card">The card.</param>
     /// <param name="message">A message card's message; <see langword="null"/> for every other card.</param>
@@ -81,6 +92,8 @@ public sealed class DiagnosticsScreen
     public async Task ShowAsync(DiagnosticsCard card, string? message, CancellationToken cancellation)
     {
         ShownCard? shown = Next(card, message);
+        await OpenAsync(cancellation).ConfigureAwait(false);
+
         if (shown is null)
         {
             return;

@@ -12,6 +12,13 @@ namespace Denice.Desktop.Audio;
 public interface IMixerOutput : IDisposable
 {
     /// <summary>
+    /// Gets the frames the device has accepted from this output since it opened: each write the device took (WASAPI, ALSA
+    /// whole cycles, PulseAudio), or each Core Audio callback that returned without a failure. The driver owns it: a rendered
+    /// cycle, or a device reopened, adds nothing. It only grows while the output is open; read from any thread.
+    /// </summary>
+    long AcceptedFrames { get; }
+
+    /// <summary>
     /// Opens and starts the device and returns only after its first render cycle; throws if none arrives within three
     /// seconds. Where the OS chooses between outputs (a sound server, or the device), it chooses here.
     /// </summary>

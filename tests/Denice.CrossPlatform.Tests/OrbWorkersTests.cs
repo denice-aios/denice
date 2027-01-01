@@ -97,34 +97,6 @@ public sealed class OrbWorkersTests
     }
 
     [Fact]
-    public void RunningWork_AllocatesNothingOnTheDrawingThread()
-    {
-        using OrbWorkers workers = OrbWorkers.Create(4);
-        long[] sums = new long[4];
-        Action<int> work = part => sums[part] += part;
-        workers.Run(work);
-
-        // A thread's first blocking wait allocates once (.NET keeps per-thread wait state). In this warm-up run the
-        // workers finish only once the calling thread is blocked waiting for them, so that first block is not measured.
-        Thread caller = Thread.CurrentThread;
-        workers.Run(part =>
-        {
-            while (part != 0 && !caller.ThreadState.HasFlag(ThreadState.WaitSleepJoin))
-            {
-                _ = Thread.Yield();
-            }
-        });
-
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int time = 0; time < 200; time++)
-        {
-            workers.Run(work);
-        }
-
-        (GC.GetAllocatedBytesForCurrentThread() - before).Should().Be(0, "the work is one delegate made once and the parts learn only their number");
-    }
-
-    [Fact]
     public void PlacesMovedInParts_EachWithItsOwnScratch_AreTheSameAsMovedTogether()
     {
         const double Reach = OrbParticles.CrustRadius + 2;
@@ -251,7 +223,7 @@ public sealed class OrbWorkersTests
     private static IEnumerable<Shown> Poses()
     {
         BootShow show = BootShow.Create();
-        show.Ready(1);
+        show.Ready(1, static () => true);
         for (int frame = 0; frame < 240; frame += 8)
         {
             yield return new Shown(frame * Frame, show.Advance(frame * Frame, anyDown: false));

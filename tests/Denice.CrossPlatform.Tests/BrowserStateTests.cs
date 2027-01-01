@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Runtime.CompilerServices;
 using Denice.Desktop.Browser;
 using Denice.TestHelpers;
 using SkiaSharp;
@@ -18,35 +19,41 @@ public sealed class BrowserStateTests
     private readonly BrowserState _state = new();
 
     [Fact]
-    public void TheMainPagesOrbReportSetsTheOrbSlotAndIsConsumed()
+    public void TheMainPagesOrbReportSetsTheOrbSlotAndItsAreaAndIsConsumed()
     {
         Assert.Null(_state.OrbSlot);
+        Assert.Null(_state.OrbArea);
 
-        Assert.True(_state.OnConsoleMessage("denice:orb 374 246.5 276"));
+        Assert.True(_state.OnConsoleMessage("denice:orb 374 246.5 276 16 16 992 736"));
 
         Assert.Equal(SKRect.Create(374, 246.5f, 276, 276), _state.OrbSlot);
+        Assert.Equal(SKRect.Create(16, 16, 992, 736), _state.OrbArea);
     }
 
     [Theory]
     [InlineData("hello")]
     [InlineData("denice:orb 1 2")]
-    [InlineData("denice:orb 1 2 x")]
-    [InlineData("denice:orb x 2 3")]
-    [InlineData("denice:orb 1 x 3")]
-    [InlineData("denice:orb 1 2 -3")]
-    [InlineData("denice:orb 1 2 NaN")]
-    [InlineData("denice:orb Infinity 2 3")]
-    [InlineData("denice:orb 1 -Infinity 3")]
-    [InlineData("denice:orb 1 2 3 4")]
+    [InlineData("denice:orb 1 2 3")]
+    [InlineData("denice:orb 1 2 x 0 0 9 9")]
+    [InlineData("denice:orb x 2 3 0 0 9 9")]
+    [InlineData("denice:orb 1 x 3 0 0 9 9")]
+    [InlineData("denice:orb 1 2 -3 0 0 9 9")]
+    [InlineData("denice:orb 1 2 NaN 0 0 9 9")]
+    [InlineData("denice:orb Infinity 2 3 0 0 9 9")]
+    [InlineData("denice:orb 1 -Infinity 3 0 0 9 9")]
+    [InlineData("denice:orb 1 2 3 0 0 -9 9")]
+    [InlineData("denice:orb 1 2 3 0 0 9 x")]
+    [InlineData("denice:orb 1 2 3 0 0 9 9 9")]
     [InlineData("denice:motion reduce")]
     [InlineData(null)]
     public void AnyOtherConsoleMessageIsLeftToChromiumsLogAndKeepsTheLastSlot(string? message)
     {
-        Assert.True(_state.OnConsoleMessage("denice:orb 10 20 30"));
+        Assert.True(_state.OnConsoleMessage("denice:orb 10 20 30 0 0 50 60"));
 
         Assert.False(_state.OnConsoleMessage(message!));
 
         Assert.Equal(SKRect.Create(10, 20, 30, 30), _state.OrbSlot);
+        Assert.Equal(SKRect.Create(0, 0, 50, 60), _state.OrbArea);
     }
 
     [Fact]
@@ -194,11 +201,11 @@ public sealed class BrowserStateTests
     [Fact]
     public void Contain_PassesItsArgument()
     {
-        int seen = 0;
+        var seen = new StrongBox<int>();
 
-        _state.Contain(value => seen = value, 7);
+        _state.Contain(new Kept(seen, 7));
 
-        Assert.Equal(7, seen);
+        Assert.Equal(7, seen.Value);
         Assert.Null(_state.Failure);
     }
 
@@ -257,5 +264,11 @@ public sealed class BrowserStateTests
         sink.OnAudioPacket([1f], 2, 20);
         Assert.Contains(nameof(ArgumentOutOfRangeException), _state.TakeFailure(), StringComparison.Ordinal);
         Assert.Throws<ArgumentNullException>(() => new ContainedAudioSink(null!));
+    }
+
+    // A contained call that keeps its argument where the test can see it.
+    private readonly struct Kept(StrongBox<int> into, int value) : IContainedCall
+    {
+        public void Run() => into.Value = value;
     }
 }

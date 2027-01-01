@@ -1,0 +1,30 @@
+{
+  "malformed": [],
+  "problems": [],
+  "schema": 1,
+  "tests": {
+    "denice-core": {
+      "layout::tests::a_full_install_survives_a_power_cut": [],
+      "platform::tests::entry_name_matches_the_release_naming_convention": [
+        "release-naming-r1"
+      ],
+      "platform::tests::this_platform_is_one_of_the_six_released": [
+        "platforms-r2"
+      ],
+      "version::tests::higher_height_wins": [],
+      "version::tests::release_outranks_its_own_pre_release": []
+    },
+    "denice-entry::bin/denice-entry": {
+      "hosting::tests::missing_runtime_is_reported_before_loading_anything": [
+        "hosting-r1"
+      ],
+      "hosting::tests::nul_in_an_argument_is_refused": [
+        "hosting-r1",
+        "hosting-r2"
+      ]
+    },
+    "denice-loader::loader_rules": {
+      "starts_the_highest_known_version_and_returns_its_exit_code": []
+    }
+  }
+}

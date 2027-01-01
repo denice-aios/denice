@@ -7,8 +7,8 @@ using Denice.Abstractions.Contracts;
 namespace Denice.Desktop.Settings;
 
 /// <summary>
-/// The recording's settings. Registered in the desktop's Registration.Register and read through <see cref="ISettings"/> at
-/// use.
+/// The recording's settings, listed in <see cref="DesktopSettings.Declarations"/> and read through <see cref="ISettings"/>
+/// at use.
 /// </summary>
 internal static class RecordingSettings
 {
@@ -33,18 +33,21 @@ internal static class RecordingSettings
 
     /// <summary>
     /// Gets the size a recorded run draws and records at off-screen, the window showing it fitted, or
-    /// <see langword="null"/> (<c>window</c>, the default) to follow the window; a run that is not recorded always follows
-    /// the window. Accepted on the command line as <c>--recording.size</c>.
+    /// <see langword="null"/> (the default; the text <c>window</c> is also accepted) to follow the window; a run that is not
+    /// recorded always follows the window. Not saved; given on the command line as <c>--recording.size</c>, by a diagnostics
+    /// script or by a test.
     /// </summary>
     internal static Setting<Size?> Size { get; } = new(
-        SizeName,
-        "The size a recorded run draws and records at, whatever the window's size.",
-        null,
-        Parse,
-        value => value is { } size ? string.Create(CultureInfo.InvariantCulture, $"{size.Width}x{size.Height}") : WindowText,
-        SettingTakesEffect.NextStart,
-        saved: true,
-        commandLine: true);
+        name: SizeName,
+        description: "The size a recorded run draws and records at, whatever the window's size.",
+        defaultValue: null,
+        parseNonNull: Parse,
+        formatNonNull: value => value is { } size ? string.Create(CultureInfo.InvariantCulture, $"{size.Width}x{size.Height}") : WindowText,
+        validate: _ => null,
+        allowsNull: true,
+        storage: SettingStorage.None,
+        allowCLI: true,
+        timing: SettingTiming.AtStartup);
 
     /// <summary>
     /// Reads a <c>recording.size</c> value: <c>window</c>, or <c>&lt;width&gt;x&lt;height&gt;</c> with both plain whole

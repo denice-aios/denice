@@ -99,7 +99,7 @@ public sealed class WindowsBrowserAudioTests
         using var mixer = new WasapiRedirectedClient("endpoint");
         RedirectedAudioClient client = Com(mixer);
         Assert.Equal(0, client.GetMixFormat(out nint mix));
-        Assert.Equal(new WaveFormat(0xFFFE, 2, 48000, 32, true), ComNative.ReadFormat(mix));
+        Assert.Equal(new WaveFormat(0xFFFE, 2, 48000, 32, true), ServiceLookup.Get<IComShapes>().ReadFormat(mix));
         ServiceLookup.Get<IComRuntime>().FreeTaskMemory(mix);
 
         using TaskMemory period = TaskMemory.Zeroed(sizeof(long));
@@ -173,8 +173,8 @@ public sealed class WindowsBrowserAudioTests
         IAudioClient client = ThroughCom<IAudioClient>(Com(managed));
         Assert.Equal(0, client.GetService(typeof(IAudioRenderClient).GUID, out nint renderPointer));
         Assert.Equal(0, client.GetService(typeof(IAudioClock).GUID, out nint clockPointer));
-        IAudioRenderClient render = ComNative.Take<IAudioRenderClient>(renderPointer);
-        IAudioClock audioClock = ComNative.Take<IAudioClock>(clockPointer);
+        IAudioRenderClient render = ServiceLookup.Get<IComShapes>().Take<IAudioRenderClient>(renderPointer);
+        IAudioClock audioClock = ServiceLookup.Get<IComShapes>().Take<IAudioClock>(clockPointer);
 
         InitializeThroughCom(client, audioClock, signal.SafeWaitHandle.DangerousGetHandle());
 
@@ -327,6 +327,32 @@ public sealed class WindowsBrowserAudioTests
         mixer.Dispose();
         mixer.Dispose();
 
+        Assert.Equal(0, core.RegisteredSources);
+    }
+
+    [Fact]
+    public void EachRedirectedSource_JoinsTheMixerItself_AndLeavesItInItsOwnDispose()
+    {
+        using TestLayer t = Begin();
+        MixerCore core = ServiceLookup.Get<MixerCore>();
+        var wave = new WaveOutSource(2, 16);
+        var client = new RedirectedClientSource();
+        try
+        {
+            wave.Join();
+            wave.Join();
+            client.Join();
+            Assert.Equal(2, core.RegisteredSources);
+        }
+        finally
+        {
+            wave.Dispose();
+            client.Dispose();
+        }
+
+        Assert.Equal(0, core.RegisteredSources);
+        wave.Leave();
+        client.Leave();
         Assert.Equal(0, core.RegisteredSources);
     }
 
@@ -531,7 +557,7 @@ public sealed class WindowsBrowserAudioTests
         ISpStreamFormat stream = ThroughCom<ISpStreamFormat>(new SapiOutputStream(new CefAudioSink()));
         Assert.Equal(0, stream.GetFormat(out Guid formatId, out nint format));
         Assert.Equal(new Guid("C31ADBAE-527F-4ff5-A230-F62BB61FF70C"), formatId);
-        Assert.Equal(new WaveFormat(0xFFFE, 1, 48000, 16, false), ComNative.ReadFormat(format));
+        Assert.Equal(new WaveFormat(0xFFFE, 1, 48000, 16, false), ServiceLookup.Get<IComShapes>().ReadFormat(format));
         ServiceLookup.Get<IComRuntime>().FreeTaskMemory(format);
 
         short[] speech = Enumerable.Repeat((short)8192, 480).ToArray();
@@ -608,6 +634,21 @@ public sealed class WindowsBrowserAudioTests
         Assert.Equal(0, core.RegisteredSources);
         Assert.Equal(5u, WaveOutHooks.WriteCall(streams, handle, header.Address));
         Assert.Null(core.Failure);
+    }
+
+    [Fact]
+    public void AWaveOutClose_RecordsAFailureLeavingTheMixer_AndNeverThrowsIntoChromium()
+    {
+        using TestLayer t = Begin();
+        MixerCore core = ServiceLookup.Get<MixerCore>();
+        t.Use<IMixer>(new LeaveFailingMixer(core));
+        var streams = new WaveOutStreams(new WaveOutRedirection());
+        Assert.Equal(0u, OpenWaveOut(streams, 48000, 0, 0, out nint handle));
+        Assert.Equal(1, core.RegisteredSources);
+
+        Assert.Equal(0u, WaveOutHooks.CloseCall(streams, handle));
+
+        Assert.Contains(LeaveFailingMixer.Failure, core.Failure, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -690,6 +731,22 @@ public sealed class WindowsBrowserAudioTests
     {
         Assert.Equal(2_000_000_000L, WasapiMixerOutput.OutputNanoseconds(20_000_000, 10_000_000, 0));
         Assert.Equal(2_010_000_000L, WasapiMixerOutput.OutputNanoseconds(20_000_000, 10_000_000, 480));
+    }
+
+    [Fact]
+    public void ACyclesPlacementFollowsTheFramesWrittenWhileAnyAreQueued_AndStartsAgainAtItsStampWhenNoneWere()
+    {
+        using var output = new WasapiMixerOutput();
+        Assert.Equal(1_000_000_000L, output.Placement(1_000_000_000L, 0, 240));
+
+        // The next fill's stamp is 480 frames (10 ms) later than the frames written, with 240 still queued: the device played
+        // them in order, so the cycle follows the one before it.
+        Assert.Equal(1_005_000_000L, output.Placement(1_015_000_000L, 240, 240));
+        Assert.Equal(1_010_000_000L, output.Placement(1_005_000_000L, 240, 240));
+
+        // A fill that found nothing queued may follow silence the device played: it starts again at its own stamp.
+        Assert.Equal(1_050_000_000L, output.Placement(1_050_000_000L, 0, 240));
+        Assert.Equal(1_055_000_000L, output.Placement(1_070_000_000L, 240, 240));
     }
 
     [Fact]
@@ -807,7 +864,8 @@ public sealed class WindowsBrowserAudioTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void ALostEndpointIsReportedOnceAndTheOutputKeepsReopeningTheDefault(bool lostAtPadding)
+    [RenamedFrom("Denice.CrossPlatform.Tests.WindowsBrowserAudioTests.ALostEndpointIsReportedOnceAndTheOutputKeepsReopeningTheDefault")]
+    public void ALostEndpointIsReportedOnceForEachOutage_AndTheOutputKeepsReopeningTheDefault_AndOnlyWritesItTookAreAccepted(bool lostAtPadding)
     {
         using TestLayer t = Begin();
         using var first = new FakeAudioClient(_clock);
@@ -824,6 +882,7 @@ public sealed class WindowsBrowserAudioTests
         var render = new ConstantRender(0.5f, 0.5f);
         using var output = new WasapiMixerOutput();
         output.Open(render, _clock);
+        WaitUntil(() => output.AcceptedFrames > 0, "the first endpoint took no frames");
 
         // The device disappears and, for a while, no default endpoint exists: one failure, then retries.
         Func<int, FakeEndpoint>? factory = enumerator.Default;
@@ -840,14 +899,53 @@ public sealed class WindowsBrowserAudioTests
         }
 
         WaitUntil(() => enumerator.DefaultCalls >= 3, "the output did not retry the default endpoint");
+        long acceptedWhileLost = output.AcceptedFrames;
+        WaitUntil(() => enumerator.DefaultCalls >= 5, "the output stopped retrying the default endpoint");
+        Assert.Equal(acceptedWhileLost, output.AcceptedFrames);
         CallbackFailure lost = Assert.IsType<CallbackFailure>(render.Failures.First);
         Assert.Same(CallbackSites.MixerRender, lost.Site);
         Assert.True(lost.Expected);
         Assert.Contains("lost its render endpoint (the stream failed with 0x88890004)", lost.Message, StringComparison.Ordinal);
 
+        // The endpoint returns: the reopened stream's own writes, not the reopening, are accepted frames.
         enumerator.Default = factory;
         WaitUntil(() => second.Written.Length > 0, "the output did not resume on the returned endpoint");
+        WaitUntil(() => output.AcceptedFrames > acceptedWhileLost, "the returned endpoint's writes were not accepted");
         Assert.Same(lost, render.Failures.First);
+
+        // Its writes ended the outage, so the next loss is reported again; then the output keeps reopening the endpoint, whose
+        // stream fails before it writes, and a reopen alone accepts nothing.
+        render.Failures.Reset();
+        second.PaddingStatus = DeviceInvalidated;
+        WaitUntil(() => render.Failures.First is not null, "the second outage was not reported");
+        long acceptedAtSecondLoss = output.AcceptedFrames;
+        long reopensAtSecondLoss = output.Reopened;
+        WaitUntil(() => output.Reopened >= reopensAtSecondLoss + 2, "the output did not reopen the failing endpoint");
+        Assert.Equal(acceptedAtSecondLoss, output.AcceptedFrames);
+        output.Close();
+    }
+
+    [Fact]
+    public void AReopenOnTheSameDeviceClient_StartsItsBufferEmpty_WhateverTheLostStreamLeftQueued()
+    {
+        using TestLayer t = Begin();
+
+        // One client serves every open, as in the outage test above. The device stops playing, so the buffer stays full, and
+        // then the stream is lost: every reopen prefills the new stream's whole buffer, which a new IAudioClient's empty buffer
+        // takes, so the lost stream's queued frames never refuse it.
+        using var client = new FakeAudioClient(_clock);
+        var enumerator = new FakeEnumerator { Default = flow => new FakeEndpoint("{default}", flow, client) };
+        t.Use<DeviceEnumeratorMaker>(Maker(() => enumerator));
+        using var output = new WasapiMixerOutput();
+        output.Open(new ConstantRender(0.5f, 0.5f), _clock);
+        client.Stalled = true;
+        WaitUntil(() => client.FullPolls >= 3, "the output never woke to a full device buffer");
+        long reopens = output.Reopened;
+        int calls = enumerator.DefaultCalls;
+
+        client.PaddingStatus = DeviceInvalidated;
+        WaitUntil(() => enumerator.DefaultCalls >= calls + 3, "the output did not reopen the lost endpoint");
+        Assert.True(output.Reopened >= reopens + 2, "a reopen was refused: the new stream's buffer still held the lost stream's queued frames");
         output.Close();
     }
 
@@ -909,7 +1007,7 @@ public sealed class WindowsBrowserAudioTests
 
         string message = await TimedOutStartAsync(output, new ConstantRender(0, 0), () => client.FullPolls >= 3, "the output never woke to a full device buffer").ConfigureAwait(true);
 
-        Match account = Regex.Match(message, @"^The audio output produced no render callback within three seconds: the stream opened: opening began 0 ms into the wait and took 0 ms; wakes from the stream since: (?<wakes>\d+) \((?<full>\d+) with the device buffer full\); reopen attempts: 0 \(0 opened\); no stream failure recorded\.$", RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        Match account = Regex.Match(message, @"^The audio output produced no render callback within three seconds: the stream opened: opening began 0 ms into the wait and took 0 ms; wakes from the stream since: (?<wakes>\d+) \((?<full>\d+) with the device buffer full\); reopen attempts: 0 \(0 opened\); no stream failure recorded\.$", RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout);
         Assert.True(account.Success, message);
         int full = int.Parse(account.Groups["full"].Value, CultureInfo.InvariantCulture);
         Assert.InRange(full, 3, int.Parse(account.Groups["wakes"].Value, CultureInfo.InvariantCulture));
@@ -934,7 +1032,7 @@ public sealed class WindowsBrowserAudioTests
 
         string message = await TimedOutStartAsync(output, render, () => enumerator.DefaultCalls >= 3, "the output did not retry the default endpoint").ConfigureAwait(true);
 
-        Match account = Regex.Match(message, @"^The audio output produced no render callback within three seconds: the stream opened: opening began 0 ms into the wait and took 0 ms; wakes from the stream since: 1 \(0 with the device buffer full\); reopen attempts: (?<attempts>\d+) \(0 opened\); last stream failure: IMMDeviceEnumerator::GetDefaultAudioEndpoint failed with 0x80070490\.$", RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        Match account = Regex.Match(message, @"^The audio output produced no render callback within three seconds: the stream opened: opening began 0 ms into the wait and took 0 ms; wakes from the stream since: 1 \(0 with the device buffer full\); reopen attempts: (?<attempts>\d+) \(0 opened\); last stream failure: IMMDeviceEnumerator::GetDefaultAudioEndpoint failed with 0x80070490\.$", RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout);
         Assert.True(account.Success, message);
         Assert.True(int.Parse(account.Groups["attempts"].Value, CultureInfo.InvariantCulture) >= 2, message);
         Assert.Contains("lost its render endpoint (the stream failed with 0x88890004)", render.Failures.First?.Message, StringComparison.Ordinal);
@@ -1119,7 +1217,7 @@ public sealed class WindowsBrowserAudioTests
     private static void InitializeThroughCom(IAudioClient client, IAudioClock audioClock, nint signal)
     {
         Assert.Equal(0, client.GetMixFormat(out nint mix));
-        Assert.Equal(new WaveFormat(0xFFFE, 2, 48000, 32, true), ComNative.ReadFormat(mix));
+        Assert.Equal(new WaveFormat(0xFFFE, 2, 48000, 32, true), ServiceLookup.Get<IComShapes>().ReadFormat(mix));
         Assert.Equal(0, client.IsFormatSupported(0, mix, 0));
         Assert.Equal(0, client.Initialize(0, EventCallback, 400_000, 0, mix, 0));
         ServiceLookup.Get<IComRuntime>().FreeTaskMemory(mix);
@@ -1136,12 +1234,12 @@ public sealed class WindowsBrowserAudioTests
 
     // A managed COM object as its native caller holds it: exposed as the interface and called through its vtable.
     private static T ThroughCom<T>(object managed)
-        where T : class => ComNative.Take<T>(ServiceLookup.Get<IComRuntime>().Expose(managed, typeof(T).GUID));
+        where T : class => ServiceLookup.Get<IComShapes>().Take<T>(ServiceLookup.Get<IComRuntime>().Expose(managed, typeof(T).GUID));
 
     private static void WithCom(Action body)
     {
         // The recorder's balanced COM lifetime joins the test thread to the multithreaded apartment.
-        using MfNative.Session session = MfNative.OpenSession();
+        using MfNative.Session session = ServiceLookup.Get<IMfNative>().OpenSession();
         body();
     }
 
@@ -1225,6 +1323,8 @@ public sealed class WindowsBrowserAudioTests
     /// <summary>An output whose device cannot start.</summary>
     private sealed class ThrowingOutput : IMixerOutput
     {
+        public long AcceptedFrames => 0;
+
         internal bool Stopped { get; private set; }
 
         public void Open(IMixerRender render, TimeProvider clock) => throw new InvalidOperationException("no device");
@@ -1241,6 +1341,8 @@ public sealed class WindowsBrowserAudioTests
     /// <param name="inner">The fake output.</param>
     private sealed class GivenOutput(FakeMixerOutput inner) : IMixerOutput
     {
+        public long AcceptedFrames => inner.AcceptedFrames;
+
         internal IMixerRender? Render { get; private set; }
 
         internal TimeProvider? Clock { get; private set; }

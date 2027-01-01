@@ -40,8 +40,9 @@ internal static class DisposeOwnedObjectsRunner
     /// <param name="source">The C# source.</param>
     /// <param name="assemblyName">The assembly name, for a rule that turns on it.</param>
     /// <param name="allowUnsafe">Whether unsafe code (pointers) is allowed, as <c>AllowUnsafeBlocks</c> does.</param>
+    /// <param name="path">The path the source file has, for a rule that turns on the file's name; none when omitted.</param>
     /// <returns>The compilation.</returns>
-    internal static async Task<Compilation> CompileAsync(string source, string assemblyName = "OwnershipUnderTest", bool allowUnsafe = false)
+    internal static async Task<Compilation> CompileAsync(string source, string assemblyName = "OwnershipUnderTest", bool allowUnsafe = false, string path = "")
     {
         ImmutableArray<MetadataReference> references = await ReferenceAssemblies.Net.Net90
             .ResolveAsync(LanguageNames.CSharp, CancellationToken.None)
@@ -52,7 +53,7 @@ internal static class DisposeOwnedObjectsRunner
             .Select(path => CSharpSyntaxTree.ParseText(File.ReadAllText(path), path: path));
         CSharpCompilation compilation = CSharpCompilation.Create(
             assemblyName,
-            new[] { CSharpSyntaxTree.ParseText(source), CSharpSyntaxTree.ParseText("global using System;") }.Concat(attributes),
+            new[] { CSharpSyntaxTree.ParseText(source, path: path), CSharpSyntaxTree.ParseText("global using System;") }.Concat(attributes),
             references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Disable, allowUnsafe: allowUnsafe)
                 .WithSpecificDiagnosticOptions(Ca2000.Concat(Ca2213AndCa1001)

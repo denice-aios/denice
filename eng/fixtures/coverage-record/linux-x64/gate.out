@@ -1,0 +1,8 @@
+PASS per-target linux-x64 aggregate(Engine+Runtime+Updates+CrossPlatform+Boundaries+Desktop+Yaml+Scripting): 6790/7890 = 86.06% (min 75%)
+coverage-gate: Denice.CrossPlatform.Linux ordinary tests alone: 1569/2013 = 77.94%; merging the same-target, same-tree hardware report.
+PASS per-target linux-x64 Denice.CrossPlatform.Linux (ordinary + hardware): 1600/2013 = 79.48% (min 75%)
+coverage-gate: Denice.CrossPlatform.Linux.Native ordinary tests alone: 255/655 = 38.93%; merging the same-target, same-tree hardware report.
+PASS per-target linux-x64 Denice.CrossPlatform.Linux.Native (ordinary + hardware): 522/655 = 79.69% (min 75%)
+PASS per-target linux-x64 Denice.CrossPlatform.Posix: 160/200 = 80.00% (min 75%)
+PASS per-target linux-x64 Denice.CrossPlatform.Posix.Native: 10/12 = 83.33% (min 75%)
+PASS per-target linux-x64 Denice.Composition: 190/200 = 95.00% (min 75%)

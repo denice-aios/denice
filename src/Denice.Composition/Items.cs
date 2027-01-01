@@ -5,7 +5,7 @@ using System.Collections.Generic;
 namespace Denice.Composition;
 
 /// <summary>
-/// Every item of one type a request reached, as <see cref="Lookup.AllOf{T}"/> hands them out: the answer
+/// Every item of one type a request reached, as <see cref="IServiceLookup.ResolveAll{T}"/> hands them out: the answer
 /// <see cref="Answered{T}"/> remembers for a list of items, its own type so it is never mistaken for a service registered
 /// as a list.
 /// </summary>

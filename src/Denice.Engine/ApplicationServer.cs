@@ -74,6 +74,12 @@ internal sealed class ApplicationServer : IRunningApplication
     }
 
     /// <inheritdoc />
+    public void RequestFailure() =>
+        _application.Services
+            .GetRequiredService<IHostApplicationLifetime>()
+            .StopApplication();
+
+    /// <inheritdoc />
     public async ValueTask DisposeAsync()
     {
         _probe.Dispose();

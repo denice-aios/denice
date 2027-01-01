@@ -1,0 +1,158 @@
+{
+ "ancestor": {
+  "attempt": 1,
+  "commit": "b033e6c2088ef3f687e4ec66b858a0dc150891b7",
+  "run": 300
+ },
+ "commit": "d41f150366c4a16061b0425ab373ef2c2d95caa9",
+ "date": "2026-12-25T09:00:00Z",
+ "gaps": [],
+ "history": "ancestor",
+ "refused": [],
+ "run": {
+  "attempt": 1,
+  "id": 400
+ },
+ "schema": 1,
+ "tests": [
+  {
+   "cases": [],
+   "first-run": null,
+   "introduced": null,
+   "introduced-unknown": "existing-working-history",
+   "kind": "fact",
+   "language": "csharp",
+   "method": "Denice.Tests.RestoreTabsTests.KeepsOrder",
+   "monikers": [],
+   "previous-names": [],
+   "project": "Denice.Tests",
+   "removed": null,
+   "renamed-from": null,
+   "targets": [
+    "linux-x64"
+   ]
+  },
+  {
+   "cases": [],
+   "first-run": {
+    "attempt": 1,
+    "outcome": "passed",
+    "run": 200,
+    "targets": {
+     "linux-x64": "passed"
+    }
+   },
+   "introduced": {
+    "attempt": 1,
+    "commit": "e0e8b772a4004e3da8a3db52264b9d6de4598ba0",
+    "date": "2026-12-22T09:00:00Z",
+    "pr": null,
+    "run": 200,
+    "work": [
+     {
+      "issue": 410,
+      "pr": 308,
+      "requirements": [
+       "tabs-r3"
+      ],
+      "role": "completes"
+     }
+    ]
+   },
+   "introduced-unknown": null,
+   "kind": "fact",
+   "language": "csharp",
+   "method": "Denice.Tests.RestoreTabsTests.ReopensTabs",
+   "monikers": [
+    "tabs-r3"
+   ],
+   "previous-names": [
+    "Denice.Tests.RestoreTabsTests.ReopensEveryTab"
+   ],
+   "project": "Denice.Tests",
+   "removed": null,
+   "renamed-from": "Denice.Tests.RestoreTabsTests.ReopensEveryTab",
+   "targets": [
+    "linux-x64"
+   ]
+  },
+  {
+   "cases": [],
+   "first-run": null,
+   "introduced": null,
+   "introduced-unknown": "existing-working-history",
+   "kind": "test",
+   "language": "rust",
+   "method": "session::tests::keeps_order",
+   "monikers": [],
+   "previous-names": [],
+   "project": "denice-core",
+   "removed": null,
+   "renamed-from": null,
+   "targets": [
+    "linux-x64"
+   ]
+  },
+  {
+   "cases": [],
+   "first-run": {
+    "attempt": 1,
+    "outcome": "passed",
+    "run": 200,
+    "targets": {
+     "linux-x64": "passed"
+    }
+   },
+   "introduced": {
+    "attempt": 1,
+    "commit": "e0e8b772a4004e3da8a3db52264b9d6de4598ba0",
+    "date": "2026-12-22T09:00:00Z",
+    "pr": null,
+    "run": 200,
+    "work": [
+     {
+      "issue": 410,
+      "pr": 308,
+      "requirements": [
+       "tabs-r3"
+      ],
+      "role": "completes"
+     }
+    ]
+   },
+   "introduced-unknown": null,
+   "kind": "test",
+   "language": "rust",
+   "method": "session::tests::reopens_tabs",
+   "monikers": [
+    "tabs-r3"
+   ],
+   "previous-names": [
+    "session::tests::reopens_every_tab"
+   ],
+   "project": "denice-core",
+   "removed": null,
+   "renamed-from": "session::tests::reopens_every_tab",
+   "targets": [
+    "linux-x64"
+   ]
+  },
+  {
+   "cases": [],
+   "first-run": null,
+   "introduced": null,
+   "introduced-unknown": "existing-working-history",
+   "kind": "test",
+   "language": "rust",
+   "method": "tests::starts",
+   "monikers": [],
+   "previous-names": [],
+   "project": "denice-entry::bin/denice-entry",
+   "removed": null,
+   "renamed-from": null,
+   "targets": [
+    "linux-x64"
+   ]
+  }
+ ]
+}

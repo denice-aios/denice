@@ -81,7 +81,7 @@ internal sealed class RenderEndpoint : IRenderEndpoint
         }
 
         failure = default;
-        return ComNative.Take<IMMDeviceEnumerator>(enumerator);
+        return ServiceLookup.Get<IComShapes>().Take<IMMDeviceEnumerator>(enumerator);
     }
 
     /// <summary>Gets the frames a cycle writes: the stream buffer's free part.</summary>
@@ -127,13 +127,13 @@ internal sealed class RenderEndpoint : IRenderEndpoint
                 return false;
             }
 
-            device = ComNative.Take<IMMDevice>(pointer);
+            device = ServiceLookup.Get<IComShapes>().Take<IMMDevice>(pointer);
             if (!Succeeded(device.Activate(typeof(IAudioClient).GUID, ComNative.AllContexts, 0, out pointer), "IMMDevice::Activate(IAudioClient)", out failure))
             {
                 return false;
             }
 
-            client = ComNative.Take<IAudioClient>(pointer);
+            client = ServiceLookup.Get<IComShapes>().Take<IAudioClient>(pointer);
             if (!TryInitialize(client, sampleRate, out failure)
                 || !Succeeded(client.GetBufferSize(out uint bufferFrames), "IAudioClient::GetBufferSize", out failure))
             {
@@ -149,7 +149,7 @@ internal sealed class RenderEndpoint : IRenderEndpoint
                 return false;
             }
 
-            renderer = ComNative.Take<IAudioRenderClient>(pointer);
+            renderer = ServiceLookup.Get<IComShapes>().Take<IAudioRenderClient>(pointer);
             if (!TryStart(client, renderer, bufferFrames, out failure))
             {
                 return false;
@@ -183,7 +183,7 @@ internal sealed class RenderEndpoint : IRenderEndpoint
     // Shared mode, event driven, float stereo converted by the engine; the format is CoTaskMem for the call.
     private static bool TryInitialize(IAudioClient client, int sampleRate, out ComFailure failure)
     {
-        nint format = ComNative.TaskFormat(sampleRate, 2, 32, floating: true);
+        nint format = ServiceLookup.Get<IComShapes>().TaskFormat(sampleRate, 2, 32, floating: true);
         try
         {
             return Succeeded(client.Initialize(SharedMode, EventCallback | AutoConvertPcm | SourceDefaultQuality, BufferDuration, 0, format, 0), "IAudioClient::Initialize", out failure);

@@ -1,0 +1,31 @@
+{
+  "run": {
+    "attempt": 1,
+    "id": 100,
+    "job": "rust-gate"
+  },
+  "schema": 1,
+  "target": "linux-x64",
+  "tests": [
+    {
+      "method": "version::tests::higher_height_wins",
+      "monikers": [],
+      "outcome": "passed",
+      "project": "denice-core",
+      "runs": {
+        "coverage": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "passed"
+            }
+          ],
+          "cases": [],
+          "origin": null,
+          "outcome": "passed",
+          "skip-reason": null
+        }
+      }
+    }
+  ]
+}

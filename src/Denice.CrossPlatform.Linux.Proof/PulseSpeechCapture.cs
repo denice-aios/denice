@@ -21,7 +21,7 @@ namespace Denice.CrossPlatform.Linux.Proof;
 /// so Chromium's libspeechd, which reads the native environment, connects to the private daemon. Every libpulse call is
 /// IPulseAudio's; the captured fragments arrive as spans.
 /// </summary>
-internal sealed class PulseSpeechCapture : RedirectedStream, IPulseStreamReader, IDisposable
+internal sealed class PulseSpeechCapture : MixerSource, IPulseStreamReader
 {
     private const string SinkPrefix = "denice_speech_";
     private const int OperationRunning = 0;
@@ -89,32 +89,10 @@ internal sealed class PulseSpeechCapture : RedirectedStream, IPulseStreamReader,
     }
 
     /// <inheritdoc />
-    public void Dispose()
+    public override void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
     {
-        if (_connection is null)
-        {
-            return;
-        }
-
-        if (_stream != 0)
-        {
-            Connection.Locked(() =>
-            {
-                _ = ServiceLookup.Get<IPulseAudio>().StreamDisconnect(_stream);
-                ServiceLookup.Get<IPulseAudio>().StreamUnref(_stream);
-            });
-            _stream = 0;
-        }
-
-        if (_module != uint.MaxValue)
-        {
-            Unload(_module);
-            AudioTrace.Note($"unloaded speech sink {Sink} (module {_module})");
-            _module = uint.MaxValue;
-        }
-
-        _connection.Dispose();
-        _connection = null;
+        _ = _ring.MixInto(left, right);
+        ServiceLookup.Get<ISpeechCaptureObserver>().OnMixed(_ring.Mixed, hostNanoseconds);
     }
 
     /// <summary>Points libspeechd at the private daemon through the native environment.</summary>
@@ -122,7 +100,7 @@ internal sealed class PulseSpeechCapture : RedirectedStream, IPulseStreamReader,
     internal static void UseSpeechAddress(string socketPath)
     {
         ServiceLookup.Get<IPulseAudio>().SetEnvironment("SPEECHD_ADDRESS", "unix_socket:" + socketPath);
-        AudioTrace.Note("SPEECHD_ADDRESS=unix_socket:" + socketPath);
+        ServiceLookup.Get<IAudioTrace>().Note("SPEECHD_ADDRESS=unix_socket:" + socketPath);
     }
 
     /// <summary>
@@ -146,18 +124,50 @@ internal sealed class PulseSpeechCapture : RedirectedStream, IPulseStreamReader,
         StartMonitor();
     }
 
-    /// <inheritdoc />
-    internal override void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
-    {
-        _ = _ring.MixInto(left, right);
-        ServiceLookup.Get<ISpeechCaptureObserver>().OnMixed(_ring.Mixed, hostNanoseconds);
-    }
-
     /// <summary>
     /// Starts queuing the monitor's samples for the mixer. Until then they are counted and dropped, so the mix receives no
     /// backlog captured before the source joined it (a full queue of earlier silence measured as a 2.8 s speech lag).
     /// </summary>
     internal void Arm() => _armed = true;
+
+    /// <inheritdoc />
+    protected override void Dispose(bool disposing)
+    {
+        // Out of the mix first, so the render thread never reads the capture while it closes.
+        base.Dispose(disposing);
+        if (disposing)
+        {
+            Close();
+        }
+    }
+
+    private void Close()
+    {
+        if (_connection is null)
+        {
+            return;
+        }
+
+        if (_stream != 0)
+        {
+            Connection.Locked(() =>
+            {
+                _ = ServiceLookup.Get<IPulseAudio>().StreamDisconnect(_stream);
+                ServiceLookup.Get<IPulseAudio>().StreamUnref(_stream);
+            });
+            _stream = 0;
+        }
+
+        if (_module != uint.MaxValue)
+        {
+            Unload(_module);
+            ServiceLookup.Get<IAudioTrace>().Note($"unloaded speech sink {Sink} (module {_module})");
+            _module = uint.MaxValue;
+        }
+
+        _connection.Dispose();
+        _connection = null;
+    }
 
     private void RemoveStaleSinks()
     {
@@ -173,7 +183,7 @@ internal sealed class PulseSpeechCapture : RedirectedStream, IPulseStreamReader,
         foreach (uint stale in _modules)
         {
             Unload(stale);
-            AudioTrace.Note($"unloaded stale speech sink module {stale}");
+            ServiceLookup.Get<IAudioTrace>().Note($"unloaded stale speech sink module {stale}");
         }
     }
 
@@ -188,7 +198,7 @@ internal sealed class PulseSpeechCapture : RedirectedStream, IPulseStreamReader,
             throw new InvalidOperationException("The speech sink did not load.");
         }
 
-        AudioTrace.Note($"loaded speech sink {Sink} (module {_module})");
+        ServiceLookup.Get<IAudioTrace>().Note($"loaded speech sink {Sink} (module {_module})");
     }
 
     private void Unload(uint module)
@@ -223,7 +233,7 @@ internal sealed class PulseSpeechCapture : RedirectedStream, IPulseStreamReader,
             }
         });
         Connection.WaitUntil(() => ServiceLookup.Get<IPulseAudio>().StreamGetState(_stream) == PulseNative.StreamReady, ServiceLookup.Get<TimeProvider>(), "the speech monitor stream");
-        AudioTrace.Note($"recording {Sink}.monitor into the mixer");
+        ServiceLookup.Get<IAudioTrace>().Note($"recording {Sink}.monitor into the mixer");
     }
 
     private void Queue(ReadOnlySpan<float> samples)

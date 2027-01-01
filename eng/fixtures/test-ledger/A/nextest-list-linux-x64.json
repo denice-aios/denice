@@ -1,0 +1,20 @@
+{
+  "rust-build-meta": {},
+  "test-count": 1,
+  "rust-suites": {
+    "denice-core": {
+      "binary-id": "denice-core",
+      "status": "listed",
+      "kind": "lib",
+      "testcases": {
+        "version::tests::higher_height_wins": {
+          "kind": "test",
+          "ignored": false,
+          "filter-match": {
+            "status": "matches"
+          }
+        }
+      }
+    }
+  }
+}

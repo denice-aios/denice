@@ -31,7 +31,7 @@ internal sealed class FakeMixerOutput : IMixerOutput
     private readonly bool _record;
     private readonly CycleRenderer _renderCycle;
     private readonly Action<long, long, long, long>? _observeWake;
-    private readonly MissedSlots _missedSlots;
+    private readonly TimeSpan _bufferedTime;
     private readonly Lock _recording = new();
     private readonly List<float[]> _packets = [];
     private readonly List<long> _packetTimes = [];
@@ -51,7 +51,8 @@ internal sealed class FakeMixerOutput : IMixerOutput
     /// <param name="bufferFrames">The I/O buffer the output models: the frames of one cycle, rendered once per their duration.</param>
     /// <param name="observeWake">Optional wait-start ticks, wake ticks, next slot and chosen slot.</param>
     /// <param name="missedSlots">What a late wake does with the slots that passed while the loop slept.</param>
-    internal FakeMixerOutput(bool record = false, CycleRenderer? renderCycle = null, int bufferFrames = CycleFrames, Action<long, long, long, long>? observeWake = null, MissedSlots missedSlots = MissedSlots.Skip)
+    /// <param name="bufferedTime">How late the output may wake before it skips missed slots. Render without a limit models a continuous server timeline.</param>
+    internal FakeMixerOutput(bool record = false, CycleRenderer? renderCycle = null, int bufferFrames = CycleFrames, Action<long, long, long, long>? observeWake = null, MissedSlots missedSlots = MissedSlots.Skip, TimeSpan? bufferedTime = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(bufferFrames);
         _bufferFrames = bufferFrames;
@@ -60,7 +61,7 @@ internal sealed class FakeMixerOutput : IMixerOutput
         _record = record;
         _renderCycle = renderCycle ?? RenderDirectly;
         _observeWake = observeWake;
-        _missedSlots = missedSlots;
+        _bufferedTime = bufferedTime ?? (missedSlots == MissedSlots.Render ? TimeSpan.MaxValue : TimeSpan.Zero);
     }
 
     /// <summary>Fills one cycle of the mixer into the output's channels, as the OS's device callback would.</summary>
@@ -84,6 +85,10 @@ internal sealed class FakeMixerOutput : IMixerOutput
         /// </summary>
         Render,
     }
+
+    /// <inheritdoc />
+    /// <remarks>The modelled device takes every cycle the output renders.</remarks>
+    public long AcceptedFrames => Interlocked.Read(ref _cycles) * _bufferFrames;
 
     /// <summary>Gets the time one cycle covers, one buffer at 48 kHz: the loop renders a cycle each period on the injected clock.</summary>
     internal TimeSpan Period => Slot(1);
@@ -153,6 +158,38 @@ internal sealed class FakeMixerOutput : IMixerOutput
         }
     }
 
+    /// <summary>
+    /// Gets the cycle to render after a wake: the next one, or, when its slot has already passed and the output skips missed
+    /// slots, the slot due now. An output that renders missed slots renders the next one at once and the loop's next waits are
+    /// already over, so it renders the missed slots back to back until it is back on its schedule.
+    /// </summary>
+    /// <param name="next">First cycle still to render.</param>
+    /// <param name="elapsed">Time since the output started.</param>
+    /// <returns>The next cycle while buffered, otherwise the cycle due now.</returns>
+    internal long NextCycle(long next, TimeSpan elapsed)
+    {
+        long due = elapsed.Ticks * MixerCore.SampleRate / (_bufferFrames * TimeSpan.TicksPerSecond);
+        if (due <= next)
+        {
+            return next;
+        }
+
+        _ = Interlocked.Increment(ref _lateWakes);
+        long late = (elapsed - Slot(next)).Ticks;
+        if (late > Interlocked.Read(ref _longestLateTicks))
+        {
+            _ = Interlocked.Exchange(ref _longestLateTicks, late);
+        }
+
+        if (late <= _bufferedTime.Ticks)
+        {
+            return next;
+        }
+
+        _ = Interlocked.Add(ref _skippedCycles, due - next);
+        return due;
+    }
+
     private static bool IsAudible(float[] samples)
     {
         foreach (float sample in samples)
@@ -195,17 +232,9 @@ internal sealed class FakeMixerOutput : IMixerOutput
             _ = Interlocked.Increment(ref _cycles);
             long next = cycle + 1;
             long waitStarted = _observeWake is null ? 0 : clock.GetTimestamp();
-            TimeSpan wait = Slot(next) - clock.GetElapsedTime(origin);
-            if (wait > TimeSpan.Zero)
+            if (!WaitForSlot(clock, origin, next, stop))
             {
-                try
-                {
-                    Task.Delay(wait, clock, stop).GetAwaiter().GetResult();
-                }
-                catch (TaskCanceledException)
-                {
-                    return;
-                }
+                return;
             }
 
             _ = Interlocked.Increment(ref _wakes);
@@ -215,33 +244,38 @@ internal sealed class FakeMixerOutput : IMixerOutput
         }
     }
 
-    /// <summary>
-    /// Gets the cycle to render after a wake: the next one, or, when its slot has already passed and the output skips missed
-    /// slots, the slot due now. An output that renders missed slots renders the next one at once and the loop's next waits are
-    /// already over, so it renders the missed slots back to back until it is back on its schedule.
-    /// </summary>
-    private long NextCycle(long next, TimeSpan elapsed)
+    private bool WaitForSlot(TimeProvider clock, long origin, long next, CancellationToken stop)
     {
-        long due = elapsed.Ticks * MixerCore.SampleRate / (_bufferFrames * TimeSpan.TicksPerSecond);
-        if (due <= next)
+        TimeSpan deadline = Slot(next);
+        TimeSpan wait = deadline - clock.GetElapsedTime(origin);
+        if (_bufferedTime > TimeSpan.Zero && _bufferedTime < TimeSpan.MaxValue)
         {
-            return next;
+            // The Windows screen fixture models an event-driven output. A timer completing on the pool
+            // can wake the dedicated thread later than the whole buffer. Pace it on the injected clock
+            // instead. NextCycle still charges every late wake against the same buffer duration.
+            while (clock.GetElapsedTime(origin) < deadline)
+            {
+                if (stop.IsCancellationRequested)
+                {
+                    return false;
+                }
+
+                Thread.Yield();
+            }
+        }
+        else if (wait > TimeSpan.Zero)
+        {
+            try
+            {
+                Task.Delay(wait, clock, stop).GetAwaiter().GetResult();
+            }
+            catch (TaskCanceledException)
+            {
+                return false;
+            }
         }
 
-        _ = Interlocked.Increment(ref _lateWakes);
-        long late = (elapsed - Slot(next)).Ticks;
-        if (late > Interlocked.Read(ref _longestLateTicks))
-        {
-            _ = Interlocked.Exchange(ref _longestLateTicks, late);
-        }
-
-        if (_missedSlots == MissedSlots.Render)
-        {
-            return next;
-        }
-
-        _ = Interlocked.Add(ref _skippedCycles, due - next);
-        return due;
+        return true;
     }
 
     /// <summary>Gets a cycle's slot: its time from the start, one buffer period per cycle.</summary>

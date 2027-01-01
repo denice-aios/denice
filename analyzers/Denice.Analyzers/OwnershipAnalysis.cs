@@ -14,7 +14,9 @@ namespace Denice.Analyzers;
 /// region), then the dispose phase walks the body again, reading those objects, and tracks whether each disposable
 /// object is disposed: creations start "not disposed", Dispose and Close calls dispose them, and returning, storing,
 /// adding to a collection or handing to an owner carries them out of the method. Calls to methods, lambdas and local
-/// functions with a body in this compilation are followed with their arguments, up to the configured depth.
+/// functions with a body in this compilation are followed with their arguments, up to the configured depth. Native values
+/// (<see cref="NativeThings.IsNativeValue"/>) are tracked the same way: a native creation starts "not disposed", and a call
+/// that closes, frees or releases one (<see cref="NativeThings.IsRelease"/>) disposes it.
 /// </summary>
 internal sealed partial class OwnershipAnalysis : OperationVisitor<object?, PointsTo>, IOwnershipTransfer
 {
@@ -230,15 +232,20 @@ internal sealed partial class OwnershipAnalysis : OperationVisitor<object?, Poin
         return null;
     }
 
+    // A raw native value that is zero (0, IntPtr.Zero, a null pointer) is the null reference: it names no native thing.
     private static PointsTo ValueOfLiteral(IOperation operation)
     {
         if (operation.ConstantValue.HasValue)
         {
-            return operation.Type is null || operation.ConstantValue.Value is null ? PointsTo.NullLocation : PointsTo.NoLocation;
+            return operation.Type is null || operation.ConstantValue.Value is null || IsNativeZero(operation) ? PointsTo.NullLocation : PointsTo.NoLocation;
         }
 
-        return TypeFacts.IsNonNullableValueType(operation.Type) ? PointsTo.NoLocation : PointsTo.Unknown;
+        return TypeFacts.IsNonNullableValueType(operation.Type) && !NativeThings.IsRawValue(operation.Type) ? PointsTo.NoLocation : PointsTo.Unknown;
     }
+
+    private static bool IsNativeZero(IOperation operation) =>
+        NativeThings.IsRawValue(operation.Type) && operation.ConstantValue.Value is IConvertible number
+        && number.ToDecimal(System.Globalization.CultureInfo.InvariantCulture) == 0;
 
     private bool IsCapture(FlowEntity entity, CaptureId capture) =>
         entity.Equals(FlowEntity.ForCapture(_frame.Graph, capture, entity.Type));
@@ -340,7 +347,7 @@ internal sealed partial class OwnershipAnalysis : OperationVisitor<object?, Poin
             return;
         }
 
-        foreach (ObjectLocation location in _pointsTo.EntityEscapes.Values.SelectMany(locations => locations).Where(location => _types.IsDisposable(location.Type)))
+        foreach (ObjectLocation location in _pointsTo.EntityEscapes.Values.SelectMany(locations => locations).Where(location => _types.IsOwnable(location.Type)))
         {
             SetDisposeState(location, DisposeState.Unknown);
         }

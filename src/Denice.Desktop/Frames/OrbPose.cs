@@ -24,6 +24,21 @@ internal readonly record struct OrbPose(OrbLook Look, int Edge, int CoreRoute, i
     /// <summary>Gets the coin's turns, in full turns: still, then its one full turn (two flips) in the warm-up, then still.</summary>
     internal double CoinTurns { get; init; }
 
+    /// <summary>
+    /// Gets the figure the core becomes (<see cref="OrbFigure"/>): what the showing on the orb's stack shows, or
+    /// <see langword="null"/> for the orb's own, the AAIE mark on its coin.
+    /// </summary>
+    internal OrbFigure? Figure { get; init; }
+
+    /// <summary>Gets the figure's sway about its upright axis, in radians: a held text's, stored with the motion.</summary>
+    internal double Sway { get; init; }
+
+    /// <summary>Gets the figure the core was before it became <see cref="Figure"/>, with its coin's turns and sway, while it changes; otherwise <see langword="null"/>.</summary>
+    internal FigurePlace? Previous { get; init; }
+
+    /// <summary>Gets how far the figure before has become <see cref="Figure"/>, 0..1: 1 when nothing changes.</summary>
+    internal double Change { get; init; } = 1;
+
     /// <summary>Gets the time into the step's clip, from the clip's first step: a boot clip's looks and jitter are stored on it.</summary>
     internal double ClipSeconds { get; init; }
 

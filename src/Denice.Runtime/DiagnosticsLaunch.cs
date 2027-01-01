@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -13,27 +14,28 @@ using Denice.Engine.Diagnostics;
 using Denice.Engine.Messages;
 using Denice.Scripting;
 using Denice.Scripting.Run;
+using Denice.Settings;
 
 namespace Denice.Runtime;
 
 /// <summary>
 /// A diagnostics script launched with <c>denice gui --run.diagnosticsScript &lt;path&gt;</c> (the <c>run.diagnosticsScript</c> setting) (Tim: "Diagnostic scripts must
 /// be cli launched for now.  So it would be a command line param to load it so it can't be hijacked until we have
-/// security."). Before any window: the file is read once and passes the four gates, and its tree is built; a failure
-/// prints the line-numbered error and the launch ends with exit code 1. The run starts when the boot show finishes, on
-/// its own thread: the cards' facts are sent, Diagnostics opens, and the script runs, each snapshot drawn by the runner.
-/// Recorded, its <c>end</c> stops the recording and closes Denice; not recorded, Denice stays open. Once the desktop has
-/// returned, the run's result is written to the run output, one line for the run and one per step, and a run that did
-/// not pass makes the exit code nonzero.
+/// security."). Before the command runs, and so before any window, recording or update check: the file is read once and
+/// passes the four gates, its tree is built and kept for the run, and the settings its <c>settings</c> mapping gives are
+/// attached as the read-only Diagnostics provider (<see cref="Prepare"/>); a failure prints the line-numbered error and the
+/// launch ends with exit code 1. The run starts at the boot show's thump, on
+/// its own thread: the cards' facts are sent and the script runs, each snapshot drawn by the runner. Diagnostics starts
+/// closed: the script opens it (<c>diagnostics.open</c>, or a card shown), so a run that never opens it never shows it.
+/// Recorded, its <c>end</c> stops the recording and closes Denice; not recorded, Denice stays open, unless the script asks
+/// for the application's shutdown (<c>application.stop</c>) or fails: then its run asks for the normal shutdown, recorded
+/// or not, and so does the launch when the run fails before it is a script run at all. Once the desktop has returned, the
+/// run's result is written to the run output, one line for the run and one per step, and a run that did not pass makes the
+/// exit code nonzero. A native test fixture runs its own built script through this same launch
+/// (<see cref="Show"/>, through Denice.TestHelpers), so the fixtures exercise this run, not a copy of it.
 /// </summary>
 internal sealed class DiagnosticsLaunch : IDisposable
 {
-    /// <summary>
-    /// The longest Diagnostics may take to open once the run starts, on the lookup's clock. The screen is ready before the
-    /// boot show finishes, and opening is its warm-up and slide, about a second; ten covers a slow machine.
-    /// </summary>
-    internal static readonly TimeSpan OpenLimit = TimeSpan.FromSeconds(10);
-
     /// <summary>The longest the run may take to end once the desktop has returned, on the lookup's clock.</summary>
     internal static readonly TimeSpan EndLimit = TimeSpan.FromSeconds(10);
 
@@ -41,47 +43,100 @@ internal sealed class DiagnosticsLaunch : IDisposable
     private readonly CancellationTokenSource _stopping = new();
     private readonly TaskCompletionSource _desktopEnded = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Lock _gate = new();
-    private ScriptProgram? _program;
+    private Func<Action<RunSnapshot>, CancellationToken, RunSnapshot>? _program;
     private Task<RunOutcome>? _run;
     private bool _ended;
-
-    /// <summary>Initializes a new instance of the <see cref="DiagnosticsLaunch"/> class.</summary>
-    /// <param name="screen">The core's side of the Diagnostics display.</param>
-    internal DiagnosticsLaunch(DiagnosticsScreen screen) => _screen = screen;
-
-    /// <inheritdoc />
-    public void Dispose() => _stopping.Dispose();
+    private int _disposed;
 
     /// <summary>
-    /// Reads the script once, relative to the current directory, and loads it: the four gates, then the build. A failure
-    /// is written to standard error as <c>DENICE diagnostics script &lt;path&gt;: &lt;error&gt;</c>, the error naming the line.
+    /// Initializes a new instance of the <see cref="DiagnosticsLaunch"/> class, with the core's side of the Diagnostics
+    /// display made on the run's screen channel.
     /// </summary>
-    /// <returns><see langword="true"/> when the script is built and ready to run.</returns>
-    /// <exception cref="InvalidOperationException">No script is named in the <c>run.diagnosticsScript</c> setting.</exception>
-    internal bool Load()
+    /// <param name="channel">The run's screen channel (<see cref="Program.NewScreenChannel"/>).</param>
+    internal DiagnosticsLaunch(ScreenChannel channel) => _screen = DiagnosticsScreen.Create(channel);
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Ends the launch as <see cref="Finish"/> does, without waiting: a run still going is stopped and the recording it opened
+    /// is released, also when the desktop never returned to <see cref="Finish"/> (it threw, or a test fixture failed before
+    /// its end). The stop's token source is disposed once the run has ended, since the run's thread still reads it until then.
+    /// </remarks>
+    public void Dispose()
     {
-        string path = ServiceLookup.Get<ISettings>().Read(RunSettings.DiagnosticsScript)
-            ?? throw new InvalidOperationException("Diagnostics loads only a script run.diagnosticsScript names.");
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        End();
+        Task<RunOutcome>? run = _run;
+        if (run is null || run.IsCompleted)
+        {
+            _stopping.Dispose();
+            return;
+        }
+
+        _ = run.ContinueWith(_ => _stopping.Dispose(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
+    /// <summary>
+    /// Prepares a <c>gui</c> run's Diagnostics: when <c>run.diagnosticsScript</c> names a script, reads it once, relative
+    /// to the current directory, and loads it (the four gates, then the build), then attaches the settings its
+    /// <c>settings</c> mapping gives as the read-only Diagnostics provider, all or none; with no script the provider is
+    /// empty. A failure is written to standard error as <c>DENICE diagnostics script &lt;path&gt;: &lt;error&gt;</c>, the
+    /// error naming the line. The script is selected before its settings load, so a script setting of
+    /// <c>run.diagnosticsScript</c> loads no other script.
+    /// </summary>
+    /// <param name="script">The prepared script, or <see langword="null"/> when the run has none or it failed.</param>
+    /// <returns><see langword="true"/> when the provider is attached, with the script built and ready to run if there is one.</returns>
+    internal static bool Prepare(out ScriptProgram? script)
+    {
+        script = null;
+        if (ServiceLookup.Get<ISettings>().Read(RunSettings.DiagnosticsScript) is not { } path)
+        {
+            return Attached(SettingInputs.AttachDiagnostics([]), path: null);
+        }
+
         string full = Path.GetFullPath(path, ServiceLookup.Get<IEnvironment>().GetCurrentDirectory());
+        ScriptProgram loaded;
         try
         {
-            string text = ServiceLookup.Get<IFileReader>().ReadAllText(full);
-            _screen.AttachDisplay();
-            _program = ScriptEngine.Create().Load(text);
-            return true;
+            loaded = ScriptEngine.Create().Load(ServiceLookup.Get<IFileReader>().ReadAllText(full));
         }
         catch (Exception error) when (error is ScriptException or IOException or UnauthorizedAccessException)
         {
             ServiceLookup.Get<IConsole>().ErrorWriteLine($"DENICE diagnostics script {full}: {error.Message}");
             return false;
         }
+
+        IReadOnlyList<SettingInput> inputs = [.. loaded.Settings.Select(setting => new SettingInput(
+            setting.Name, setting.Text, string.Create(CultureInfo.InvariantCulture, $"Line {setting.Line}")))];
+        if (!Attached(SettingInputs.AttachDiagnostics(inputs), full))
+        {
+            return false;
+        }
+
+        script = loaded;
+        return true;
     }
 
-    /// <summary>Starts the run on its own thread, once; called when the boot show finishes. Nothing starts after the desktop has returned.</summary>
+    /// <summary>
+    /// Opens Diagnostics' display on the run's screen, which draws each step before it runs, and keeps the built script the
+    /// thump starts: the one <see cref="Prepare"/> built, or a native test fixture's, built with its own action list.
+    /// </summary>
+    /// <param name="program">Runs the built script on the calling thread, each snapshot to the first argument.</param>
+    internal void Show(Func<Action<RunSnapshot>, CancellationToken, RunSnapshot> program)
+    {
+        ArgumentNullException.ThrowIfNull(program);
+        _screen.AttachDisplay();
+        _program = program;
+    }
+
+    /// <summary>Starts the run on its own thread, once; called at the boot show's thump. Nothing starts after the desktop has returned.</summary>
     /// <exception cref="InvalidOperationException">No script is loaded.</exception>
     internal void Start()
     {
-        ScriptProgram program = _program ?? throw new InvalidOperationException("Diagnostics starts only a loaded script.");
+        Func<Action<RunSnapshot>, CancellationToken, RunSnapshot> program = _program ?? throw new InvalidOperationException("Diagnostics starts only a loaded script.");
         lock (_gate)
         {
             if (_run is not null || _ended)
@@ -101,18 +156,11 @@ internal sealed class DiagnosticsLaunch : IDisposable
     /// <returns>The desktop's exit code, made nonzero when the run did not pass.</returns>
     internal int Finish(int desktopResult)
     {
-        Task<RunOutcome>? run;
-        lock (_gate)
-        {
-            _ended = true;
-            run = _run;
-        }
-
-        _desktopEnded.TrySetResult();
-        _stopping.Cancel();
+        End();
+        Task<RunOutcome>? run = _run;
         if (run is null)
         {
-            ServiceLookup.Get<IConsole>().ErrorWriteLine("DENICE diagnostics run did not start: the boot show did not finish.");
+            ServiceLookup.Get<IConsole>().ErrorWriteLine("DENICE diagnostics run did not start: the boot show did not reach its thump.");
             return Failed(desktopResult);
         }
 
@@ -157,6 +205,17 @@ internal sealed class DiagnosticsLaunch : IDisposable
 
     private static int Failed(int desktopResult) => desktopResult == 0 ? 1 : desktopResult;
 
+    // Writes each refusal of the script's settings on standard error, naming the script; true when there was none.
+    private static bool Attached(IReadOnlyList<string> problems, string? path)
+    {
+        foreach (string problem in problems)
+        {
+            ServiceLookup.Get<IConsole>().ErrorWriteLine($"DENICE diagnostics script {path}: {problem}");
+        }
+
+        return problems.Count == 0;
+    }
+
     // A step's start or end on the run's clock, as its status and startup lines count; nothing for a moment it never reached.
     private static string TimeText(string name, long? timestamp) => timestamp is { } at
         ? string.Create(CultureInfo.InvariantCulture, $" {name}={ServiceLookup.Get<IRunClock>().MillisecondsAt(at)}")
@@ -169,19 +228,34 @@ internal sealed class DiagnosticsLaunch : IDisposable
         new RunStatus(snapshot.State, snapshot.Stage),
         [.. snapshot.Steps.Select(step => new RunStep(step.Line, step.Command, step.State, step.Stage, step.Reason))]);
 
-    // The run, on its own thread: the cards' facts, Diagnostics opened, then the script. However the run ends (passed,
-    // failed, stopped, not opened, or something thrown) the recording stops, in the finally around the whole run (Tim: "A
+    // Ends the launch, once or again: nothing starts after it, so the run field is final once it returns; the recording's
+    // wait for the desktop's end is released and a run still going is stopped.
+    private void End()
+    {
+        lock (_gate)
+        {
+            _ended = true;
+        }
+
+        _desktopEnded.TrySetResult();
+        _stopping.Cancel();
+    }
+
+    // The run, on its own thread: the cards' facts, then the script, Diagnostics closed until the script opens it. However
+    // the run ends (passed, failed, stopped, or something thrown) the recording stops, in the finally around the whole run (Tim: "A
     // failed or stopped run: does the recording still stop?: Always (a finally around the run)"). The recording stops
     // once: when the script's own finish has stopped it, the finally's stop does nothing.
-    private RunOutcome Run(ScriptProgram program)
+    private RunOutcome Run(Func<Action<RunSnapshot>, CancellationToken, RunSnapshot> program)
     {
-        ServiceLookup.Get<RunRecording>().Open(ServiceLookup.Get<ISettings>().Read(RunSettings.Record) is not null, _desktopEnded.Task);
+        ServiceLookup.Get<RunRecording>().Open(ServiceLookup.Get<ISettings>().Read(RunSettings.RecordingOutputPath) is not null, _desktopEnded.Task);
         try
         {
             RunOutcome outcome;
             try
             {
-                outcome = Open() ?? RunOutcome.Ended(program.Run(snapshot => _screen.ShowRun(Drawn(snapshot)), _stopping.Token));
+                IMachineFacts machine = ServiceLookup.Get<IMachineFacts>();
+                _screen.ShowFacts(MachineCardFacts.Read(machine.OperatingSystem, machine.Processor));
+                outcome = RunOutcome.Ended(program(snapshot => _screen.ShowRun(Drawn(snapshot)), _stopping.Token));
             }
             catch (Exception error) when (error is not OutOfMemoryException)
             {
@@ -191,6 +265,14 @@ internal sealed class DiagnosticsLaunch : IDisposable
             // Written as soon as the run has ended, before its stop closes a recorded run's desktop: should the browser's
             // shutdown end the process, why the run ended is already in the run output.
             Write(outcome);
+
+            // Failed before or outside the script's own run (the cards' facts, or what its finish threw): the launch asks for
+            // the normal shutdown all the same, recorded or not, once why is written.
+            if (outcome.Problem is not null)
+            {
+                ServiceLookup.Get<IRunControl>().RequestEnd();
+            }
+
             return outcome;
         }
         finally
@@ -199,32 +281,10 @@ internal sealed class DiagnosticsLaunch : IDisposable
         }
     }
 
-    // Sends the cards' facts and opens Diagnostics; returns why it did not open, or null once it is open.
-    private RunOutcome? Open()
-    {
-        try
-        {
-            IMachineFacts machine = ServiceLookup.Get<IMachineFacts>();
-            _screen.ShowFacts(MachineCardFacts.Read(machine.OperatingSystem, machine.Processor));
-            _screen.OpenAsync(_stopping.Token).WaitAsync(OpenLimit, ServiceLookup.Get<TimeProvider>(), _stopping.Token).GetAwaiter().GetResult();
-            return null;
-        }
-        catch (TimeoutException)
-        {
-            return RunOutcome.NotOpened($"Diagnostics did not open within {OpenLimit.TotalSeconds:0} seconds.");
-        }
-        catch (Exception error) when (error is OperationCanceledException or MessageException)
-        {
-            return RunOutcome.NotOpened(error.Message);
-        }
-    }
-
     /// <summary>How the run ended: its last snapshot, or the problem that kept it from one, as the error line words it.</summary>
     private sealed record RunOutcome(RunSnapshot? Snapshot, string? Problem)
     {
         internal static RunOutcome Ended(RunSnapshot snapshot) => new(snapshot, null);
-
-        internal static RunOutcome NotOpened(string reason) => new(null, "could not open: " + reason);
 
         internal static RunOutcome Faulted(string reason) => new(null, "run failed: " + reason);
     }

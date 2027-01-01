@@ -1,0 +1,163 @@
+{
+  "data": [
+    {
+      "files": [
+        {
+          "filename": "/home/runner/work/denice/denice/rust/crates/denice-core/src/layout.rs",
+          "summary": {
+            "branches": {
+              "count": 0,
+              "covered": 0,
+              "notcovered": 0,
+              "percent": 0
+            },
+            "functions": {
+              "count": 4,
+              "covered": 3,
+              "percent": 75.0
+            },
+            "instantiations": {
+              "count": 4,
+              "covered": 3,
+              "percent": 75.0
+            },
+            "lines": {
+              "count": 120,
+              "covered": 100,
+              "percent": 83.333333
+            },
+            "mcdc": {
+              "count": 0,
+              "covered": 0,
+              "notcovered": 0,
+              "percent": 0
+            },
+            "regions": {
+              "count": 120,
+              "covered": 100,
+              "notcovered": 20,
+              "percent": 83.333333
+            }
+          }
+        },
+        {
+          "filename": "/home/runner/work/denice/denice/rust/crates/denice-core/src/version.rs",
+          "summary": {
+            "branches": {
+              "count": 0,
+              "covered": 0,
+              "notcovered": 0,
+              "percent": 0
+            },
+            "functions": {
+              "count": 4,
+              "covered": 3,
+              "percent": 75.0
+            },
+            "instantiations": {
+              "count": 4,
+              "covered": 3,
+              "percent": 75.0
+            },
+            "lines": {
+              "count": 80,
+              "covered": 70,
+              "percent": 87.5
+            },
+            "mcdc": {
+              "count": 0,
+              "covered": 0,
+              "notcovered": 0,
+              "percent": 0
+            },
+            "regions": {
+              "count": 80,
+              "covered": 70,
+              "notcovered": 10,
+              "percent": 87.5
+            }
+          }
+        },
+        {
+          "filename": "D:\\a\\denice\\denice\\rust\\crates\\denice-loader\\src\\main.rs",
+          "summary": {
+            "branches": {
+              "count": 0,
+              "covered": 0,
+              "notcovered": 0,
+              "percent": 0
+            },
+            "functions": {
+              "count": 4,
+              "covered": 3,
+              "percent": 75.0
+            },
+            "instantiations": {
+              "count": 4,
+              "covered": 3,
+              "percent": 75.0
+            },
+            "lines": {
+              "count": 60,
+              "covered": 40,
+              "percent": 66.666667
+            },
+            "mcdc": {
+              "count": 0,
+              "covered": 0,
+              "notcovered": 0,
+              "percent": 0
+            },
+            "regions": {
+              "count": 60,
+              "covered": 40,
+              "notcovered": 20,
+              "percent": 66.666667
+            }
+          }
+        }
+      ],
+      "totals": {
+        "branches": {
+          "count": 0,
+          "covered": 0,
+          "notcovered": 0,
+          "percent": 0
+        },
+        "functions": {
+          "count": 4,
+          "covered": 3,
+          "percent": 75.0
+        },
+        "instantiations": {
+          "count": 4,
+          "covered": 3,
+          "percent": 75.0
+        },
+        "lines": {
+          "count": 260,
+          "covered": 210,
+          "percent": 80.769231
+        },
+        "mcdc": {
+          "count": 0,
+          "covered": 0,
+          "notcovered": 0,
+          "percent": 0
+        },
+        "regions": {
+          "count": 260,
+          "covered": 210,
+          "notcovered": 50,
+          "percent": 80.769231
+        }
+      }
+    }
+  ],
+  "type": "llvm.coverage.json.export",
+  "version": "3.0.1",
+  "cargo_llvm_cov": {
+    "version": "0.6.21",
+    "manifest_path": "/home/runner/work/denice/denice/rust/Cargo.toml"
+  }
+}

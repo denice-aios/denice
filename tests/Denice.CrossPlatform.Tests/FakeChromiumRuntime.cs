@@ -74,6 +74,15 @@ internal sealed class FakeChromiumRuntime : IChromiumRuntime
         /// <summary>Gets or sets what closing does after it is recorded (CEF can close a browser at once, inside the call).</summary>
         internal Action? OnClose { get; set; }
 
+        /// <summary>Gets each DevTools evaluation submitted, in order: its identifier (0 when refused), browser and expression.</summary>
+        internal List<Evaluation> Evaluations { get; } = [];
+
+        /// <summary>Gets each DevTools observer registered, in order: its browser, its callback and whether it was closed.</summary>
+        internal List<DevToolsObservation> Observations { get; } = [];
+
+        /// <summary>Gets or sets a value indicating whether DevTools refuses evaluations (submission identifier 0).</summary>
+        internal bool RefuseEvaluations { get; set; }
+
         public void LoadUrl(BrowserHandle browser, string url) => events.Add("load url " + url);
 
         public void WasResized(BrowserHandle browser) => events.Add("resized");
@@ -95,5 +104,45 @@ internal sealed class FakeChromiumRuntime : IChromiumRuntime
         public void RunScript(BrowserHandle browser, string script) => Scripts.Add(script);
 
         public void Release(BrowserHandle browser) => Released.Add(browser);
+
+        public int Evaluate(BrowserHandle browser, string expression)
+        {
+            int id = RefuseEvaluations ? 0 : Evaluations.Count + 1;
+            Evaluations.Add(new Evaluation(id, browser, expression));
+            return id;
+        }
+
+        public IDisposable ObserveDevTools(BrowserHandle browser, Action<int, bool, string> answered)
+        {
+            var observation = new DevToolsObservation(browser, answered);
+            Observations.Add(observation);
+            return observation;
+        }
     }
+
+    /// <summary>One DevTools observer registration on a browser: answers through its callback until it is closed.</summary>
+    /// <param name="browser">The browser it observes.</param>
+    /// <param name="answered">The registered callback.</param>
+    internal sealed class DevToolsObservation(BrowserHandle browser, Action<int, bool, string> answered) : IDisposable
+    {
+        /// <summary>Gets the browser it observes.</summary>
+        internal BrowserHandle Browser => browser;
+
+        /// <summary>Gets a value indicating whether the registration was closed.</summary>
+        internal bool Closed { get; private set; }
+
+        public void Dispose() => Closed = true;
+
+        /// <summary>Delivers one DevTools method result, as CEF does on the browser's thread.</summary>
+        /// <param name="id">The call's identifier.</param>
+        /// <param name="success">Whether the method succeeded.</param>
+        /// <param name="json">Its JSON result or error.</param>
+        internal void Answer(int id, bool success, string json) => answered(id, success, json);
+    }
+
+    /// <summary>One DevTools evaluation submitted.</summary>
+    /// <param name="Id">Its identifier, 0 when refused.</param>
+    /// <param name="Browser">The browser it was submitted to.</param>
+    /// <param name="Expression">The expression.</param>
+    internal sealed record Evaluation(int Id, BrowserHandle Browser, string Expression);
 }

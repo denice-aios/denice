@@ -218,7 +218,7 @@ internal sealed class FakeDesktopWindow : IDesktopWindow, IWindowFrames
         _events.Add(toScreen ? "present" : "draw off screen");
         lock (Presented)
         {
-            Presented.Add(new Presentation(seconds, layout.PixelSize, layout.SceneSize, layout.SceneDestination, layout.WindowSize, layout.WindowDestination, layout.OrbSlot, layout.PageSource, layout.PopupSource, layout.PopupDestination, layout.Look, layout.Pose.Degraded, layout.Pose.Faster, toScreen));
+            Presented.Add(new Presentation(seconds, layout.PixelSize, layout.SceneSize, layout.SceneDestination, layout.WindowSize, layout.WindowDestination, layout.OrbSlot, layout.PageSource, layout.PopupSource, layout.PopupDestination, layout.Look, layout.Pose.Degraded, layout.Pose.Faster, toScreen, layout.StartupFailure));
         }
     }
 
@@ -296,8 +296,9 @@ internal sealed class FakeDesktopWindow : IDesktopWindow, IWindowFrames
     /// <param name="Degraded">How Degraded showed on the orb.</param>
     /// <param name="Faster">Whether the orb played the faster mode (the OS's Reduce Motion setting off).</param>
     /// <param name="ToScreen">Whether it reached the screen.</param>
+    /// <param name="StartupFailure">The mandatory startup failure's cause drawn in the lower left, if any.</param>
     [StructLayout(LayoutKind.Auto)]
-    internal readonly record struct Presentation(double Seconds, SKSizeI Size, SKSizeI SceneSize, SKRect SceneDestination, SKSizeI WindowSize, SKRect WindowDestination, SKRect? OrbSlot, PictureSource? PageSource, PictureSource? PopupSource, SKRect PopupDestination, OrbLook Look, OrbDegradedLook Degraded, bool Faster, bool ToScreen);
+    internal readonly record struct Presentation(double Seconds, SKSizeI Size, SKSizeI SceneSize, SKRect SceneDestination, SKSizeI WindowSize, SKRect WindowDestination, SKRect? OrbSlot, PictureSource? PageSource, PictureSource? PopupSource, SKRect PopupDestination, OrbLook Look, OrbDegradedLook Degraded, bool Faster, bool ToScreen, string? StartupFailure);
 
     private sealed class Scope(FakeDesktopWindow window) : IDisposable
     {

@@ -7,17 +7,24 @@ namespace Denice.Desktop.Browser;
 
 /// <summary>
 /// Keeps the one browser on the application session's current page: the bundled startup page while the server is
-/// unavailable, the application page when a new ready revision appears, and back to the startup page with a retry when
+/// unavailable, the application page when a new ready revision appears (its address carries that revision,
+/// <see cref="ApplicationPageRevision"/>), and back to the startup page with a retry when
 /// the application page fails to load. Called on the desktop's main thread after every browser pump; it never waits.
 /// </summary>
 internal sealed class ApplicationPageFollower
 {
+    /// <summary>The longest a page's load, or a page's Web Audio repair, may take before it counts as failed.</summary>
+    internal static readonly TimeSpan LoadDeadline = TimeSpan.FromSeconds(15);
+
+    /// <summary>The first wait before a failed page, or a failed Web Audio repair, is tried again.</summary>
+    internal static readonly TimeSpan FirstPageRetry = TimeSpan.FromSeconds(1);
+
+    /// <summary>The longest wait between tries, each wait twice the one before.</summary>
+    internal static readonly TimeSpan LongestPageRetry = TimeSpan.FromSeconds(5);
+
     /// <summary>The text the startup page shows when it first loads, without a fragment.</summary>
     private const string StartingStatus = "DENICE is starting.";
     private static readonly TimeSpan Poll = TimeSpan.FromMilliseconds(100);
-    private static readonly TimeSpan LoadDeadline = TimeSpan.FromSeconds(15);
-    private static readonly TimeSpan FirstPageRetry = TimeSpan.FromSeconds(1);
-    private static readonly TimeSpan LongestPageRetry = TimeSpan.FromSeconds(5);
     private readonly long _created;
     private long _lastPoll = long.MinValue;
     private long _navigated;
@@ -143,8 +150,9 @@ internal sealed class ApplicationPageFollower
         {
             _awaitingLoad = false;
             _pageRetry = FirstPageRetry;
+
+            // A loaded page is progress only: the start ends at the one transition to Online (StartupOwner), never here.
             FirstApplicationReady ??= now;
-            startup.Ready();
             return;
         }
 
@@ -157,7 +165,9 @@ internal sealed class ApplicationPageFollower
 
         if (failure is not null)
         {
-            // Back to the startup page; the same ready revision is retried after the back-off.
+            // The application page failed (its load, or its renderer): webengine.page is Down. Back to the startup page; the
+            // same ready revision is retried after the back-off.
+            ServiceLookup.Get<ApplicationPageWatch>().Down(failure);
             startup.FellBack();
             ShowStartupPage(failure, now, session);
             _retryAt = now + (long)(_pageRetry.TotalSeconds * ServiceLookup.Get<TimeProvider>().TimestampFrequency);
@@ -175,7 +185,7 @@ internal sealed class ApplicationPageFollower
         _applicationRevision = state.Revision;
         _retryAt = -1;
         _onApplication = true;
-        Navigate(state.Address!, now);
+        Navigate(ApplicationPageRevision.Of(state.Address!, state.Revision), now);
     }
 
     private void ShowStartupPage(string status, long now, IApplicationSession session)

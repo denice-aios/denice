@@ -2,85 +2,123 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Denice.Abstractions.Contracts;
 
 namespace Denice.Tests.Settings;
 
 /// <summary>
-/// Settings the settings tests register on their own layer (production registers none yet): one of each kind the spec
-/// names. Saved and read at once, saved and read once per run, and one for this run only from the command line.
+/// Settings the settings tests declare on their own managers: one of each kind the specification names. Local and read at
+/// every use; Local and read at startup (also accepted on the command line); Local text that allows both null and an empty
+/// string; a None-storage run input from the command line; and a Server setting, which has no provider yet.
 /// </summary>
 internal static class SampleSettings
 {
-    /// <summary>A saved switch that takes effect at once.</summary>
+    /// <summary>A Local switch read at every use.</summary>
     internal static readonly Setting<bool> Enabled = new(
-        "sample.enabled",
-        "Whether the sample runs.",
-        true,
-        text => text switch
+        name: "sample.enabled",
+        description: "Whether the sample runs.",
+        defaultValue: true,
+        parseNonNull: text => text switch
         {
             "true" => new Ok<bool>(true),
             "false" => new Ok<bool>(false),
             _ => Setting.Refuse<bool>("sample.enabled", text, "true or false"),
         },
-        value => value ? "true" : "false",
-        SettingTakesEffect.Immediately,
-        saved: true,
-        commandLine: false);
+        formatNonNull: value => value ? "true" : "false",
+        validate: _ => null,
+        allowsNull: false,
+        storage: SettingStorage.Local,
+        allowCLI: false,
+        timing: SettingTiming.Immediate);
 
-    /// <summary>A saved choice of word that takes effect at once.</summary>
+    /// <summary>A Local choice of word read at every use.</summary>
     internal static readonly Setting<string> Channel = new(
-        "sample.channel",
-        "Which channel the sample follows.",
-        "stable",
-        text => text is "stable" or "internal" or "pre-release"
-            ? new Ok<string>(text)
-            : Setting.Refuse<string>("sample.channel", text, "pre-release, internal or stable"),
-        value => value,
-        SettingTakesEffect.Immediately,
-        saved: true,
-        commandLine: false);
+        name: "sample.channel",
+        description: "Which channel the sample follows.",
+        defaultValue: "stable",
+        parseNonNull: text => new Ok<string>(text),
+        formatNonNull: value => value,
+        validate: value => value is "stable" or "internal" or "pre-release" ? null : Setting.Refusal("sample.channel", value, "pre-release, internal or stable"),
+        allowsNull: false,
+        storage: SettingStorage.Local,
+        allowCLI: false,
+        timing: SettingTiming.Immediate);
 
-    /// <summary>A saved number of hours that takes effect at once.</summary>
+    /// <summary>A Local number of hours read at every use: integer syntax, then a range.</summary>
     internal static readonly Setting<TimeSpan> Interval = new(
-        "sample.checkIntervalHours",
-        "Hours between the sample's checks.",
-        TimeSpan.FromHours(6),
-        text => Setting.TryParseWhole(text, out int hours) && hours is >= 1 and <= 720
+        name: "sample.checkIntervalHours",
+        description: "Hours between the sample's checks.",
+        defaultValue: TimeSpan.FromHours(6),
+        parseNonNull: text => Setting.TryParseWhole(text, out int hours)
             ? new Ok<TimeSpan>(TimeSpan.FromHours(hours))
             : Setting.Refuse<TimeSpan>("sample.checkIntervalHours", text, "a whole number of hours from 1 to 720"),
-        value => Setting.FormatWhole((int)value.TotalHours),
-        SettingTakesEffect.Immediately,
-        saved: true,
-        commandLine: false);
+        formatNonNull: value => Setting.FormatWhole((int)value.TotalHours),
+        validate: value => value.TotalHours is >= 1 and <= 720 && value.TotalHours % 1 == 0
+            ? null
+            : Setting.Refusal("sample.checkIntervalHours", Setting.FormatWhole((int)value.TotalHours), "a whole number of hours from 1 to 720"),
+        allowsNull: false,
+        storage: SettingStorage.Local,
+        allowCLI: false,
+        timing: SettingTiming.Immediate);
 
-    /// <summary>A saved restart setting, also accepted on the command line.</summary>
+    /// <summary>A Local setting read at startup, also accepted on the command line.</summary>
     internal static readonly Setting<string> GpuProcess = new(
-        "sample.gpuProcess",
-        "Where the sample's graphics run.",
-        "own-process",
-        text => text is "own-process" or "in-process"
+        name: "sample.gpuProcess",
+        description: "Where the sample's graphics run.",
+        defaultValue: "own-process",
+        parseNonNull: text => text is "own-process" or "in-process"
             ? new Ok<string>(text)
             : Setting.Refuse<string>("sample.gpuProcess", text, "in-process or own-process"),
-        value => value,
-        SettingTakesEffect.NextStart,
-        saved: true,
-        commandLine: true);
+        formatNonNull: value => value,
+        validate: _ => null,
+        allowsNull: false,
+        storage: SettingStorage.Local,
+        allowCLI: true,
+        timing: SettingTiming.AtStartup);
 
-    /// <summary>A run setting: never saved, from the command line and tests only.</summary>
+    /// <summary>Local text read at startup that allows null and the empty string as distinct values; its default is null.</summary>
+    internal static readonly Setting<string?> Label = new(
+        name: "sample.label",
+        description: "The sample's label.",
+        defaultValue: null,
+        parseNonNull: text => new Ok<string?>(text),
+        formatNonNull: value => value!,
+        validate: _ => null,
+        allowsNull: true,
+        storage: SettingStorage.Local,
+        allowCLI: true,
+        timing: SettingTiming.AtStartup);
+
+    /// <summary>A run input: no storage, from the command line, a diagnostics script and tests only.</summary>
     internal static readonly Setting<string?> Record = new(
-        "sample.record",
-        "Where the sample records this run.",
-        null,
-        text => new Ok<string?>(text.Length > 0 ? text : null),
-        value => value ?? string.Empty,
-        SettingTakesEffect.NextStart,
-        saved: false,
-        commandLine: true);
+        name: "sample.record",
+        description: "Where the sample records this run.",
+        defaultValue: null,
+        parseNonNull: text => new Ok<string?>(text.Length > 0 ? text : null),
+        formatNonNull: value => value ?? string.Empty,
+        validate: _ => null,
+        allowsNull: true,
+        storage: SettingStorage.None,
+        allowCLI: true,
+        timing: SettingTiming.AtStartup);
 
-    /// <summary>Gets every sample setting, in the order the tests register them.</summary>
-    internal static IReadOnlyList<Setting> All { get; } = [Enabled, Channel, Interval, GpuProcess, Record];
+    /// <summary>A Server setting, accepted on the command line; no Server provider exists yet.</summary>
+    internal static readonly Setting<string> Server = new(
+        name: "sample.server",
+        description: "The sample's server-kept choice.",
+        defaultValue: "a",
+        parseNonNull: text => new Ok<string>(text),
+        formatNonNull: value => value,
+        validate: value => value is "a" or "b" ? null : Setting.Refusal("sample.server", value, "a or b"),
+        allowsNull: false,
+        storage: SettingStorage.Server,
+        allowCLI: true,
+        timing: SettingTiming.Immediate);
+
+    /// <summary>Gets every sample setting, in the order the tests declare them.</summary>
+    internal static IReadOnlyList<Setting> All { get; } = [Enabled, Channel, Interval, GpuProcess, Label, Record, Server];
 
     /// <summary>Gets the sample settings <c>settings.yaml</c> may hold, in order.</summary>
-    internal static IReadOnlyList<Setting> Saved { get; } = [.. All.Where(setting => setting.Saved)];
+    internal static IReadOnlyList<Setting> Local { get; } = [.. All.Where(setting => setting.Storage == SettingStorage.Local)];
 }

@@ -14,7 +14,7 @@ namespace Denice.CrossPlatform.Tests;
 /// (<see cref="BootRecording.EarliestReadySeconds"/>).
 /// </param>
 /// <param name="FlashEvidence">
-/// When the run flashed the page with a tone, the flash's path through Chromium (<see cref="AvSync.FlashWithToneAsync"/>)
+/// When the run flashed the page with a tone, the flash's path through Chromium (<see cref="AvSync.TraceMarkerAsync"/>)
 /// and the host's frame loop after its press (<see cref="Denice.Abstractions.Contracts.IPlatformDesktop.FrameTimeline"/>);
 /// null when it did not.
 /// </param>

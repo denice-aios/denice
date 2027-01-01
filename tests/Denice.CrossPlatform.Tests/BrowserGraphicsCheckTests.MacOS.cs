@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Desktop;
 using Denice.CrossPlatform.MacOS.Native.Hardware.Desktop;
 using Denice.TestHelpers;
@@ -108,7 +109,7 @@ public sealed class BrowserGraphicsCheckTests
     // registered on the check's own layer.
     private void Check()
     {
-        using TestLayer layer = TestLookup.Begin(Unfaked.Fail).Use(FakePlatformSystem.Create(_model)).Use<IMetalRendererProbe>(_probe);
-        BrowserGraphicsCheck.EnsureSupported();
+        using TestLayer layer = TestLookup.Begin(Unfaked.Fail).Use(FakePlatformSystem.Create(_model)).Use<IMetalRendererProbe>(_probe).Shared<IBrowserGraphicsCheck>(_ => new BrowserGraphicsCheck());
+        ServiceLookup.Get<IBrowserGraphicsCheck>().EnsureSupported();
     }
 }

@@ -1,6 +1,8 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using Denice.Scripting.Values;
 using Denice.Yaml;
@@ -8,8 +10,9 @@ using Denice.Yaml;
 namespace Denice.Scripting.Script;
 
 /// <summary>
-/// Gate 2 (Shape): turns the YAML nodes into the language's nodes. A script is <c>language: denice-script/1</c> and a
-/// <c>run</c> list; each step is one command (<c>call</c>, <c>end</c>, <c>if</c>, <c>switch</c>, <c>for-each</c>,
+/// Gate 2 (Shape): turns the YAML nodes into the language's nodes. A script is <c>language: denice-script/1</c>, an
+/// optional <c>settings</c> mapping of setting names to scalar values, an optional <c>features</c> list of the GitHub
+/// issue numbers of the Features it demonstrates (read by CI's recording check, not by the run), and a <c>run</c> list; each step is one command (<c>call</c>, <c>end</c>, <c>if</c>, <c>switch</c>, <c>for-each</c>,
 /// <c>while</c>) with its own fields. Every key in a mapping is different; repeats are list items.
 /// </summary>
 internal static class ScriptShape
@@ -30,7 +33,7 @@ internal static class ScriptShape
             throw ScriptFields.Shape(root.Line, $"A script is a mapping that starts with language: {Language}.");
         }
 
-        ScriptFields fields = ScriptFields.Of(script, "A script", script.Line, ["language", "run"], []);
+        ScriptFields fields = ScriptFields.Of(script, "A script", script.Line, ["language", "run"], ["settings", "features"]);
         YamlEntry language = fields.Required("language");
         if (language.Value is not YamlScalar { Text: Language })
         {
@@ -44,8 +47,50 @@ internal static class ScriptShape
             throw ScriptFields.Shape(language.Line, $"language is {Language}, not {named}.");
         }
 
+        CheckFeatures(fields.Optional("features"));
         YamlEntry run = fields.Required("run");
-        return new ScriptDocument(Steps(run), run.Value.LastLine);
+        return new ScriptDocument(Settings(fields.Optional("settings")), Steps(run), run.Value.LastLine);
+    }
+
+    // settings: name: value pairs, each value one scalar; a plain null is null. A name with no value is refused: null is
+    // written as null. The names and values are checked against the setting declarations when the run's settings load.
+    private static IReadOnlyList<ScriptSetting> Settings(YamlEntry? field)
+    {
+        if (field is null)
+        {
+            return [];
+        }
+
+        if (field.Value is not YamlMapping settings)
+        {
+            throw ScriptFields.Shape(field.Line, "settings holds setting: value pairs, like settings: { browser.debugPort: 9222 }.");
+        }
+
+        return [.. settings.Entries.Select(entry => entry.Value switch
+        {
+            YamlScalar scalar => new ScriptSetting(entry.Line, entry.Key, scalar.Value),
+            YamlEmpty => throw ScriptFields.Shape(entry.Line, $"{entry.Key} has no value; write null for null."),
+            _ => throw ScriptFields.Shape(entry.Line, $"{entry.Key} takes one value, not a list or a mapping."),
+        })];
+    }
+
+    // features: [ 410, 431 ]: the issue numbers of the Features a recording of this script demonstrates. The run does not
+    // use them; eng/write-diagnostics-sidecar.sh copies them into the recording's identity for CI's recording check.
+    private static void CheckFeatures(YamlEntry? field)
+    {
+        if (field is null)
+        {
+            return;
+        }
+
+        bool numbers = field.Value is YamlSequence list && list.Items.All(item =>
+            item is YamlScalar scalar
+            && int.TryParse(scalar.Text, NumberStyles.None, CultureInfo.InvariantCulture, out int number)
+            && number > 0);
+        if (!numbers)
+        {
+            throw ScriptFields.Shape(field.Line, "features lists the issue numbers of the Features the script demonstrates, like features: [ 410 ].");
+        }
     }
 
     // A field that holds a list of steps, at least one.
@@ -88,7 +133,9 @@ internal static class ScriptShape
         return new CallStep(command.Line, name.Text, action.Line, Arguments(fields.Optional("with")));
     }
 
-    // with: name: literal pairs, such as { card: os }.
+    // with: name: literal pairs, such as { card: os }. A literal is a scalar, or a list or mapping of literals, read as
+    // data (a list, a record), never as a value to work out; each part's line is kept by its YAML path for the action's
+    // reader.
     private static IReadOnlyList<CallArgument> Arguments(YamlEntry? with)
     {
         if (with is null)
@@ -101,9 +148,24 @@ internal static class ScriptShape
             throw ScriptFields.Shape(with.Line, "with holds name: value pairs, like with: { card: os }.");
         }
 
-        return [.. arguments.Entries.Select(argument => argument.Value is YamlScalar literal
-            ? new CallArgument(argument.Line, argument.Key, ValueShape.Literal(literal).Value)
-            : throw ScriptFields.Shape(argument.Line, $"{argument.Key} is a literal, like {argument.Key}: os."))];
+        return [.. arguments.Entries.Select(argument =>
+        {
+            var lines = new Dictionary<string, int>(StringComparer.Ordinal);
+            return new CallArgument(argument.Line, argument.Key, Literal(argument.Value, argument.Key, argument.Line, lines), lines);
+        })];
+    }
+
+    // A literal of an argument at its YAML path: a scalar, or a list or mapping of literals, each part's line kept.
+    private static ScriptValue Literal(YamlNode node, string path, int line, Dictionary<string, int> lines)
+    {
+        lines[path] = line;
+        return node switch
+        {
+            YamlScalar scalar => ValueShape.Literal(scalar).Value,
+            YamlSequence list => ScriptValue.List(list.Items.Select((item, index) => Literal(item, $"{path}[{index}]", item.Line, lines))),
+            YamlMapping record => ScriptValue.Record(record.Entries.Select(entry => KeyValuePair.Create(entry.Key, Literal(entry.Value, $"{path}.{entry.Key}", entry.Line, lines)))),
+            _ => throw ScriptFields.Shape(line, $"{path} needs a value."),
+        };
     }
 
     private static IfStep If(YamlEntry command)

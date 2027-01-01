@@ -22,8 +22,12 @@ internal sealed unsafe class AppKitApplication : IAppKitApplication
     // (0xFF00000000), from Foundation's NSProcessInfo.h.
     private const long TimelyActivityOptions = 0x00EFFFFFL | 0xFF00000000L;
 
+    // Kept for the process (NativeOwnerTable.KeepsForProcess): loaded on first use and never unloaded.
+    private static readonly Lazy<nint> AppKitLibrary = new(() => NativeLibrary.Load(AppKit));
+
     // Native callback slot: read only inside the CefAppProtocol callbacks (IsHandling, SendEventNested), on the main thread.
     private static bool handlingEvent;
+
     private nint _application;
     private bool _quitRequested;
 
@@ -47,7 +51,7 @@ internal sealed unsafe class AppKitApplication : IAppKitApplication
         }
 
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
-        _ = NativeLibrary.Load(AppKit);
+        LoadAppKit();
         nint cls = runtime.AllocateClass(runtime.Class("NSApplication"), ClassName);
         if (cls == 0)
         {
@@ -115,6 +119,14 @@ internal sealed unsafe class AppKitApplication : IAppKitApplication
         // The returned activity is not owned by the caller; it is retained until it ends.
         return new Activity(processInfo, runtime.Call(activity, "retain"));
     }
+
+    /// <summary>Loads AppKit, the one AppKit handle in the process, kept here for the process.</summary>
+    internal static void LoadAppKit() => _ = AppKitLibrary.Value;
+
+    /// <summary>Gets the address of one of AppKit's exports, through the one AppKit handle.</summary>
+    /// <param name="symbol">The exported symbol.</param>
+    /// <returns>Its address.</returns>
+    internal static nint AppKitExport(string symbol) => NativeLibrary.GetExport(AppKitLibrary.Value, symbol);
 
     private static void Add(IObjectiveCRuntime runtime, nint cls, string selector, nint method, string encoding)
     {

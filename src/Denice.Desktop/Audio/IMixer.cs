@@ -1,6 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.Abstractions.Contracts;
+using Denice.CrossPlatform.Failures;
 
 namespace Denice.Desktop.Audio;
 
@@ -30,11 +30,11 @@ public interface IMixer : IMixerRender
 
     /// <summary>
     /// Adds a source to the snapshot the render thread reads; registering a registered source changes nothing. The source is
-    /// found again by reference, so the same handle must be passed to <see cref="Unregister"/>.
+    /// found again by reference, so the same source must be passed to <see cref="Unregister"/>.
     /// </summary>
-    /// <param name="source">The source: an OS's handle to its stream, which its registered redirected-source mixing reads.</param>
+    /// <param name="source">The source: an OS's stream, which mixes itself.</param>
     /// <returns>The source's registration.</returns>
-    IMixerClaim Register(Handle source);
+    IMixerClaim Register(IMixerSource source);
 
     /// <summary>
     /// Takes the source out of the mix and returns only when the render thread is not inside its mix call and can never
@@ -42,8 +42,14 @@ public interface IMixer : IMixerRender
     /// lasts exactly as long as the source's own running call. Waiting longer than two seconds is reported while the wait
     /// continues.
     /// </summary>
-    /// <param name="source">The source, the same handle passed to <see cref="Register"/>.</param>
-    void Unregister(Handle source);
+    /// <param name="source">The source, the same one passed to <see cref="Register"/>; one that is not registered changes nothing.</param>
+    void Unregister(IMixerSource source);
+
+    /// <summary>Records a failure at one of the mixer's callback sites on the mixer's own recorder, for the main thread.</summary>
+    /// <param name="site">The callback site.</param>
+    /// <param name="failure">The exception.</param>
+    /// <returns><see langword="false"/> for a fatal runtime failure, which is not recorded; otherwise <see langword="true"/>.</returns>
+    bool RecordFailure(CallbackSite site, Exception failure);
 
     /// <summary>Queues speech already converted to the mixer rate, as one mono block.</summary>
     /// <param name="samples">The 48 kHz mono samples.</param>
@@ -62,5 +68,9 @@ public interface IMixer : IMixerRender
     /// <param name="hostNanoseconds">The host timestamp used by the mixer to schedule sound.</param>
     /// <param name="captureNanoseconds">The position of the first mixed sample on the capture timeline.</param>
     /// <param name="silentThroughNanoseconds">The latest capture time known to be silent if the cycle has no source.</param>
-    void RenderCycle(Span<float> left, Span<float> right, long hostNanoseconds, long captureNanoseconds, long silentThroughNanoseconds);
+    /// <param name="placementNanoseconds">
+    /// The cycle's first frame on the output's own sample sequence, which places the warm-up's lead and cue and decides when
+    /// a cycle is placed again; <see langword="null"/> places on <paramref name="captureNanoseconds"/>.
+    /// </param>
+    void RenderCycle(Span<float> left, Span<float> right, long hostNanoseconds, long captureNanoseconds, long silentThroughNanoseconds, long? placementNanoseconds = null);
 }

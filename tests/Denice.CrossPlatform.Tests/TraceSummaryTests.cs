@@ -10,7 +10,8 @@ namespace Denice.CrossPlatform.Tests;
 /// The screen fixtures' Chromium trace summary (<see cref="TraceSummary"/>): a long thread task is named with the code
 /// that posted it, so the log of a run whose page frames stalled says what the stalled thread ran (#250); and a press's
 /// frame is followed from its pointerdown to the paint handed to the host, so a flash that reaches the recording late says
-/// which step held it (#195).
+/// which step held it (#195); and a column of the screen's slide that jumped is explained from the slide's trace: the
+/// #250 GPU-process stall, the host's gap in frame requests, or no cause found.
 /// </summary>
 public sealed class TraceSummaryTests
 {
@@ -59,6 +60,100 @@ public sealed class TraceSummaryTests
     {
         TraceSummary.PressPath([PressTrace(withPress: false)]).Should().StartWith("press path: the trace has no pointerdown");
         TraceSummary.PressFrames([PressTrace(withPress: false)]).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AJumpInsideAGpuProcessStallIsThatStall()
+    {
+        string cause = TraceSummary.JumpCause([MoveTrace(stallMilliseconds: 387)], 0, from: 150, to: 300);
+
+        cause.Should().Be("Chromium's GPU process stalled 387 ms (CrGpuMain task alongside a Dawn worker task, posted from gpu/ipc/service/gpu_channel.cc ExecuteDeferredRequest)");
+        cause.Should().StartWith(TraceSummary.GpuProcessStalled, "only this cause's failure carries the screen test's Unstable signature");
+    }
+
+    [Fact]
+    public void AJumpOutsideTheStallIsNotTheStall() =>
+        TraceSummary.JumpCause([MoveTrace(stallMilliseconds: 387)], 0, from: 600, to: 700).Should()
+            .Be("no cause found in the trace (the longest wait between the host's frame requests through it was 16 ms)");
+
+    [Fact]
+    public void TheJumpIsTimedFromItsOwnMovesMark() =>
+        TraceSummary.JumpCause([MoveTrace(stallMilliseconds: 387)], 1, from: 150, to: 300).Should().NotStartWith(TraceSummary.GpuProcessStalled, "the second move starts 2 s later");
+
+    [Theory]
+    [InlineData(200, true)]
+    [InlineData(450, true)]
+    [InlineData(199, false)]
+    [InlineData(451, false)]
+    public void OnlyATaskOf200To450MsIsTheStall(int stallMilliseconds, bool stall) =>
+        TraceSummary.JumpCause([MoveTrace(stallMilliseconds)], 0, from: 150, to: 190).StartsWith(TraceSummary.GpuProcessStalled, StringComparison.Ordinal).Should().Be(stall);
+
+    [Fact]
+    public void AGpuProcessTaskWithNoDawnWorkerTaskBesideItIsNotTheStall() =>
+        TraceSummary.JumpCause([MoveTrace(stallMilliseconds: 387, dawn: false)], 0, from: 150, to: 300).Should().NotStartWith(TraceSummary.GpuProcessStalled);
+
+    [Fact]
+    public void AJumpThroughAGapInTheHostsFrameRequestsIsTheHostsGap() =>
+        TraceSummary.JumpCause([MoveTrace(stallMilliseconds: null, hostGapFrom: 140, hostGapMilliseconds: 240)], 0, from: 150, to: 300).Should()
+            .Be("our host sent no frame requests for 256 ms", "the last request before the gap was at 128 ms and the next at 384 ms");
+
+    [Fact]
+    public void ATraceWithoutTheMovesMarkSaysSo() =>
+        TraceSummary.JumpCause([], 0, from: 150, to: 300).Should().Be("no cause found: the trace has no mark of the move's start");
+
+    [Fact]
+    public void AColumnThatJumpedIsExplainedAndOneThatGlidedIsNot()
+    {
+        // Column 1 (the orb) jumps from 766 to 402 between 150 and 300 ms; column 2 (the display) glides.
+        JsonNode state = new JsonObject { ["motion"] = JsonNode.Parse("[[0,766,900],[150,766,880],[300,402,860],[316,402,840],[332,402,820],[348,402,800],[364,402,780],[380,402,760]]") };
+
+        IReadOnlyDictionary<int, string> jumps = ScreenSlice.ExplainJumps(state, [MoveTrace(stallMilliseconds: 387)], 0);
+
+        jumps[1].Should().StartWith(TraceSummary.GpuProcessStalled);
+        jumps.Should().NotContainKey(2, "the display glided");
+        state.ToJsonString().Should().NotContain(TraceSummary.GpuProcessStalled, "the state is printed by the layout checks' failures, which must not carry a jump's cause");
+    }
+
+    [Fact]
+    public void AStallWithoutAJumpExplainsNothing()
+    {
+        JsonNode state = new JsonObject { ["motion"] = JsonNode.Parse("[[0,766,900],[16,700,880],[32,640,860],[48,580,840],[64,520,820],[80,460,800],[96,402,780]]") };
+
+        ScreenSlice.ExplainJumps(state, [MoveTrace(stallMilliseconds: 387)], 0).Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// A trace of two moves: each move's mark (at 1 s and 3 s, an instant event as the live trace has it), the host's frame requests every 16 ms from 1 s to 4 s (none
+    /// for the gap given, from the first mark), and, when given, a CrGpuMain task posted from the GPU channel 100 ms after
+    /// the first mark with a Dawn worker task beside it.
+    /// </summary>
+    private static JsonObject MoveTrace(int? stallMilliseconds, bool dawn = true, int hostGapFrom = 0, int hostGapMilliseconds = 0)
+    {
+        const int Mark = 1_000_000;
+        var events = new JsonArray(
+            JsonNode.Parse("""{ "ph": "M", "name": "thread_name", "pid": 1, "tid": 2, "args": { "name": "CrGpuMain" } }"""),
+            JsonNode.Parse("""{ "ph": "M", "name": "thread_name", "pid": 1, "tid": 3, "args": { "name": "ThreadPoolForegroundWorker" } }"""),
+            JsonNode.Parse("""{ "ph": "M", "name": "thread_name", "pid": 2, "tid": 4, "args": { "name": "VizCompositorThread" } }"""),
+            JsonNode.Parse($$"""{ "ph": "I", "s": "t", "cat": "blink.user_timing", "name": "{{TraceSummary.MotionMark}}", "pid": 3, "tid": 5, "ts": {{Mark}} }"""),
+            JsonNode.Parse($$"""{ "ph": "I", "s": "t", "cat": "blink.user_timing", "name": "{{TraceSummary.MotionMark}}", "pid": 3, "tid": 5, "ts": {{Mark + 2_000_000}} }"""));
+        for (int at = Mark; at < Mark + 3_000_000; at += 16_000)
+        {
+            if (at < Mark + (hostGapFrom * 1000) || at >= Mark + ((hostGapFrom + hostGapMilliseconds) * 1000))
+            {
+                events.Add(JsonNode.Parse($$"""{ "ph": "X", "name": "ExternalBeginFrameSource::OnBeginFrame", "pid": 2, "tid": 4, "ts": {{at}}, "dur": 100 }"""));
+            }
+        }
+
+        if (stallMilliseconds is { } stall)
+        {
+            events.Add(JsonNode.Parse($$"""{ "ph": "X", "name": "ThreadControllerImpl::RunTask", "pid": 1, "tid": 2, "ts": {{Mark + 100_000}}, "dur": {{stall * 1000}}, "args": { "src_file": "gpu/ipc/service/gpu_channel.cc", "src_func": "ExecuteDeferredRequest" } }"""));
+            if (dawn)
+            {
+                events.Add(JsonNode.Parse($$"""{ "ph": "X", "name": "DawnPlatformImpl::RunWorkerTask", "pid": 1, "tid": 3, "ts": {{Mark + 150_000}}, "dur": 20000 }"""));
+            }
+        }
+
+        return new JsonObject { ["method"] = "Tracing.dataCollected", ["params"] = new JsonObject { ["value"] = events } };
     }
 
     /// <summary>

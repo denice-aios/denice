@@ -1,0 +1,37 @@
+{
+  "assembly": "Denice.Tests",
+  "schema": 1,
+  "tests": [
+    {
+      "case-sources": [],
+      "class": "Denice.Tests.RestoreTabsTests",
+      "kind": "fact",
+      "method": "Denice.Tests.RestoreTabsTests.KeepsOrder",
+      "monikers": [],
+      "renamed-from": null,
+      "unstable": []
+    },
+    {
+      "case-sources": [],
+      "class": "Denice.Tests.RestoreTabsTests",
+      "kind": "fact",
+      "method": "Denice.Tests.RestoreTabsTests.ReopensEveryTab",
+      "monikers": [
+        "tabs-r3"
+      ],
+      "renamed-from": "Denice.Tests.RestoreTabsTests.ReopensTabs",
+      "unstable": []
+    },
+    {
+      "case-sources": [],
+      "class": "Denice.Tests.RestoreTabsTests",
+      "kind": "fact",
+      "method": "Denice.Tests.RestoreTabsTests.ReopensTabs",
+      "monikers": [
+        "tabs-r3"
+      ],
+      "renamed-from": null,
+      "unstable": []
+    }
+  ]
+}

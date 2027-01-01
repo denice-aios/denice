@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using Denice.Abstractions.Contracts;
+using Denice.Settings;
 using Denice.TestHelpers;
 
 namespace Denice.Runtime.Tests;
@@ -40,6 +41,25 @@ internal static class CliRunner
         FakeEnvironment.Create(
             home: home,
             variables: new Dictionary<string, string>(StringComparer.Ordinal) { ["LOCALAPPDATA"] = home });
+
+    /// <summary>
+    /// Invokes the CLI as a new Denice process in <paramref name="home"/> would run: on a layer whose settings manager is a
+    /// new production one (the settings file, then the declared defaults) with the given settings declared first, so what a
+    /// command saves is in that home's settings file, and the next run reads it from there.
+    /// </summary>
+    /// <param name="home">The temporary folder that stands in for the user's home.</param>
+    /// <param name="declarations">Settings the test declares before the run's own.</param>
+    /// <param name="args">The command-line arguments.</param>
+    /// <returns>The captured exit code and console output.</returns>
+    public static CliResult RunAsNewProcess(string home, IReadOnlyList<Setting> declarations, params string[] args)
+    {
+        ISettings settings = new SettingsManager();
+        ((ISettingsManager)settings).DeclareSettings(declarations);
+        var recorder = new RecordingConsole(string.Empty);
+        using TestLayer t = TestLookup.Begin(settings).Use(recorder.Console).Use(HomeEnvironment(home));
+        int exitCode = new Program(args).Run().GetAwaiter().GetResult();
+        return new CliResult(exitCode, recorder.Output, recorder.Error);
+    }
 
     private static CliResult Run(IEnvironment? environment, string[] args)
     {

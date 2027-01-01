@@ -16,9 +16,9 @@ using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
-using Denice.Desktop.Settings;
 using Denice.Engine;
 using Denice.TestHelpers;
+using Denice.Tests.Shared;
 using SkiaSharp;
 using Xilium.CefGlue;
 using Xunit;
@@ -36,9 +36,15 @@ public sealed partial class DesktopGpuTests
     /// glibc aborts with "free(): invalid pointer" when the bytes before it fail its checks (GPU run 46531037844) and
     /// otherwise accepts the foreign pointer silently. The fixtures that start CEF carry it.
     /// </summary>
-    private const string CefXFreeAllocatorMismatch = "cef#4384 XFree allocator mismatch https://github.com/chromiumembedded/cef/issues/4384";
+    private const string CefXFreeAllocatorMismatch = "cef#4384 XFree allocator mismatch";
 
-    /// <summary>glibc's abort message for <see cref="CefXFreeAllocatorMismatch"/>, as the fixture's own output carries it.</summary>
+    /// <summary>The issue that tracks <see cref="CefXFreeAllocatorMismatch"/>.</summary>
+    private const string CefXFreeIssue = "https://github.com/chromiumembedded/cef/issues/4384";
+
+    /// <summary>
+    /// glibc's abort message for <see cref="CefXFreeAllocatorMismatch"/>. glibc writes it to standard error, which the failure's
+    /// message carries (<see cref="FixtureChildProcess.RunToSuccessAsync"/>: the child's exit code and its standard error).
+    /// </summary>
     private const string CefXFreeAbort = "free(): invalid pointer";
 
     private const string CefImportScenario = "cef-import";
@@ -56,9 +62,6 @@ public sealed partial class DesktopGpuTests
         + "function tone(f){const c=new AudioContext({sampleRate:48000});const o=c.createOscillator();const g=c.createGain();g.gain.value=0.25;o.frequency.value=f;o.connect(g).connect(c.destination);o.start();o.stop(c.currentTime+0.4);o.onended=()=>setTimeout(()=>c.close(),200);}"
         + "</script></body></html>";
 
-    /// <summary>The local debugging port the recording scenario uses to start the page's ramps with a user gesture.</summary>
-    private const int RecordingDebugPort = 9225;
-
     /// <summary>
     /// What the device-free output of a fixture that records the mix does with the slots a late wake missed: on Linux the
     /// mixer plays through a PulseAudio playback stream, which requests every frame of its timeline and plays a late request
@@ -67,29 +70,20 @@ public sealed partial class DesktopGpuTests
     private const FakeMixerOutput.MissedSlots LinuxMissedSlots = FakeMixerOutput.MissedSlots.Render;
 
     /// <summary>
-    /// The recording scenario's duration from the first application page: the rest of the boot show (4.5 s from the first
-    /// frame), then the ramps, which start after it and take 3.5 s.
+    /// The recording scenario's least recording: the script waits until 10 s after its measurement mark, which it makes
+    /// once the boot show and its sound are over, so the recording runs at least that long whatever the boot took. The
+    /// ramps start 0.1 s after the mark and take 3.5 s.
     /// </summary>
     private const double RecordingSeconds = 10;
+
+    /// <summary>The recording scenario script's measurement mark, which the recording's least length is measured from.</summary>
+    private const string RampMeasurementMark = "ramp-measurement";
 
     /// <summary>The page's time from the lead ramp's start to the after-silence ramp's start: 0.4 s of ramp, then 2 s of silence.</summary>
     private const double LeadToAfterSeconds = 2.4;
 
     /// <summary>The page's time from the after-silence ramp's start to the tail ramp's start.</summary>
     private const double AfterToTailSeconds = 0.7;
-
-    /// <summary>
-    /// The recording scenario's page, in the proof page's ramp style (AudioProofPage): left-channel ramps of 19200 samples,
-    /// 0.5 × (i + 1) / 19200. Chromium's autoplay policy keeps an AudioContext suspended until a user gesture, so the page
-    /// waits for play(), which the scenario calls with a gesture through the debug port as soon as the page loads. play()
-    /// schedules on one context, sample-exactly: the lead 0.1 s later, 2 s of silence after it, the after-silence ramp, and
-    /// the tail ending 3.6 s after play(), before the recording's 5 s from the first page end.
-    /// </summary>
-    private const string RampPage = "<html><body style='margin:0;background:transparent'><button style='background:red;width:150px;height:80px'>Recording fixture</button>"
-        + "<script>window.play=()=>{if(window.played)return 'already';window.played=true;const c=new AudioContext({sampleRate:48000});"
-        + "const N=19200,b=c.createBuffer(2,N,48000),d=b.getChannelData(0);for(let i=0;i<N;i++)d[i]=0.5*(i+1)/N;"
-        + "return c.resume().then(()=>{const t=c.currentTime+0.1;for(const o of [0,2.4,3.1]){const s=c.createBufferSource();s.buffer=b;"
-        + "s.connect(c.destination);s.start(t+o);}return c.state;});};</script></body></html>";
 
     private const string ProcessInformationRoot = "/proc";
 
@@ -260,9 +254,7 @@ public sealed partial class DesktopGpuTests
 
     [Fact]
     [Trait("Category", "GpuHardware")]
-    [Trait(TestStability.Trait, TestStability.Unstable)]
-    [Trait(TestStability.CauseTrait, CefXFreeAllocatorMismatch)]
-    [Trait(TestStability.SignatureTrait, CefXFreeAbort)]
+    [Unstable(CefXFreeAllocatorMismatch, CefXFreeIssue, CefXFreeAbort)]
     public async Task CefDmaBufFramesImportThroughLinuxSharedFrameAndKeepTheirColors()
     {
         // CEF must run on the main application thread, so the scenario runs in a bounded child of this executable.
@@ -298,8 +290,8 @@ public sealed partial class DesktopGpuTests
         // No CEF frame is involved: the recorder (GStreamer, CUDA and the hardware encoder) is created before the mixer and
         // the browser start, and the existing destination refuses it. CEF is never loaded, so this runs in-process.
         // The platform is registered fresh on this test's layer, so the desktop it runs is this test's.
-        using TestLayer t = TestLookup.BeginReal();
-        t.Register(PlatformServices.Register);
+        using TestLayer platform = TestLookup.BeginReal().Register(PlatformServices.Register);
+        using TestLayer t = QuietStartup.BeforeRecording();
         string output = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
         ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(output);
         string existing = Path.Combine(output, "desktop-recording-existing.mp4");
@@ -308,7 +300,7 @@ public sealed partial class DesktopGpuTests
         t.Use<IMixerOutput>(refusedOutput);
         IPlatformDesktop refused = ServiceLookup.Get<IPlatformDesktop>();
 
-        _ = t.Settings(s => s.Run(existing, 1));
+        _ = t.Settings(s => s.Run(existing));
         Assert.Throws<IOException>(() => refused.RunAndShutDown(run => run.Run(FixedApplicationSession.Create(new Uri("http://127.0.0.1/")), QuietStartup.Create(ServiceLookup.Get<TimeProvider>()))));
 
         Assert.Equal("existing recording", ServiceLookup.Get<IFileReader>().ReadAllText(existing));
@@ -320,9 +312,7 @@ public sealed partial class DesktopGpuTests
     [Trait("Category", "GpuHardware")]
     [Trait("Diagnostic", AudioWarmupDiagnostic)]
     [Trait(AudioOutputTrait, AudioOutputDiagnostic)]
-    [Trait(TestStability.Trait, TestStability.Unstable)]
-    [Trait(TestStability.CauseTrait, CefXFreeAllocatorMismatch)]
-    [Trait(TestStability.SignatureTrait, CefXFreeAbort)]
+    [Unstable(CefXFreeAllocatorMismatch, CefXFreeIssue, CefXFreeAbort)]
     public async Task DesktopRecordingCarriesVideoAndBrowserAudioFromTheFirstSample()
     {
         using TestLayer t = TestLookup.BeginReal();
@@ -378,22 +368,15 @@ public sealed partial class DesktopGpuTests
 
     /// <summary>Runs only the selected CEF fixture, on the OS main thread.</summary>
     /// <remarks>A managed exception it ends with is reported and exits it with <see cref="FixtureChildProcess.FailedExitCode"/>.</remarks>
-    private static int Main(string[] args) => FixtureChildProcess.RunMain(() => RunFixture(args));
+    private static int Main(string[] args) => UnstableTests.Listed(args, typeof(DesktopGpuTests).Assembly) ? 0 : FixtureChildProcess.RunMain(() => RunFixture(args));
 
     /// <summary>The fixture child's Main body.</summary>
     private static int RunFixture(string[] args)
     {
         // The child runs one scenario, so its layer is the whole process's: native threads (PulseAudio and ALSA callbacks,
         // Chromium's audio threads, GStreamer) see what the scenario puts on it. Its home is its scenario's folder in the
-        // fixture's output folder, so the browser's cache and chromium.log stay with the fixture's evidence; the test
-        // listing has none.
+        // fixture's output folder, so the browser's cache and chromium.log stay with the fixture's evidence.
         using TestLayer t = TestLookup.BeginForProcess(Unfaked.Production, FixtureChildProcess.Home(args));
-        if (args is [TestStability.UnstableTestsListing])
-        {
-            WriteUnstableTests();
-            return 0;
-        }
-
         FixtureChildProcess.Begin(t);
         Action<TestLayer, string>? scenario = args.Length != 2 ? null : args[0] switch
         {
@@ -420,21 +403,6 @@ public sealed partial class DesktopGpuTests
 
         ServiceLookup.Get<IConsole>().WriteLine("Native fixture completed: " + args[0]);
         return 0;
-    }
-
-    /// <summary>Writes each <see cref="TestStability.Unstable"/> test of this class with its cause and signature, read from the tests' own traits.</summary>
-    private static void WriteUnstableTests()
-    {
-        foreach (System.Reflection.MethodInfo method in typeof(DesktopGpuTests).GetMethods())
-        {
-            Dictionary<string, string> traits = method.GetCustomAttributesData()
-                .Where(attribute => attribute.AttributeType == typeof(TraitAttribute))
-                .ToDictionary(attribute => (string)attribute.ConstructorArguments[0].Value!, attribute => (string)attribute.ConstructorArguments[1].Value!, StringComparer.Ordinal);
-            if (traits.TryGetValue(TestStability.Trait, out string? stability) && string.Equals(stability, TestStability.Unstable, StringComparison.Ordinal))
-            {
-                ServiceLookup.Get<IConsole>().WriteLine(method.DeclaringType!.FullName + "." + method.Name + "\t" + traits[TestStability.CauseTrait] + "\t" + traits[TestStability.SignatureTrait]);
-            }
-        }
     }
 
     private static void AssertCefImport(TestLayer t, string output)
@@ -522,45 +490,46 @@ public sealed partial class DesktopGpuTests
     /// <summary>
     /// The Linux desktop's --record path end to end on the GPU: the compositor's frames go through the hardware encoder and
     /// the browser mixer's drained audio, what the device output plays, goes to the same MP4's audio track. The mixer plays
-    /// through a device-free test output, so the runner needs no sound device. The page plays a lead ramp, 2 s of silence,
-    /// an after-silence ramp and a tail ramp; the decoded AAC track must carry all three, complete, at the page's spacing,
-    /// with silence between (<see cref="LossyRampAnalysis"/>).
+    /// through a device-free test output, so the runner needs no sound device. Denice's normal UI runs the recording
+    /// scenario's Diagnostics script (<see cref="ExampleScripts.LinuxRamp"/>): the page plays a lead ramp, 2 s of silence, an after-silence
+    /// ramp and a tail ramp through the Diagnostics module, and the script stops Denice 10 s after its measurement mark; the
+    /// decoded AAC track must carry all three, complete, at the page's spacing, with silence between
+    /// (<see cref="LossyRampAnalysis"/>).
     /// </summary>
     private static void AssertDesktopRecording(TestLayer t, string output)
     {
         string recording = Path.Combine(output, "linux-desktop-recording.mp4");
+        RunLines lines = RunLines.Tap(t);
         using var speakers = new FakeMixerOutput(missedSlots: LinuxMissedSlots);
         WindowSizeHost? host = null;
         var pushed = new PushedAudio();
         t.Use<IMixerOutput>(speakers).Wrap<IVideoEncoder>(encoder => host = new WindowSizeHost(encoder)).Wrap<AudioInputMaker>(maker => recording => pushed.Over(maker(recording)));
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
 
-        // The ramps start once the boot show has finished and its sound has played out, and the track is measured from
-        // there: the show's sound plays before it, and the ramps after it.
-        long zero = ServiceLookup.Get<TimeProvider>().GetTimestamp();
+        // The ramps start once the boot show has finished and its sound has played out (the script's boot-audio-ended), and
+        // the track is measured from there: the show's sound plays before it, and the ramps after it.
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        long zero = clock.GetTimestamp();
         var startupLines = new ConcurrentQueue<string>();
         var showFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        IStartupTimeline startup = new StartupTimeline(zero, startupLines.Enqueue, () => showFinished.TrySetResult());
-        Task<double> bootShowOver = Task.Run(async () =>
-        {
-            await WaitForBootShowAsync(() => BootShowOver(showFinished.Task)).ConfigureAwait(false);
-            return ServiceLookup.Get<TimeProvider>().GetElapsedTime(zero).TotalMilliseconds;
-        });
-        Task<string> ramps = Task.Run(async () =>
-        {
-            _ = await bootShowOver.ConfigureAwait(false);
-            return await StartRampsAsync(ServiceLookup.Get<TimeProvider>()).ConfigureAwait(false);
-        });
+        Task<long> bootAudioEnded = BootAudio.EndedAsync(showFinished.Task, clock);
+        using FixtureScript script = FixtureScript.Load(ExampleScripts.LinuxRamp, new Dictionary<string, Task>(StringComparer.Ordinal) { ["boot-audio-ended"] = bootAudioEnded }, clock);
+        IApplicationSession application = ServiceLookup.Get<ApplicationSessionMaker>()(address => FixtureChildProcess.Stage("application page ready at " + address), null);
+        using var release = application as IDisposable;
+        script.Show(application, FixtureChildProcess.Stage);
+        IStartupTimeline startup = script.Timeline(zero, startupLines.Enqueue, () => showFinished.TrySetResult());
         FixtureChildProcess.Stage("recording run");
-        _ = t.Settings(s => s.Override(BrowserSettings.DebugPort, RecordingDebugPort).Run(recording, RecordingSeconds));
-        int exit = desktop.RunAndShutDown(run => run.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(RampPage))), startup));
+        _ = t.Settings(s => s.Run(recording));
+        int exit = desktop.RunAndShutDown(run => run.Run(application, startup));
         ServiceLookup.Get<IConsole>().WriteLine(desktop.LastFrameStatistics);
         ServiceLookup.Get<IConsole>().WriteLine("Recording artifact: " + recording);
         Assert.Equal(0, exit);
         RecordingAssert.NoError(desktop.LastRecordingError);
         Assert.Null(desktop.LastAudioError);
-        Assert.True(ramps.IsCompleted, "The page's ramps were not started during the recording.");
-        Assert.Equal("\"running\"", ramps.GetAwaiter().GetResult());
+
+        // The ramps were played during the recording in a running audio context: the module refuses a context that stays
+        // suspended, so the script's sequence passed only on one that ran.
+        _ = script.Passed();
 
         IReadOnlyList<Mp4Track> tracks = Mp4Track.Read(ServiceLookup.Get<IFileReader>().ReadAllBytes(recording));
         ServiceLookup.Get<IConsole>().WriteLine("MP4 tracks: " + string.Join("; ", tracks));
@@ -573,7 +542,7 @@ public sealed partial class DesktopGpuTests
         Assert.False(audio.StartsWithEmptyEdit, "The audio track starts after the video: " + audio);
         Assert.InRange(audio.FirstMediaSeconds, 0, 0.05);
         Assert.False(video.StartsWithEmptyEdit, "The video track starts after the audio: " + video);
-        Assert.True(video.DurationSeconds >= RecordingSeconds - 0.5, "The recording is shorter than its duration: " + video);
+        AssertRecordedAfterTheMark(lines, video);
 
         // The recording is the presented frame at the window's real pixel size (the window opens maximized; the window
         // manager decides that size), made even for the encoder.
@@ -581,8 +550,18 @@ public sealed partial class DesktopGpuTests
         Assert.True(video.Width == window.Width && video.Height == window.Height, "The recording is not at the window's pixel size " + window + ": " + video);
         Assert.True(Math.Abs(audio.DurationSeconds - video.DurationSeconds) <= 0.1, "The audio track does not cover the video: " + audio + " / " + video);
 
-        AssertRampsAfterTheBootShow(recording, audio, pushed, StartupEventMilliseconds(startupLines, "first-frame"), bootShowOver.GetAwaiter().GetResult());
+        AssertRampsAfterTheBootShow(recording, audio, pushed, StartupEventMilliseconds(startupLines, "first-frame"), clock.GetElapsedTime(zero, bootAudioEnded.GetAwaiter().GetResult()).TotalMilliseconds);
         ServiceLookup.Get<IConsole>().WriteLine(string.Create(CultureInfo.InvariantCulture, $"Speaker cycles with sound: {speakers.AudibleCycles} of {speakers.Cycles}. The decoded AAC track carries the lead, after-silence and tail ramps complete, within RMS {LossyRampAnalysis.RmsBound} and ±{LossyRampAnalysis.OnsetTolerance} samples of the page's spacing, with silence between."));
+    }
+
+    /// <summary>
+    /// The recording runs at least the script's 10 s after its measurement mark, less half a second: the video's length after
+    /// the mark's movie time (<see cref="RunLines.MarkMovieSeconds"/>).
+    /// </summary>
+    private static void AssertRecordedAfterTheMark(RunLines lines, Mp4Track video)
+    {
+        double markedAt = lines.MarkMovieSeconds(RampMeasurementMark);
+        Assert.True(video.DurationSeconds - markedAt >= RecordingSeconds - 0.5, string.Create(CultureInfo.InvariantCulture, $"The recording is shorter than the script's 10 s after its measurement mark at movie {markedAt:F3} s: {video}"));
     }
 
     /// <summary>
@@ -625,50 +604,12 @@ public sealed partial class DesktopGpuTests
         Assert.InRange(lateBy, -PushedOnsetTolerance, PushedOnsetTolerance);
     }
 
-    /// <summary>Calls the page's play() with a user gesture through the debug port, retrying until the page has loaded.</summary>
-    private static async Task<string> StartRampsAsync(TimeProvider clock)
-    {
-        using DevToolsSession session = await DevToolsSession.AttachAsync(RecordingDebugPort, clock).ConfigureAwait(false);
-        long started = clock.GetTimestamp();
-        while (true)
-        {
-            string state = await session.EvaluateAsync("typeof window.play === 'function' ? window.play() : 'loading'", TimeSpan.FromSeconds(10)).ConfigureAwait(false);
-            if (!string.Equals(state, "\"loading\"", StringComparison.Ordinal) || clock.GetElapsedTime(started) > TimeSpan.FromSeconds(20))
-            {
-                return state;
-            }
-
-            await Task.Delay(TimeSpan.FromMilliseconds(50), clock).ConfigureAwait(false);
-        }
-    }
-
-    /// <summary>
-    /// Whether the boot show is over for a fixture that measures the mix: the show has finished (the start timeline's
-    /// show-finished) and the mixer has played every frame of the show's sound, which can outlast the show by a few frames.
-    /// </summary>
+    /// <summary>The milliseconds of a start timeline's event, from its lines.</summary>
     private static double StartupEventMilliseconds(IEnumerable<string> lines, string name)
     {
         string prefix = "startup event=" + name + " ms=";
         string line = lines.FirstOrDefault(item => item.StartsWith(prefix, StringComparison.Ordinal)) ?? throw new InvalidOperationException("The start timeline has no " + name + " event.");
         return double.Parse(line[prefix.Length..], CultureInfo.InvariantCulture);
-    }
-
-    private static bool BootShowOver(Task showFinished) => showFinished.IsCompletedSuccessfully && ServiceLookup.Get<MixerCore>().HostSoundsPlayed;
-
-    /// <summary>Waits until the boot show is over (<see cref="BootShowOver"/>), checking every 10 ms for at most 30 s.</summary>
-    private static async Task WaitForBootShowAsync(Func<bool> bootShowOver)
-    {
-        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
-        long started = clock.GetTimestamp();
-        while (!bootShowOver())
-        {
-            if (clock.GetElapsedTime(started) > TimeSpan.FromSeconds(30))
-            {
-                throw new TimeoutException("The boot show did not finish within 30 s.");
-            }
-
-            await Task.Delay(TimeSpan.FromMilliseconds(10), clock).ConfigureAwait(false);
-        }
     }
 
     /// <summary>Records every thread of the timed-out child (its <c>/proc/&lt;pid&gt;/task/*/stat</c> line: name, state and

@@ -19,6 +19,8 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+    <!-- The Unstable flag is an xUnit trait attribute (UnstableAttribute), defined here once for every test project. -->
+    <PackageReference Include="xunit.extensibility.core" />
   </ItemGroup>
 
   <!-- Private="false": this library compiles against Denice.Runtime but does not carry Runtime's files into its own

@@ -1,0 +1,16 @@
+{
+  "id": 300,
+  "name": "CI",
+  "run_number": 4,
+  "run_attempt": 1,
+  "event": "push",
+  "head_branch": "working",
+  "head_sha": "0000000000000000000000000000000000000000",
+  "path": ".github/workflows/ci.yml",
+  "repository": {"full_name": "denice-aios/denice"},
+  "status": "completed",
+  "conclusion": "cancelled",
+  "created_at": "2026-12-23T09:00:00Z",
+  "run_started_at": "2026-12-23T09:00:00Z",
+  "updated_at": "2026-12-23T09:21:00Z"
+}

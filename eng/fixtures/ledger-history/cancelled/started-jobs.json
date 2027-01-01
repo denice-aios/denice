@@ -1,0 +1,49 @@
+{
+  "total_count": 2,
+  "jobs": [
+    {
+      "id": 3000001,
+      "run_id": 300,
+      "run_attempt": 1,
+      "name": "plan",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-23T09:00:01Z",
+      "started_at": "2026-12-23T09:00:05Z",
+      "completed_at": "2026-12-23T09:01:10Z",
+      "steps": [
+        {"name": "Set up job", "status": "completed", "conclusion": "success", "number": 1,
+         "started_at": "2026-12-23T09:00:05Z", "completed_at": "2026-12-23T09:00:07Z"},
+        {"name": "Plan the units", "status": "completed", "conclusion": "success", "number": 2,
+         "started_at": "2026-12-23T09:00:07Z", "completed_at": "2026-12-23T09:01:09Z"}
+      ],
+      "runner_id": 12,
+      "runner_name": "GitHub Actions 12",
+      "runner_group_id": 2,
+      "runner_group_name": "GitHub Actions",
+      "labels": ["ubuntu-latest"]
+    },
+    {
+      "id": 3000002,
+      "run_id": 300,
+      "run_attempt": 1,
+      "name": "windows",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "created_at": "2026-12-23T09:01:11Z",
+      "started_at": "2026-12-23T09:01:20Z",
+      "completed_at": "2026-12-23T09:21:00Z",
+      "steps": [
+        {"name": "Set up job", "status": "completed", "conclusion": "success", "number": 1,
+         "started_at": "2026-12-23T09:01:20Z", "completed_at": "2026-12-23T09:01:25Z"},
+        {"name": "Build and test", "status": "completed", "conclusion": "cancelled", "number": 2,
+         "started_at": "2026-12-23T09:01:25Z", "completed_at": "2026-12-23T09:21:00Z"}
+      ],
+      "runner_id": 31,
+      "runner_name": "GitHub Actions 31",
+      "runner_group_id": 2,
+      "runner_group_name": "GitHub Actions",
+      "labels": ["windows-latest"]
+    }
+  ]
+}

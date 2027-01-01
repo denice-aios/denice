@@ -66,6 +66,49 @@ def pinned_yq(install=False):
     return str(path)
 
 
+def _run(*args, stdin=None):
+    return subprocess.run(args, input=stdin, capture_output=True, encoding="utf-8", check=True).stdout
+
+
+def read_yaml(text, name, error=ValueError, anchors=False):
+    """One YAML document as JSON values, with duplicate keys, aliases, anchors, custom tags and merge keys refused.
+    Each refusal raises `error` naming `name`. `anchors` allows anchors and their aliases, expanded, for a file of this
+    repository's own that names one list several times (.github/ci-units.yml: the Rust gate's inputs); custom tags and
+    merge keys stay refused."""
+    def pairs(items):
+        value = {}
+        for key, item in items:
+            if key in value:
+                raise error(f"{name}: duplicate YAML key {key!r}")
+            value[key] = item
+        return value
+
+    try:
+        yq = pinned_yq()
+    except ValueError as problem:
+        raise error(str(problem)) from problem
+    allowed = ("!!map", "!!seq", "!!str", "!!int", "!!bool", "!!null")
+    try:
+        # Inspect keys as well as values before yq expands aliases or merges on JSON export.
+        tags = _run(yq, "-o=json", "-I=0", '... | [kind, tag, anchor]', "-", stdin=text)
+        for line in tags.splitlines():
+            kind, tag, anchor = json.loads(line)
+            if not anchors and (kind == "alias" or anchor):
+                raise error(f"{name}: YAML aliases, anchors, custom tags and merge keys are not supported")
+            # An alias node carries no tag of its own (yq gives ""): what it names is the anchored node, checked where
+            # it is defined. A merge key's `<<` is tagged !!merge, so it stays refused.
+            if tag not in allowed and not (anchors and kind == "alias" and tag == ""):
+                raise error(f"{name}: YAML custom tags and merge keys are not supported" if anchors else
+                            f"{name}: YAML aliases, anchors, custom tags and merge keys are not supported")
+        return json.loads(_run(yq, "-o=json", "-I=0", ".", "-", stdin=text), object_pairs_hook=pairs)
+    except subprocess.CalledProcessError as problem:
+        # yq names the line: "Error: bad file '-': yaml: line 3: did not find expected key".
+        detail = problem.stderr.strip().rpartition("yaml: ")[2] if problem.stderr else ""
+        raise error(f"{name}: expected one valid YAML document" + (f" ({detail})" if detail else "")) from problem
+    except json.JSONDecodeError as problem:
+        raise error(f"{name}: expected one valid YAML document") from problem
+
+
 if __name__ == "__main__":
     try:
         print(pinned_yq(install=True))

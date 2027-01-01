@@ -8,11 +8,23 @@ namespace Denice.Abstractions.Contracts;
 /// <summary>
 /// The Diagnostics screen, as the diagnostics script drives it: a script action asks for a card, and the screen brings
 /// it in with its entrance (Tim: "THEN both will come in from being shown (we'll need an animation on that).  AS there
-/// is no remove once shown they STAY."). Cards appear in the order the script shows them.
+/// is no remove once shown they STAY."). Cards appear in the order the script shows them. A run starts with Diagnostics
+/// closed; the script opens and closes it, and showing a card opens it first when it is closed (Tim: any show should open
+/// what the show requires).
 /// </summary>
 public interface IDiagnosticsDisplay
 {
-    /// <summary>Shows a card; it stays shown.</summary>
+    /// <summary>Opens Diagnostics; nothing changes when it is open already.</summary>
+    /// <param name="cancellation">Ends the wait when the run is stopped.</param>
+    /// <returns>A task that completes once Diagnostics is open (after the display's slide).</returns>
+    Task OpenAsync(CancellationToken cancellation);
+
+    /// <summary>Closes Diagnostics; nothing changes when it is closed already. The cards shown stay for when it opens again.</summary>
+    /// <param name="cancellation">Ends the wait when the run is stopped.</param>
+    /// <returns>A task that completes once Diagnostics is closed (after the display's slide).</returns>
+    Task CloseAsync(CancellationToken cancellation);
+
+    /// <summary>Shows a card, opening Diagnostics first when it is closed; the card stays shown.</summary>
     /// <param name="card">The card.</param>
     /// <param name="message">The message a <see cref="DiagnosticsCard.Message"/> card shows, exactly as the script wrote
     /// it; <see langword="null"/> for every other card.</param>

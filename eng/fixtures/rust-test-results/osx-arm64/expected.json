@@ -1,0 +1,227 @@
+{
+  "run": {
+    "id": 51200000001,
+    "attempt": 1,
+    "job": "rust-gate"
+  },
+  "schema": 1,
+  "target": "osx-arm64",
+  "tests": [
+    {
+      "method": "layout::tests::a_full_install_survives_a_power_cut",
+      "monikers": [],
+      "outcome": "skipped",
+      "project": "denice-core",
+      "runs": {
+        "coverage": {
+          "attempts": [],
+          "cases": [],
+          "origin": null,
+          "outcome": "skipped",
+          "skip-reason": "ignored"
+        }
+      }
+    },
+    {
+      "method": "platform::tests::entry_name_matches_the_release_naming_convention",
+      "monikers": [
+        "release-naming-r1"
+      ],
+      "outcome": "failed",
+      "project": "denice-core",
+      "runs": {
+        "coverage": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "failed"
+            },
+            {
+              "attempt": 2,
+              "outcome": "failed"
+            },
+            {
+              "attempt": 3,
+              "outcome": "failed"
+            }
+          ],
+          "cases": [],
+          "origin": null,
+          "outcome": "failed",
+          "skip-reason": null
+        }
+      }
+    },
+    {
+      "method": "platform::tests::this_platform_is_one_of_the_six_released",
+      "monikers": [
+        "platforms-r2"
+      ],
+      "outcome": "passed",
+      "project": "denice-core",
+      "runs": {
+        "coverage": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "passed"
+            }
+          ],
+          "cases": [],
+          "origin": null,
+          "outcome": "passed",
+          "skip-reason": null
+        }
+      }
+    },
+    {
+      "method": "version::tests::higher_height_wins",
+      "monikers": [],
+      "outcome": "passed-on-retry",
+      "project": "denice-core",
+      "runs": {
+        "coverage": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "failed"
+            },
+            {
+              "attempt": 2,
+              "outcome": "passed"
+            }
+          ],
+          "cases": [],
+          "origin": null,
+          "outcome": "passed-on-retry",
+          "skip-reason": null
+        }
+      }
+    },
+    {
+      "method": "version::tests::release_outranks_its_own_pre_release",
+      "monikers": [],
+      "outcome": "passed",
+      "project": "denice-core",
+      "runs": {
+        "coverage": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "passed"
+            }
+          ],
+          "cases": [],
+          "origin": null,
+          "outcome": "passed",
+          "skip-reason": null
+        }
+      }
+    },
+    {
+      "method": "hosting::tests::missing_runtime_is_reported_before_loading_anything",
+      "monikers": [
+        "hosting-r1"
+      ],
+      "outcome": "failed",
+      "project": "denice-entry::bin/denice-entry",
+      "runs": {
+        "coverage": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "failed"
+            }
+          ],
+          "cases": [],
+          "origin": null,
+          "outcome": "failed",
+          "skip-reason": null
+        }
+      }
+    },
+    {
+      "method": "hosting::tests::nul_in_an_argument_is_refused",
+      "monikers": [
+        "hosting-r1",
+        "hosting-r2"
+      ],
+      "outcome": "passed",
+      "project": "denice-entry::bin/denice-entry",
+      "runs": {
+        "coverage": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "passed"
+            }
+          ],
+          "cases": [],
+          "origin": null,
+          "outcome": "passed",
+          "skip-reason": null
+        }
+      }
+    },
+    {
+      "method": "starts_the_highest_known_version_and_returns_its_exit_code",
+      "monikers": [],
+      "outcome": "passed",
+      "project": "denice-loader::loader_rules",
+      "runs": {
+        "coverage": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "passed"
+            }
+          ],
+          "cases": [],
+          "origin": null,
+          "outcome": "passed",
+          "skip-reason": null
+        }
+      }
+    },
+    {
+      "method": "removes external library overrides from the version process",
+      "monikers": [],
+      "outcome": "passed",
+      "project": "denice-loader::real_processes",
+      "runs": {
+        "coverage": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "passed"
+            }
+          ],
+          "cases": [],
+          "origin": null,
+          "outcome": "passed",
+          "skip-reason": null
+        }
+      }
+    },
+    {
+      "method": "runs the highest version with the arguments and returns its code",
+      "monikers": [],
+      "outcome": "passed",
+      "project": "denice-loader::real_processes",
+      "runs": {
+        "coverage": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "passed"
+            }
+          ],
+          "cases": [],
+          "origin": null,
+          "outcome": "passed",
+          "skip-reason": null
+        }
+      }
+    }
+  ]
+}

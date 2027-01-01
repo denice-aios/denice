@@ -34,7 +34,10 @@ internal sealed class WasapiMixerOutput : IMixerOutput
     private volatile bool _stopping;
     private long _cycles;
     private long _reopened;
+    private long _acceptedFrames;
     private bool _endpointFailureReported;
+    private long _placementOrigin = long.MinValue;
+    private long _placedFrames;
 
     /// <summary>Initializes a new instance of the <see cref="WasapiMixerOutput"/> class.</summary>
     /// <remarks>A failure after the first cycle is recorded in the render's audio recorder (the run's first audio failure).</remarks>
@@ -61,6 +64,9 @@ internal sealed class WasapiMixerOutput : IMixerOutput
         Opened,
     }
 
+    /// <inheritdoc />
+    public long AcceptedFrames => Interlocked.Read(ref _acceptedFrames);
+
     /// <summary>Gets the cycles rendered so far.</summary>
     internal long Cycles => Interlocked.Read(ref _cycles);
 
@@ -83,6 +89,7 @@ internal sealed class WasapiMixerOutput : IMixerOutput
         Volatile.Write(ref _startFailure, null);
         Interlocked.Exchange(ref _cycles, 0);
         Interlocked.Exchange(ref _reopened, 0);
+        Interlocked.Exchange(ref _acceptedFrames, 0);
         _endpointFailureReported = false;
         _signals.DefaultChanged = false;
         _ = _signals.Wake.Reset();
@@ -129,6 +136,37 @@ internal sealed class WasapiMixerOutput : IMixerOutput
     internal static long OutputNanoseconds(long timestamp, long frequency, uint queuedFrames) =>
         FrameClock.Nanoseconds(timestamp, frequency) + (queuedFrames * 1_000_000_000L / IMixer.SampleRate);
 
+    /// <summary>
+    /// Gets a cycle's first frame on the stream's own sequence, which places the warm-up's lead and cue and decides when the
+    /// mixer places a cycle again; its host stamp (<see cref="OutputNanoseconds"/>) still stamps what the mixer records. The
+    /// frames written since the stream last ran dry play one after another, whatever the stamp says: the stamp is the clock
+    /// at the thread's wake plus the padding the audio engine reports, and moves by a cycle or more between fills when the
+    /// device played every frame in order. A cycle written when nothing was queued (the device may have played silence)
+    /// starts the sequence again at its host stamp, as does the first cycle of a stream.
+    /// </summary>
+    /// <param name="outputNanoseconds">The cycle's host stamp.</param>
+    /// <param name="queuedFrames">The frames the device will play before this cycle.</param>
+    /// <param name="frames">The cycle's frames.</param>
+    /// <returns>The cycle's first frame on the stream's sequence, in host nanoseconds.</returns>
+    internal long Placement(long outputNanoseconds, uint queuedFrames, int frames)
+    {
+        if (queuedFrames == 0 || _placementOrigin == long.MinValue)
+        {
+            _placementOrigin = outputNanoseconds;
+            _placedFrames = 0;
+        }
+
+        long placement = _placementOrigin + FrameClock.Nanoseconds(_placedFrames, IMixer.SampleRate);
+        _placedFrames += frames;
+        return placement;
+    }
+
+    // Report to the renderer that opened this output. The mixer also counts failures for startup.
+    private static bool RecordFailure(IMixerRender render, Exception error) =>
+        render is IMixer mixer
+            ? mixer.RecordFailure(CallbackSites.MixerRender, error)
+            : render.Failures.Record(CallbackSites.MixerRender, error);
+
     private long StartedCycles()
     {
         if (Volatile.Read(ref _startFailure) is { } failure)
@@ -172,7 +210,7 @@ internal sealed class WasapiMixerOutput : IMixerOutput
             _trace.Enter(StartStep.Opened);
             RenderUntilStopped(render, endpoint, ref stream);
         }
-        catch (Exception error) when (render.Failures.Record(CallbackSites.MixerRender, error))
+        catch (Exception error) when (RecordFailure(render, error))
         {
             // Recorded for the main thread; before the first cycle the failure also ends Open with its cause.
             if (Cycles == 0)
@@ -231,6 +269,7 @@ internal sealed class WasapiMixerOutput : IMixerOutput
         if (endpoint.TryOpen(IMixer.SampleRate, _signals.Wake, out IRenderOutput? reopened, out ComFailure failure))
         {
             Interlocked.Increment(ref _reopened);
+            _placementOrigin = long.MinValue;
             return reopened;
         }
 
@@ -238,14 +277,14 @@ internal sealed class WasapiMixerOutput : IMixerOutput
         return null;
     }
 
-    // Every stream failure is the start's last one; only the first is reported to the render.
+    // Only the first stream failure of each outage is reported to the render: the next write the stream takes ends it.
     private void ReportEndpointFailure(IMixerRender render, ComFailure failure, string reason)
     {
         _trace.Failed(failure);
         if (!_endpointFailureReported)
         {
             _endpointFailureReported = true;
-            _ = render.Failures.Record(CallbackSites.MixerRender, new AudioDeviceException("The Windows audio output lost its render endpoint (" + reason + "); it keeps reopening the default endpoint."));
+            _ = RecordFailure(render, new AudioDeviceException("The Windows audio output lost its render endpoint (" + reason + "); it keeps reopening the default endpoint."));
         }
     }
 
@@ -275,12 +314,31 @@ internal sealed class WasapiMixerOutput : IMixerOutput
         for (int offset = 0; offset < frames; offset += IMixer.MaximumCycleFrames)
         {
             int count = Math.Min(IMixer.MaximumCycleFrames, frames - offset);
-            render.RenderCycle(_left.AsSpan(offset, count), _right.AsSpan(offset, count), OutputNanoseconds(clock.GetTimestamp(), clock.TimestampFrequency, queued));
+            long host = OutputNanoseconds(clock.GetTimestamp(), clock.TimestampFrequency, queued);
+            long placement = Placement(host, queued, count);
+            if (render is IMixer mixer)
+            {
+                mixer.RenderCycle(_left.AsSpan(offset, count), _right.AsSpan(offset, count), host, host, host, placement);
+            }
+            else
+            {
+                render.RenderCycle(_left.AsSpan(offset, count), _right.AsSpan(offset, count), host);
+            }
+
             queued += (uint)count;
             Interlocked.Increment(ref _cycles);
         }
 
-        return stream.TryWrite(_left.AsSpan(0, frames), _right.AsSpan(0, frames), out failure) ? null : failure;
+        if (!stream.TryWrite(_left.AsSpan(0, frames), _right.AsSpan(0, frames), out failure))
+        {
+            return failure;
+        }
+
+        // The endpoint took the frames: the output's accepted result, and the end of any outage, so the next failure is
+        // reported again.
+        _ = Interlocked.Add(ref _acceptedFrames, frames);
+        _endpointFailureReported = false;
+        return null;
     }
 
     /// <summary>What the output's thread waits on: its wake event, and whether the default render endpoint changed.</summary>

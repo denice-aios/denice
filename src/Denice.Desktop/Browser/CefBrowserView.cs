@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
+using Denice.Desktop.Native;
 using Xilium.CefGlue;
 
 namespace Denice.Desktop.Browser;
@@ -52,6 +54,21 @@ internal sealed class CefBrowserView : IBrowserView
 
     /// <inheritdoc />
     public void RunScript(BrowserHandle browser, string script) => Cef(browser).GetMainFrame().ExecuteJavaScript(script, "denice-host", 0);
+
+    /// <inheritdoc />
+    public int Evaluate(BrowserHandle browser, string expression)
+    {
+        using CefDictionaryValue parameters = CefDictionaryValue.Create();
+        _ = parameters.SetString("expression", expression);
+        _ = parameters.SetBool("userGesture", true);
+        _ = parameters.SetBool("awaitPromise", true);
+        _ = parameters.SetBool("returnByValue", true);
+        return Cef(browser).GetHost().ExecuteDevToolsMethod(0, "Runtime.evaluate", parameters);
+    }
+
+    /// <inheritdoc />
+    public IDisposable ObserveDevTools(BrowserHandle browser, Action<int, bool, string> answered) =>
+        Cef(browser).GetHost().AddDevToolsMessageObserver(ServiceLookup.Get<ICefRuntimeLoader>().CreateDevToolsObserver(answered));
 
     /// <inheritdoc />
     public void Release(BrowserHandle browser) => browser?.Browser?.Dispose();

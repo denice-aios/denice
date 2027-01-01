@@ -1,0 +1,114 @@
+{
+ "plan": {
+  "result": "success",
+  "outputs": {}
+ },
+ "restore": {
+  "result": "skipped",
+  "outputs": {}
+ },
+ "version": {
+  "result": "success",
+  "outputs": {}
+ },
+ "macos": {
+  "result": "success",
+  "outputs": {}
+ },
+ "windows": {
+  "result": "success",
+  "outputs": {}
+ },
+ "linux-media": {
+  "result": "success",
+  "outputs": {}
+ },
+ "linux": {
+  "result": "success",
+  "outputs": {}
+ },
+ "target-tests": {
+  "result": "success",
+  "outputs": {}
+ },
+ "rust-gate": {
+  "result": "skipped",
+  "outputs": {}
+ },
+ "types": {
+  "result": "success",
+  "outputs": {}
+ },
+ "coverage": {
+  "result": "success",
+  "outputs": {}
+ },
+ "probe-outcome": {
+  "result": "skipped",
+  "outputs": {}
+ },
+ "gate": {
+  "result": "failure",
+  "outputs": {}
+ },
+ "gpu-linux": {
+  "result": "failure",
+  "outputs": {}
+ },
+ "gpu-windows": {
+  "result": "success",
+  "outputs": {}
+ },
+ "gpu-proof-save": {
+  "result": "success",
+  "outputs": {}
+ },
+ "windows-start": {
+  "result": "success",
+  "outputs": {}
+ },
+ "windows-stop": {
+  "result": "success",
+  "outputs": {}
+ },
+ "linux-start": {
+  "result": "success",
+  "outputs": {}
+ },
+ "linux-stop": {
+  "result": "success",
+  "outputs": {}
+ },
+ "requirements": {
+  "result": "success",
+  "outputs": {}
+ },
+ "release-checks": {
+  "result": "success",
+  "outputs": {}
+ },
+ "backmerge-checks": {
+  "result": "success",
+  "outputs": {}
+ },
+ "devsetup-checks": {
+  "result": "success",
+  "outputs": {}
+ },
+ "release": {
+  "result": "skipped",
+  "outputs": {}
+ },
+ "release-proof-macos": {
+  "result": "skipped",
+  "outputs": {}
+ },
+ "release-proof-linux": {
+  "result": "skipped",
+  "outputs": {}
+ },
+ "release-proof-windows": {
+  "result": "skipped",
+  "outputs": {}
+ }
+}

@@ -1,0 +1,12 @@
+<Project>
+
+  <!-- A source-only load (the located-types pass, eng/located-types/ProjectScan.cs, DeniceSourceOnlyLoad) restores and
+       loads in intermediate folders of its own, one per target RID, which the pass sets as a global property
+       (ProjectScan.SourceOnlyProperties) so it reaches every project. The SDK leaves that folder out of the compile items;
+       the build's own under obj/ (generated sources included) are left out here too. Imported by Directory.Build.props
+       and by eng/test-located-types.sh's fixtures. -->
+  <PropertyGroup Condition="'$(DeniceSourceOnlyLoad)' == 'true'">
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**</DefaultItemExcludes>
+  </PropertyGroup>
+
+</Project>

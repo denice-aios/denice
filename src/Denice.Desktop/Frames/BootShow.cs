@@ -75,6 +75,10 @@ internal sealed class BootShow
     private readonly Queue<int> _plannedLoops = new();
     private readonly HostSound _sound;
     private double _jitterAt = double.PositiveInfinity;
+    private Func<bool?>? _release;
+    private bool _released;
+    private bool _holding;
+    private int _heldMark;
     private bool _faster;
     private int _edge;
     private int _shellEdge;
@@ -167,12 +171,21 @@ internal sealed class BootShow
     /// first call counts.
     /// </summary>
     /// <param name="seconds">The time ready reached the show.</param>
-    internal void Ready(double seconds)
+    /// <param name="release">
+    /// What the jitter asks, at the return to the mark where it is due, before it starts: whether the start went online at
+    /// that moment. No keeps the mark looping, so a start that did not commit never shows the thump. Pending (null), while the
+    /// start's answer is still to come, holds the mark's finished pose and asks again for each frame: yes then starts the
+    /// jitter from that frame, no loops the mark on.
+    /// </param>
+    internal void Ready(double seconds, Func<bool?> release)
     {
+        ArgumentNullException.ThrowIfNull(release);
         if (IsReady)
         {
             return;
         }
+
+        _release = release;
 
         Sound = _sound;
         OrbClip clip = _graph.Edges[_edge].Clip;
@@ -197,35 +210,63 @@ internal sealed class BootShow
     }
 
     /// <summary>
+    /// Withdraws the plan of a start's attempt that ended before the thump: the show is no longer ready, the mark loops on and
+    /// the withdrawn release is never asked again, so the next <see cref="Ready"/> plans the next attempt's finish from its
+    /// own moment. Once the jitter has started nothing is withdrawn.
+    /// </summary>
+    /// <returns>Whether the plan was withdrawn: false once the jitter has started.</returns>
+    internal bool Withdraw()
+    {
+        if (_released)
+        {
+            return false;
+        }
+
+        _release = null;
+        Sound = null;
+        _plannedLoops.Clear();
+        _jitterAt = double.PositiveInfinity;
+        SoundAt = double.PositiveInfinity;
+        return true;
+    }
+
+    /// <summary>
     /// Gets what the orb plays in a frame, recording the show's end when the jitter to start has played.
     /// </summary>
     /// <param name="seconds">The frame's time.</param>
     /// <returns>The pose: the stored step, each rig's route, the time into it and its look.</returns>
     internal OrbPose Advance(double seconds)
     {
-        while (seconds - _stepStart >= OrbGraph.KeySeconds - 1e-9)
+        if (_holding)
+        {
+            Resume(seconds);
+        }
+
+        while (!_holding && seconds - _stepStart >= OrbGraph.KeySeconds - 1e-9)
         {
             _stepStart += OrbGraph.KeySeconds;
             _key++;
             Arrive();
         }
 
+        // Held at the mark, a frame shows the mark's pose as it was when the hold began: the coin's turn finished, still.
+        double at = _holding ? _stepStart : seconds;
         OrbClip clip = _graph.Edges[_edge].Clip;
-        double into = seconds - _stepStart;
+        double into = at - _stepStart;
 
         // Each layer's share of the look, from its own place in its own walk: the core's activity, the mark and the jitter
         // from the core layer's; the shell's size, density, filaments and light from the shell layer's.
-        OrbLook core = _opening.Look(clip, seconds - _clipStart);
-        OrbLook shell = _opening.Look(_shellGraph.Edges[_shellEdge].Clip, seconds - _shellClipStart);
+        OrbLook core = _opening.Look(clip, at - _clipStart);
+        OrbLook shell = _opening.Look(_shellGraph.Edges[_shellEdge].Clip, at - _shellClipStart);
         OrbLook look = core with { Radius = shell.Radius, Density = shell.Density, Filaments = shell.Filaments, Fade = shell.Fade };
         return new OrbPose(look, _edge, _coreRoute, _shellRoute, into)
         {
             ShellEdge = _shellEdge,
-            ClipSeconds = seconds - _clipStart,
+            ClipSeconds = at - _clipStart,
             Variation = _variation,
             Key = _key,
             Faster = _faster,
-            CoinTurns = CoinTurnsAt(seconds),
+            CoinTurns = CoinTurnsAt(at),
         };
     }
 
@@ -331,19 +372,63 @@ internal sealed class BootShow
         _shellEdge = next;
     }
 
-    /// <summary>The walk is back at the mark: the jitter starts if it is due, otherwise the mark holds for one more loop.</summary>
+    /// <summary>
+    /// The walk is back at the mark: the jitter starts if it is due and the start went online, the mark holds its finished
+    /// pose while the start's answer is pending, otherwise the mark holds for one more loop.
+    /// </summary>
     private void AtMark(int mark)
     {
         _clipStart = _stepStart;
-        if (_stepStart >= _jitterAt - 1e-9)
+        bool? answer = _stepStart >= _jitterAt - 1e-9 && _release is { } release ? release() : false;
+        if (answer is true)
         {
-            _edge = _graph.FindEdge(OrbClip.JitterToStart, mark);
-            _variation = Pick(_opening.JitterVariations);
+            StartJitter(mark);
             return;
         }
 
         _edge = _graph.FindEdge(OrbClip.Loop, mark);
+        if (answer is null)
+        {
+            _holding = true;
+            _heldMark = mark;
+            return;
+        }
+
         _loopSteps = _plannedLoops.Count > 0 ? _plannedLoops.Dequeue() : PickLoop();
+    }
+
+    /// <summary>
+    /// The mark held for a pending answer, asked again for this frame: once the start went online the jitter starts from this
+    /// frame, the first that can show the thump, with no loop before it and none of it shortened; refused, or with the plan
+    /// withdrawn, the mark loops on from where the hold began, on its own keyframes.
+    /// </summary>
+    private void Resume(double seconds)
+    {
+        bool? answer = _release is { } release ? release() : false;
+        if (answer is null)
+        {
+            return;
+        }
+
+        _holding = false;
+        if (answer is true)
+        {
+            _stepStart = seconds;
+            _clipStart = seconds;
+            StartJitter(_heldMark);
+            _shellEdge = _edge;
+            _shellClipStart = _clipStart;
+            return;
+        }
+
+        _loopSteps = _plannedLoops.Count > 0 ? _plannedLoops.Dequeue() : PickLoop();
+    }
+
+    private void StartJitter(int mark)
+    {
+        _released = true;
+        _edge = _graph.FindEdge(OrbClip.JitterToStart, mark);
+        _variation = Pick(_opening.JitterVariations);
     }
 
     private void PickRoutes()
