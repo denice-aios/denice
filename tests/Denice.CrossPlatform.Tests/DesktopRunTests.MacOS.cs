@@ -2,6 +2,7 @@
 
 using System.Globalization;
 using System.IO;
+using System.Text;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using FluentAssertions;
@@ -11,7 +12,8 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// The genuine late turn's start through the real diagnostics checker (eng/check-diagnostics-log.sh, copied beside the tests),
-/// run with the Mac's own bash: the owner, ready and THUMP lines the run itself wrote, never a copy made by hand.
+/// run with the Mac's own bash after the run's fake host and its clock are gone: the owner, ready and THUMP lines the run
+/// itself wrote, never a copy made by hand.
 /// </summary>
 public sealed partial class DesktopRunTests
 {
@@ -42,18 +44,28 @@ public sealed partial class DesktopRunTests
         long received = (long)OwnerNumber(online, "lead-received");
         online.Should().Contain(" waited-for-turn=true ", "the run's turn came late, so its start waited for it");
 
-        FixtureChildProcess.ToolRun genuine = await CheckAsync(checker, log);
-        genuine.ExitCode.Should().Be(0, $"the genuine late turn meets every rule of the checker: {genuine.Output}");
-        genuine.Output.Should().BeEmpty("a passing log has no problem to name");
+        // The checker reads a log file (it refuses anything else), so each log is written into a folder of its own, removed
+        // at the end.
+        string folder = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-late-turn-check-");
+        try
+        {
+            FixtureChildProcess.ToolRun genuine = await CheckAsync(checker, folder, "genuine", log);
+            genuine.ExitCode.Should().Be(0, $"the genuine late turn meets every rule of the checker: {genuine.Output}");
+            genuine.Output.Should().BeEmpty("a passing log has no problem to name");
 
-        // The same genuine lines, each changed in one place: the release a frame late or early, the last waiting cycle a
-        // frame short, the lead one frame short of what it reports, and the wait's proof broken or missing.
-        await RefusedAsync(checker, Changed(log, online, $" boundary-frame={released} ", $" boundary-frame={released + 1} "), $"the boundary frame {released + 1} is not the first frame after the last cycle that waited for the turn ({released})");
-        await RefusedAsync(checker, Changed(log, online, $" boundary-frame={released} ", $" boundary-frame={released - 1} "), $"the boundary frame {released - 1} is not the first frame after the last cycle that waited for the turn ({released})");
-        await RefusedAsync(checker, Changed(log, online, $" waited-through-frame={released} ", $" waited-through-frame={released - 1} "), $"the boundary frame {released} is not the first frame after the last cycle that waited for the turn ({released - 1})");
-        await RefusedAsync(checker, Changed(log, online, $" lead-received={received} ", $" lead-received={received - 1} "), string.Create(CultureInfo.InvariantCulture, $"the scheduled boundary frame {scheduled} is {received} frames after the lead was heard from ({scheduled - received}), not the {received - 1} frames it received"));
-        await RefusedAsync(checker, Changed(log, online, $" waited-through-frame={released} ", " waited-through-frame=invalid "), "the start waited for its turn with no unbroken run of cycles proving the wait (waited-through-frame=invalid)");
-        await RefusedAsync(checker, Changed(log, online, " waited-for-turn=true ", " "), $"the start went online naming its wait for the turn incompletely: scheduled-frame={scheduled} waited-for-turn= waited-through-frame={released}");
+            // The same genuine lines, each changed in one place: the release a frame late or early, the last waiting cycle a
+            // frame short, the lead one frame short of what it reports, and the wait's proof broken or missing.
+            await RefusedAsync(checker, folder, "release-late", Changed(log, online, $" boundary-frame={released} ", $" boundary-frame={released + 1} "), $"the boundary frame {released + 1} is not the first frame after the last cycle that waited for the turn ({released})");
+            await RefusedAsync(checker, folder, "release-early", Changed(log, online, $" boundary-frame={released} ", $" boundary-frame={released - 1} "), $"the boundary frame {released - 1} is not the first frame after the last cycle that waited for the turn ({released})");
+            await RefusedAsync(checker, folder, "wait-short", Changed(log, online, $" waited-through-frame={released} ", $" waited-through-frame={released - 1} "), $"the boundary frame {released} is not the first frame after the last cycle that waited for the turn ({released - 1})");
+            await RefusedAsync(checker, folder, "lead-short", Changed(log, online, $" lead-received={received} ", $" lead-received={received - 1} "), string.Create(CultureInfo.InvariantCulture, $"the scheduled boundary frame {scheduled} is {received} frames after the lead was heard from ({scheduled - received}), not the {received - 1} frames it received"));
+            await RefusedAsync(checker, folder, "wait-broken", Changed(log, online, $" waited-through-frame={released} ", " waited-through-frame=invalid "), "the start waited for its turn with no unbroken run of cycles proving the wait (waited-through-frame=invalid)");
+            await RefusedAsync(checker, folder, "wait-unnamed", Changed(log, online, " waited-for-turn=true ", " "), $"the start went online naming its wait for the turn incompletely: scheduled-frame={scheduled} waited-for-turn= waited-through-frame={released}");
+        }
+        finally
+        {
+            ServiceLookup.Get<IDirectoryWriter>().DeleteDirectory(folder, recursive: true);
+        }
     }
 
     // The log with one text of its online line replaced; the text must be there exactly once.
@@ -64,17 +76,19 @@ public sealed partial class DesktopRunTests
     }
 
     // The checker must refuse the log with exactly this one problem.
-    private static async Task RefusedAsync(string checker, string[] log, string problem)
+    private static async Task RefusedAsync(string checker, string folder, string name, string[] log, string problem)
     {
-        FixtureChildProcess.ToolRun refused = await CheckAsync(checker, log).ConfigureAwait(false);
+        FixtureChildProcess.ToolRun refused = await CheckAsync(checker, folder, name, log).ConfigureAwait(false);
         refused.ExitCode.Should().Be(1, $"the checker refuses a log with {problem}");
         refused.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Should().Equal([problem], "that one change is the log's only problem");
     }
 
-    // The real checker, run by bash on the log read from its standard input, within its bound.
-    private static async Task<FixtureChildProcess.ToolRun> CheckAsync(string checker, string[] log)
+    // The real checker, run by bash within its bound on the log written as <name>.log in the folder.
+    private static async Task<FixtureChildProcess.ToolRun> CheckAsync(string checker, string folder, string name, string[] log)
     {
-        FixtureChildProcess.ToolRun run = await FixtureChildProcess.RunToolAsync("bash", [checker, "/dev/stdin"], string.Join('\n', log) + "\n", CheckerTimeout).ConfigureAwait(false);
+        string path = Path.Combine(folder, name + ".log");
+        await ServiceLookup.Get<IFileWriter>().WriteAllBytesAsync(path, Encoding.UTF8.GetBytes(string.Join('\n', log) + "\n"), CancellationToken.None).ConfigureAwait(false);
+        FixtureChildProcess.ToolRun run = await FixtureChildProcess.RunToolAsync("bash", [checker, path], CheckerTimeout).ConfigureAwait(false);
         run.Error.Should().BeEmpty("the checker runs without errors");
         return run;
     }

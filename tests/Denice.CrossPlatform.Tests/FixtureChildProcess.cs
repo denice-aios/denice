@@ -168,24 +168,22 @@ internal static class FixtureChildProcess
     }
 
     /// <summary>
-    /// Runs a repository tool to its end within its bound on the lookup's clock, writing <paramref name="input"/> to its
-    /// standard input, and keeps what it wrote. A tool that outlives its bound is stopped and the timeout is thrown.
+    /// Runs a repository tool to its end within its bound on the lookup's clock and keeps what it wrote. It does not see the
+    /// caller's BASH_ENV, so a shell startup file adds nothing to its output. A tool that outlives its bound is stopped and
+    /// the timeout is thrown.
     /// </summary>
     /// <param name="tool">The tool.</param>
     /// <param name="arguments">Its arguments.</param>
-    /// <param name="input">Its whole standard input.</param>
     /// <param name="timeout">How long it may run.</param>
     /// <returns>Its exit code, standard output and standard error.</returns>
-    internal static async Task<ToolRun> RunToolAsync(string tool, IReadOnlyList<string> arguments, string input, TimeSpan timeout)
+    internal static async Task<ToolRun> RunToolAsync(string tool, IReadOnlyList<string> arguments, TimeSpan timeout)
     {
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
-        using ITestProcess run = TestProcess.Start(new TestProcessStart(tool, arguments, ["BASH_ENV"], RedirectInput: true, RedirectOutput: true, RedirectError: true));
+        using ITestProcess run = TestProcess.Start(new TestProcessStart(tool, arguments, ["BASH_ENV"], RedirectInput: false, RedirectOutput: true, RedirectError: true));
         Task<string> output = ReadTextAsync(run.StandardOutput, null);
         Task<string> error = ReadTextAsync(run.StandardError, null);
         try
         {
-            await run.StandardInput.WriteAsync(Encoding.UTF8.GetBytes(input)).ConfigureAwait(false);
-            await run.StandardInput.DisposeAsync().ConfigureAwait(false);
             int exit = await run.WaitForExitAsync(timeout, clock).ConfigureAwait(false);
             return new ToolRun(exit, await output.WaitAsync(CleanupTimeout, clock).ConfigureAwait(false), await error.WaitAsync(CleanupTimeout, clock).ConfigureAwait(false));
         }
