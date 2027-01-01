@@ -222,12 +222,14 @@ class RunDiagnosticsTests(unittest.TestCase):
         # With the update check on, the loader would put the published release beside the layout it runs from, and the
         # sidecar would refuse a layout of two versions: the run turns it off on its command line. The script in place is
         # this build's (diagnostics/this-build), whose own checks the fake loader's run need not meet: the sidecar is
-        # written for a passing and a failing run alike, so only the layout and the version it names are this test's.
-        _, result, output = self.record(in_place=True)
-        self.assertIn(result, ("RESULT: PASS", "RESULT: FAIL"), output)
+        # written for a passing and a failing run alike. Either way the exit code, the .txt's result and the sidecar's
+        # result agree exactly (0 and PASS, or 1 and FAIL), so a refused or broken run (exit 2) passes for neither.
+        code, result, output = self.record(in_place=True)
         self.assertEqual(sorted(path.name for path in (self.layout / "versions").iterdir()), [VERSION],
                          "the run downloaded no other build beside the layout")
-        self.assertEqual(self.sidecar()["version"], VERSION, output)
+        sidecar = self.sidecar()
+        self.assertIn((code, result, sidecar["result"]), ((0, "RESULT: PASS", "PASS"), (1, "RESULT: FAIL", "FAIL")), output)
+        self.assertEqual(sidecar["version"], VERSION, output)
 
     def test_a_layout_that_already_holds_two_versions_is_still_refused(self):
         (self.layout / "versions" / PUBLISHED).mkdir()
