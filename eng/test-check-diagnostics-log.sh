@@ -273,6 +273,51 @@ expect fail "a boundary not the lead's length after it was heard fails" \
 expect fail "a lead that received fewer frames than its length fails" \
   "the boundary frame 111440 is 109440 frames after the lead was heard from (2000), not the 109439 frames it received" \
   "$(broken short-lead 's/lead-received=109440/lead-received=109439/')"
+
+# The coordinator's wait for a late turn (#335): the online line names its scheduled frame, whether it waited, and the frame
+# just after the last cycle that found the turn lacking. These lines are made by hand for each rule; DesktopRunTests.MacOS.cs
+# runs the genuine late turn's own lines through this checker.
+wait_fields() { printf 's/boundary-frame=111440 boundary-ns=/boundary-frame=%s scheduled-frame=%s waited-for-turn=%s waited-through-frame=%s boundary-ns=/' "$@"; }
+expect pass "a start that did not wait, naming its scheduled frame, passes" "" \
+  "$(broken no-wait "$(wait_fields 111440 111440 false none)")"
+expect fail "a start that did not wait, released a frame after its scheduled frame, fails" \
+  "the boundary frame 111441 is not its scheduled frame 111440, and the start did not wait for its turn" \
+  "$(broken no-wait-late "$(wait_fields 111441 111440 false none)")"
+expect fail "a start that did not wait but names a wait's last frame fails" \
+  "the start did not wait for its turn but names a wait through frame 111936" \
+  "$(broken no-wait-mixed "$(wait_fields 111440 111440 false 111936)")"
+expect pass "a late turn released at the frame just after its unbroken wait passes" "" \
+  "$(broken late-turn "$(wait_fields 111936 111440 true 111936)")"
+expect fail "a late turn released a frame after its wait ended fails" \
+  "the boundary frame 111937 is not the first frame after the last cycle that waited for the turn (111936)" \
+  "$(broken late-turn-after "$(wait_fields 111937 111440 true 111936)")"
+expect fail "a late turn released a frame before its wait ended fails" \
+  "the boundary frame 111935 is not the first frame after the last cycle that waited for the turn (111936)" \
+  "$(broken late-turn-before "$(wait_fields 111935 111440 true 111936)")"
+expect fail "a late turn whose wait had a cycle gap or overlap fails" \
+  "the start waited for its turn with no unbroken run of cycles proving the wait (waited-through-frame=invalid)" \
+  "$(broken late-turn-broken "$(wait_fields 111936 111440 true invalid)")"
+expect fail "a late turn whose wait names no cycle fails" \
+  "the start waited for its turn with no unbroken run of cycles proving the wait (waited-through-frame=none)" \
+  "$(broken late-turn-none "$(wait_fields 111936 111440 true none)")"
+expect fail "a wait that ended at its scheduled frame fails" \
+  "the wait for the turn ended at frame 111440, not after the scheduled frame 111440" \
+  "$(broken late-turn-empty "$(wait_fields 111440 111440 true 111440)")"
+expect fail "a late turn scheduled a frame after the lead's end fails" \
+  "the scheduled boundary frame 111441 is 109441 frames after the lead was heard from (2000), not the 109440 frames it received" \
+  "$(broken late-turn-scheduled "$(wait_fields 111937 111441 true 111937)")"
+expect fail "a late turn whose lead received fewer frames than its length fails" \
+  "the scheduled boundary frame 111440 is 109440 frames after the lead was heard from (2000), not the 109439 frames it received" \
+  "$(broken late-turn-short-lead "$(wait_fields 111936 111440 true 111936); s/lead-received=109440/lead-received=109439/")"
+expect fail "a late turn naming only some of its wait fails" \
+  "the start went online naming its wait for the turn incompletely: scheduled-frame=111440 waited-for-turn=true waited-through-frame=" \
+  "$(broken late-turn-partial "$(wait_fields 111936 111440 true 111936); s/ waited-through-frame=111936//")"
+expect fail "a late turn naming its wait malformed fails" \
+  "the start went online naming its wait for the turn incompletely: scheduled-frame=111440 waited-for-turn=yes waited-through-frame=111936" \
+  "$(broken late-turn-malformed "$(wait_fields 111936 111440 yes 111936)")"
+expect fail "an older line released late, naming no wait, keeps the exact rule and fails" \
+  "the boundary frame 111936 is 109936 frames after the lead was heard from (2000), not the 109440 frames it received" \
+  "$(broken legacy-late 's/boundary-frame=111440/boundary-frame=111936/')"
 expect fail "an online line naming no evidence fails" "the start went online naming no evidence" \
   "$(broken no-evidence 's/ run=.* ms=9755$/ ms=9755/')"
 expect fail "an online line naming no mixer output evidence fails" "the start went online naming no mixer output evidence" \

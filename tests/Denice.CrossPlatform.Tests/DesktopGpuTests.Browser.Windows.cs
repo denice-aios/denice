@@ -119,7 +119,7 @@ public sealed partial class DesktopGpuTests
         }
         finally
         {
-            BrowserAudioScenario.Close(browser, pump, clock);
+            BrowserAudioScenario.Close(browser, pump, clock, log);
         }
 
         stage($"accelerated frames {frames.Frames}; tones heard by the mixer {log.Tones().Count}; speech mixed {mixer.SpeechFramesMixed} frames; mixer output cycles {speakers.Cycles}");

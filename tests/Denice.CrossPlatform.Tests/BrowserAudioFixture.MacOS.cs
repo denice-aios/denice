@@ -51,7 +51,7 @@ internal static class BrowserAudioFixture
         }
         finally
         {
-            BrowserAudioScenario.Close(browser, pump, clock);
+            BrowserAudioScenario.Close(browser, pump, clock, log);
             BrowserAudioScenario.WriteEvidence(log, directory);
         }
 

@@ -17,6 +17,12 @@
 #     animation's coin turn shown finished on screen (d, m and g are reported, not judged);
 #   - before it, the browser's lead proven ("startup owner lead status=Proven ... heard-from=<h> misaligned-by=0"), and the
 #     boundary exactly the lead's length after the frame it was heard from: b - h = r, every frame of the lead received;
+#   - a line that names the coordinator's wait for a late turn (scheduled-frame=<s> waited-for-turn=<true|false>
+#     waited-through-frame=<w|none|invalid>, all three or none) has its scheduled boundary the lead's length after it was
+#     heard: s - h = r. Not waiting, b = s and w is none. Waiting (#335: the THUMP on the first eligible cycle after the
+#     turn), the coordinator's w is the frame just after the last cycle that found the turn lacking, every cycle of the
+#     wait beginning where the one before it ended (invalid otherwise), w > s, and the release the very next frame: b = w.
+#     A line naming none of the three (an older run's) keeps b - h = r;
 #   - exactly one "startup event=ready" and one "startup event=thump", both at the transition's moment t;
 #   - no attempt ended ("startup owner attempt=<a> state=lost|refused ...").
 # A log from before the start had an owner (an older Alpha's or pull request's) has no online line, so it never passes.
@@ -79,6 +85,7 @@ problems="$(awk -v part="$PART" -v after_up="$AFTER_UP" '
       online_ms = field("ms") + 0; online_heard = proven_heard; online_misaligned = proven_misaligned; online_proven = proven
       online_evidence = index($0, " evidence=\"") > 0; online_unproven = index($0, ": unproven") > 0; online_mixer = index($0, "mixer output: ") > 0
       online_transition = field("transition-ms"); online_turned = field("animation-turn-shown"); online_behind = field("animation-behind-ms"); online_allowed = field("animation-allowed-ms")
+      online_scheduled = field("scheduled-frame"); online_waited = field("waited-for-turn"); online_through = field("waited-through-frame")
     }
     next
   }
@@ -107,8 +114,25 @@ problems="$(awk -v part="$PART" -v after_up="$AFTER_UP" '
       if (online_proven == 0) { print "the start went online with no proven lead before it" }
       else {
         if (online_misaligned != "0") { print "the proven lead was misaligned by " online_misaligned " frames, not 0" }
-        if (online_boundary - online_heard != online_received) {
-          print "the boundary frame " online_boundary " is " online_boundary - online_heard " frames after the lead was heard from (" online_heard "), not the " online_received " frames it received"
+        if (online_scheduled == "" && online_waited == "" && online_through == "") {
+          if (online_boundary - online_heard != online_received) {
+            print "the boundary frame " online_boundary " is " online_boundary - online_heard " frames after the lead was heard from (" online_heard "), not the " online_received " frames it received"
+          }
+        }
+        else if (online_scheduled !~ /^[0-9]+$/ || (online_waited != "true" && online_waited != "false") || online_through == "") {
+          print "the start went online naming its wait for the turn incompletely: scheduled-frame=" online_scheduled " waited-for-turn=" online_waited " waited-through-frame=" online_through
+        }
+        else {
+          if (online_scheduled - online_heard != online_received) {
+            print "the scheduled boundary frame " online_scheduled " is " online_scheduled - online_heard " frames after the lead was heard from (" online_heard "), not the " online_received " frames it received"
+          }
+          if (online_waited == "false") {
+            if (online_through != "none") { print "the start did not wait for its turn but names a wait through frame " online_through }
+            if (online_boundary != online_scheduled) { print "the boundary frame " online_boundary " is not its scheduled frame " online_scheduled ", and the start did not wait for its turn" }
+          }
+          else if (online_through !~ /^[0-9]+$/) { print "the start waited for its turn with no unbroken run of cycles proving the wait (waited-through-frame=" online_through ")" }
+          else if (online_through + 0 <= online_scheduled + 0) { print "the wait for the turn ended at frame " online_through ", not after the scheduled frame " online_scheduled }
+          else if (online_boundary != online_through) { print "the boundary frame " online_boundary " is not the first frame after the last cycle that waited for the turn (" online_through ")" }
         }
       }
       if (online_evidence && !online_mixer) { print "the start went online naming no mixer output evidence" }

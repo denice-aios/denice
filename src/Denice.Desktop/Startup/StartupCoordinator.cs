@@ -741,6 +741,11 @@ internal sealed class StartupCoordinator : IStartupState
         private bool _late;
         private long _releasedAt;
 
+        // The wait's proof, kept by the cycles that decide it: the end of the last cycle that found the turn still lacking (the
+        // scheduled cycle's first), and whether any later cycle began anywhere but where the one before it ended.
+        private long _waitedThrough = long.MinValue;
+        private bool _waitBroken;
+
         /// <summary>
         /// Initializes a new instance of the <see cref="Boundary"/> class. Made only by <see cref="ArmBoundary"/>, which alone
         /// holds the coordinator's key: any other construction is refused.
@@ -805,6 +810,21 @@ internal sealed class StartupCoordinator : IStartupState
 
         /// <summary>Gets a value indicating whether it committed in a later cycle, once a late turn was on screen.</summary>
         internal bool CommittedLate => Volatile.Read(ref _outcome) == Committed && _late;
+
+        /// <summary>Gets a value indicating whether its scheduled cycle held the hit to wait for a late turn; read once decided.</summary>
+        internal bool WaitedForTurn => Volatile.Read(ref _outcome) != 0 && Volatile.Read(ref _waiting) != 0;
+
+        /// <summary>
+        /// Gets the moment just after the last cycle that found the turn still lacking, in host nanoseconds of the mixer's cycles,
+        /// once a boundary that waited is decided; <see cref="long.MinValue"/> for one that never waited.
+        /// </summary>
+        internal long WaitedThroughNanoseconds => WaitedForTurn ? _waitedThrough : long.MinValue;
+
+        /// <summary>
+        /// Gets a value indicating whether the wait was one unbroken run of cycles: each cycle after the scheduled one, the one
+        /// that decided it included, began exactly where the cycle before it ended. Read once decided, for a boundary that waited.
+        /// </summary>
+        internal bool WaitContinuous => WaitedForTurn && !_waitBroken;
 
         /// <summary>Gets a value indicating whether it was refused because the cycle that decided it came at or after <see cref="CommitBefore"/>.</summary>
         internal bool Expired => Volatile.Read(ref _outcome) == Refused && _expired;
@@ -885,7 +905,7 @@ internal sealed class StartupCoordinator : IStartupState
         {
             if (Volatile.Read(ref _waiting) != 0)
             {
-                return Volatile.Read(ref _outcome) == 0 && CommitLate(cycleStartNanoseconds);
+                return Volatile.Read(ref _outcome) == 0 && CommitLate(cycleStartNanoseconds, cycleEndNanoseconds);
             }
 
             if (cycleEndNanoseconds <= AtNanoseconds || Interlocked.CompareExchange(ref _decided, 1, 0) != 0)
@@ -914,7 +934,7 @@ internal sealed class StartupCoordinator : IStartupState
                 // service already answered with no lock and nothing allocated, and the clock read is the same. The reading is
                 // the decision's moment too, written before the compare-exchange that makes a commit visible, so whoever sees
                 // the commit sees it.
-                if ((CommitBefore != long.MaxValue || TurnBefore != long.MaxValue) && WaitsForTurn(expected))
+                if ((CommitBefore != long.MaxValue || TurnBefore != long.MaxValue) && WaitsForTurn(expected, cycleEndNanoseconds))
                 {
                     return false;
                 }
@@ -966,13 +986,15 @@ internal sealed class StartupCoordinator : IStartupState
         /// decision's moment when there is a commit limit.
         /// </summary>
         /// <param name="expected">The word an ordinary commit requires: every result proven, this attempt and boundary.</param>
+        /// <param name="cycleEndNanoseconds">The moment just after the scheduled cycle's last frame, where the wait's next cycle must begin.</param>
         /// <returns>Whether the decision now waits for the turn.</returns>
-        private bool WaitsForTurn(long expected)
+        private bool WaitsForTurn(long expected, long cycleEndNanoseconds)
         {
             long now = ServiceLookup.Get<TimeProvider>().GetTimestamp();
             _expired = CommitBefore != long.MaxValue && now >= CommitBefore;
             if (_animationRefused && !_expired && TurnBefore != long.MaxValue && now < TurnBefore && Volatile.Read(ref _owner._state) == expected)
             {
+                _waitedThrough = cycleEndNanoseconds;
                 Volatile.Write(ref _waiting, 1);
                 return true;
             }
@@ -991,9 +1013,17 @@ internal sealed class StartupCoordinator : IStartupState
         /// does the turn limit passing with the turn still not shown; otherwise it waits on, nothing played. Allocation-free.
         /// </summary>
         /// <param name="cycleStartNanoseconds">The cycle's first frame, in host nanoseconds of the mixer's cycles.</param>
+        /// <param name="cycleEndNanoseconds">The moment just after the cycle's last frame.</param>
         /// <returns>Whether this call committed the transition.</returns>
-        private bool CommitLate(long cycleStartNanoseconds)
+        private bool CommitLate(long cycleStartNanoseconds, long cycleEndNanoseconds)
         {
+            // The wait's proof only: a cycle that does not begin where the last waiting one ended (a gap or an overlap) breaks
+            // it, whatever is decided.
+            if (cycleStartNanoseconds != _waitedThrough)
+            {
+                _waitBroken = true;
+            }
+
             CheckBeforeCommit();
             bool shown = _animation.TurnShown;
             long expected = _owner._all | ((long)Attempt << AttemptShift) | (Sequence << BoundaryShift);
@@ -1002,6 +1032,7 @@ internal sealed class StartupCoordinator : IStartupState
             bool inTime = now < TurnBefore;
             if (!shown && inTime && seen == expected)
             {
+                _waitedThrough = cycleEndNanoseconds;
                 return false;
             }
 
