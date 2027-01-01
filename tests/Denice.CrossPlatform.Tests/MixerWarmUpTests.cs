@@ -623,6 +623,61 @@ public sealed class MixerWarmUpTests : IDisposable
     }
 
     /// <summary>
+    /// After a whole start, once the page's stream has left and speech and the hit are over, the mixer has nothing to play:
+    /// more cycles than its queue holds, rendered while the main thread drains nothing (as CEF's shutdown holds it, Beta run
+    /// 53131410556), queue nothing, so the final drain reports no dropped block and no failure.
+    /// </summary>
+    [Fact]
+    public void AFinishedWarmUpWithNothingLeftToPlay_QueuesNoCycle_SoCyclesPastTheQueueBeforeTheLastDrainDropNothing()
+    {
+        _ = _layer.RecordsCallbackFailures();
+        var run = new WarmUpRun(_layer);
+        var log = new MixerHarness.SinkLog();
+        IPlatformBrowserAudioSink sink = MixerHarness.LoggingSink.Create(log);
+        LeadSource page = run.PageStream(startFrame: HeardFrom);
+        float[] mixed = RenderDraining(run, sink, HitAt + Hit.Frames + (Cycle * 4));
+        HeardTheLeadThenTheHit(run, mixed);
+        run.Cue.Done.Should().BeTrue("the hit has been mixed to its last frame");
+        run.Unregister(page);
+        run.Drain(sink);
+        log.Errors.Should().BeEmpty("the main thread drained the start as it played");
+        int drained = log.Packets.Count;
+
+        _ = run.RenderThrough(mixed.Length + (2 * 1024 * Cycle));
+        run.Drain(sink);
+
+        log.Errors.Should().BeEmpty("nothing was left to play, so nothing was queued to drop");
+        run.Failures.First.Should().BeNull();
+        log.Packets.Count.Should().Be(drained, "a cycle with nothing to play after the warm-up is silence, not a queued block");
+    }
+
+    /// <summary>
+    /// The control: after the same whole start a stream still plays, and the same cycles rendered while the main thread
+    /// drains nothing overflow the queue, so the final drain reports the dropped blocks as the audio failure.
+    /// </summary>
+    [Fact]
+    public void AStreamStillPlayingAfterAFinishedWarmUp_CyclesPastTheQueueBeforeTheLastDrain_AreDroppedAndReported()
+    {
+        _ = _layer.RecordsCallbackFailures();
+        var run = new WarmUpRun(_layer);
+        var log = new MixerHarness.SinkLog();
+        IPlatformBrowserAudioSink sink = MixerHarness.LoggingSink.Create(log);
+        LeadSource page = run.PageStream(startFrame: HeardFrom);
+        float[] mixed = RenderDraining(run, sink, HitAt + Hit.Frames + (Cycle * 4));
+        HeardTheLeadThenTheHit(run, mixed);
+        run.Unregister(page);
+        run.Register(new LeadSource(0, int.MaxValue, -1, 0.25f));
+        run.Drain(sink);
+        log.Errors.Should().BeEmpty("the main thread drained the start as it played");
+
+        _ = run.RenderThrough(mixed.Length + (2 * 1024 * Cycle));
+        run.Drain(sink);
+
+        log.Errors.Should().ContainSingle().Which.Should().EndWith("mixed audio blocks were dropped because the main thread fell behind.");
+        run.Failures.First!.Site.ToString().Should().Be("MixedQueue");
+    }
+
+    /// <summary>
     /// Checks a run whose lead was proven and whose hit was released: every lead frame is the page's, heard at its planned
     /// frame over speech, and the hit follows the lead's last frame exactly.
     /// </summary>
@@ -665,6 +720,26 @@ public sealed class MixerWarmUpTests : IDisposable
         }
 
         return expected;
+    }
+
+    /// <summary>
+    /// Renders the run through <paramref name="endFrame"/> a second of cycles at a time, draining the mixer after each as the
+    /// main thread does, so nothing is dropped on the way.
+    /// </summary>
+    /// <param name="run">The run.</param>
+    /// <param name="sink">The sink each drain hands the blocks to.</param>
+    /// <param name="endFrame">The frame rendered through.</param>
+    /// <returns>What the run rendered.</returns>
+    private static float[] RenderDraining(WarmUpRun run, IPlatformBrowserAudioSink sink, long endFrame)
+    {
+        float[] mixed = run.Mixed;
+        while (mixed.Length < endFrame)
+        {
+            mixed = run.RenderThrough(Math.Min(endFrame, mixed.Length + (100 * Cycle)));
+            run.Drain(sink);
+        }
+
+        return mixed;
     }
 
     // Frames from the hit's moment whose sample is exactly speech plus the hit's frame the map names (speech alone off the hit).
