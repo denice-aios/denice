@@ -92,6 +92,9 @@ internal sealed partial class FakeAudioClient(TimeProvider clock) : IAudioClient
     /// <inheritdoc />
     public int Initialize(int shareMode, uint flags, long bufferDuration, long periodicity, nint format, nint session)
     {
+        // Each open is a new stream, and a new IAudioClient's buffer starts empty; a test may hand this one fake to several
+        // opens, and whatever the last stream left queued is not in the new one.
+        _ = Interlocked.Exchange(ref _padding, 0);
         ShareMode = shareMode;
         Flags = flags;
         Format = ServiceLookup.Get<IComShapes>().ReadFormat(format);
@@ -237,8 +240,13 @@ internal sealed partial class FakeAudioClient(TimeProvider clock) : IAudioClient
 
             if (!_stalled)
             {
-                int padding = Volatile.Read(ref _padding);
-                _ = Interlocked.Add(ref _padding, -Math.Min(padding, 240));
+                // One atomic step: a tick of a stopped stream that lands after the next open emptied the buffer takes it no lower.
+                int padding;
+                do
+                {
+                    padding = Volatile.Read(ref _padding);
+                }
+                while (padding > 0 && Interlocked.CompareExchange(ref _padding, padding - Math.Min(padding, 240), padding) != padding);
             }
 
             _event?.Set();

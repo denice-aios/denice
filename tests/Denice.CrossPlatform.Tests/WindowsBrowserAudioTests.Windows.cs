@@ -926,6 +926,30 @@ public sealed class WindowsBrowserAudioTests
     }
 
     [Fact]
+    public void AReopenOnTheSameDeviceClient_StartsItsBufferEmpty_WhateverTheLostStreamLeftQueued()
+    {
+        using TestLayer t = Begin();
+
+        // One client serves every open, as in the outage test above. The device stops playing, so the buffer stays full, and
+        // then the stream is lost: every reopen prefills the new stream's whole buffer, which a new IAudioClient's empty buffer
+        // takes, so the lost stream's queued frames never refuse it.
+        using var client = new FakeAudioClient(_clock);
+        var enumerator = new FakeEnumerator { Default = flow => new FakeEndpoint("{default}", flow, client) };
+        t.Use<DeviceEnumeratorMaker>(Maker(() => enumerator));
+        using var output = new WasapiMixerOutput();
+        output.Open(new ConstantRender(0.5f, 0.5f), _clock);
+        client.Stalled = true;
+        WaitUntil(() => client.FullPolls >= 3, "the output never woke to a full device buffer");
+        long reopens = output.Reopened;
+        int calls = enumerator.DefaultCalls;
+
+        client.PaddingStatus = DeviceInvalidated;
+        WaitUntil(() => enumerator.DefaultCalls >= calls + 3, "the output did not reopen the lost endpoint");
+        Assert.True(output.Reopened >= reopens + 2, "a reopen was refused: the new stream's buffer still held the lost stream's queued frames");
+        output.Close();
+    }
+
+    [Fact]
     public void AnOutputThatCannotOpenTheDefaultEndpointFailsItsStartWithTheCause()
     {
         using TestLayer t = Begin();
