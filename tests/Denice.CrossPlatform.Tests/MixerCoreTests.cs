@@ -452,6 +452,169 @@ public sealed class MixerCoreTests
     }
 
     // Renders sounding cycles until the mixed queue, never drained, has dropped blocks.
+    /// <summary>
+    /// The PR 352 osx-x64 capture's geometry: the 880 Hz tone in 512-frame packets, half of one pull (samples 1280 to 1535)
+    /// silent, and the last 256 samples silent where the close cut it. Both stretches are reported and neither counts as
+    /// sounding, so the tone measures 880 Hz; counted as sounding they measured it 801 Hz.
+    /// </summary>
+    [Fact]
+    public void ATonesHalfPullDropoutAndCutTail_AreReportedAndNotMeasured()
+    {
+        float[] tone = Tone(880, 6144);
+        Array.Clear(tone, 1280, 256);
+        Array.Clear(tone, 5888, 256);
+        SinkLog.Tone heard = Assert.Single(Logged(512, tone, Silence(512)).Tones());
+        Assert.InRange(heard.Hertz, 870, 890);
+        Assert.Equal(6144, heard.Samples);
+        Assert.Equal<SinkLog.Interruption>([new(1280, 256), new(5888, 256)], heard.Interruptions);
+        Assert.Equal(5632, heard.Sounding);
+        Assert.True(heard.Ended, "A quiet packet followed the tone, with no close requested.");
+    }
+
+    /// <summary>
+    /// The November 30 case (commit 1ec46847, CI 46501666173, osx-x64), reconstructed: the run's artifacts are gone. 4 ms of
+    /// silence inside the 880 Hz tone with the rate converter's ringing, alternating samples below 0.01, at both edges. The
+    /// ringing counts no crossings and, with the silence, no sounding samples.
+    /// </summary>
+    [Fact]
+    public void ATonesDropoutWithRingingAtItsEdges_IsOneQuietStretch_Reconstructed()
+    {
+        float[] tone = Tone(880, 19456);
+        Array.Clear(tone, 9000, 192);
+        for (int sample = 0; sample < 16; sample++)
+        {
+            tone[9000 - 16 + sample] = sample % 2 == 0 ? 0.005f : -0.005f;
+            tone[9192 + sample] = sample % 2 == 0 ? 0.005f : -0.005f;
+        }
+
+        SinkLog.Tone heard = Assert.Single(Logged(512, tone, Silence(512)).Tones());
+        Assert.InRange(heard.Hertz, 870, 890);
+        SinkLog.Interruption quiet = Assert.Single(heard.Interruptions);
+        Assert.True(quiet.StartSample <= 9000 - 16 && quiet.StartSample + quiet.Samples >= 9192 + 16, $"The quiet stretch {quiet} does not hold the ringing and the silence.");
+    }
+
+    /// <summary>Contiguous tones, the page's two: each measures its own pitch with no quiet stretch.</summary>
+    /// <param name="hertz">The tone's pitch.</param>
+    [Theory]
+    [InlineData(440)]
+    [InlineData(880)]
+    public void AContiguousTone_MeasuresItsPitch_WithNoQuietStretch(int hertz)
+    {
+        SinkLog.Tone heard = Assert.Single(Logged(512, Tone(hertz, 19456), Silence(512)).Tones());
+        Assert.InRange(heard.Hertz, hertz * 0.99, hertz * 1.01);
+        Assert.Empty(heard.Interruptions);
+    }
+
+    /// <summary>
+    /// A wrong pitch is not moved into a band by a gap, and a run half at the wrong pitch is not moved into the right band:
+    /// 660 Hz with the PR 352 dropout stays 660 Hz, and 440 Hz then 880 Hz in one run averages about 660 Hz.
+    /// </summary>
+    [Fact]
+    public void AWrongPitch_AloneWithADropout_OrBesideTheRightOne_StaysOutOfTheBands()
+    {
+        float[] other = Tone(660, 6144);
+        Array.Clear(other, 1280, 256);
+        SinkLog.Tone alone = Assert.Single(Logged(512, other, Silence(512)).Tones());
+        SinkLog.Tone mixed = Assert.Single(Logged(512, [.. Tone(440, 9728), .. Tone(880, 9728)], Silence(512)).Tones());
+        Assert.InRange(alone.Hertz, 640, 680);
+        Assert.InRange(mixed.Hertz, 640, 680);
+    }
+
+    /// <summary>
+    /// The least evidence a tone needs is 4800 sounding samples: a single 4800-sample packet is one, 4799 is none, a run
+    /// padded past 4800 by silence is none, nothing sounding is none, and a near-silent tone (peak under 0.05) is none.
+    /// </summary>
+    [Fact]
+    public void ATone_NeedsFortyEightHundredSoundingSamples_AndAnAudibleStart()
+    {
+        Assert.Single(Logged(4800, Tone(880, 4800), Silence(4800)).Tones());
+        Assert.Empty(Logged(4799, Tone(880, 4799), Silence(4799)).Tones());
+        float[] padded = Tone(880, 5120);
+        Array.Clear(padded, 1024, 512);
+        Assert.Empty(Logged(512, padded, Silence(512)).Tones());
+        Assert.Empty(Logged(512, Silence(19456)).Tones());
+        Assert.Empty(Logged(512, [.. Tone(880, 19200, 0.03f), .. Silence(256)], Silence(512)).Tones());
+    }
+
+    /// <summary>
+    /// A tone ends only when a quiet packet follows it before the close request: one still sounding when the close was
+    /// requested, or when what was received ends, is cut off, whatever its pitch.
+    /// </summary>
+    [Fact]
+    public void ATone_EndsOnlyOnAQuietPacketBeforeTheClose()
+    {
+        SinkLog beforeClose = Logged(512, Tone(880, 6144), Silence(512));
+        beforeClose.PacketsAtCloseRequest = beforeClose.Packets.Count;
+        SinkLog atClose = Logged(512, Tone(880, 6144));
+        atClose.PacketsAtCloseRequest = atClose.Packets.Count;
+        LoggingSink.Create(atClose).OnAudioPacket(Silence(1024), 512, 0);
+        Assert.True(Assert.Single(beforeClose.Tones()).Ended, "The quiet packet arrived before the close request.");
+        Assert.False(Assert.Single(atClose.Tones()).Ended, "The tone was still sounding when the close was requested.");
+        Assert.False(Assert.Single(Logged(512, Tone(880, 6144)).Tones()).Ended, "Nothing followed the tone.");
+    }
+
+    /// <summary>
+    /// Tones keep their order and the speech before them: the first at speech position 0, the second after 5000 speech
+    /// frames; a run during which speech advances is no tone.
+    /// </summary>
+    [Fact]
+    public void Tones_KeepTheirOrderAndTheSpeechBeforeThem()
+    {
+        long speech = 0;
+        var log = new SinkLog { SpeechProgress = () => speech };
+        IPlatformBrowserAudioSink sink = LoggingSink.Create(log);
+        void Send(float[] samples)
+        {
+            for (int start = 0; start < samples.Length; start += 512)
+            {
+                sink.OnAudioPacket([.. samples.AsSpan(start, 512), .. samples.AsSpan(start, 512)], 512, 0);
+            }
+        }
+
+        Send([.. Tone(440, 19200), .. Silence(768)]);
+        float[] during = Tone(880, 6144);
+        for (int start = 0; start < during.Length; start += 512)
+        {
+            speech += 512;
+            sink.OnAudioPacket([.. during.AsSpan(start, 512), .. during.AsSpan(start, 512)], 512, 0);
+        }
+
+        speech = 5000;
+        Send([.. Silence(512), .. Tone(880, 19200), .. Silence(768)]);
+        IReadOnlyList<SinkLog.Tone> tones = log.Tones();
+        Assert.Equal(2, tones.Count);
+        Assert.Equal((0L, 5000L), (tones[0].SpeechFramesBefore, tones[1].SpeechFramesBefore));
+        Assert.InRange(tones[0].Hertz, 400, 480);
+        Assert.InRange(tones[1].Hertz, 820, 940);
+    }
+
+    /// <summary>A tone at 48 kHz, amplitude 0.25 as the page's gain gives it unless another is given.</summary>
+    /// <param name="hertz">Its pitch.</param>
+    /// <param name="samples">Its length.</param>
+    /// <param name="amplitude">Its amplitude.</param>
+    /// <returns>Its samples.</returns>
+    private static float[] Tone(double hertz, int samples, float amplitude = 0.25f) =>
+        [.. Enumerable.Range(0, samples).Select(sample => amplitude * (float)Math.Sin(2 * Math.PI * hertz * sample / 48000))];
+
+    private static float[] Silence(int samples) => new float[samples];
+
+    /// <summary>A sink log of the samples given, in order, sent as packets of <paramref name="frames"/> frames, the same on both channels.</summary>
+    /// <param name="frames">Each packet's frames; each part's length is a multiple of it.</param>
+    /// <param name="parts">The samples, in order.</param>
+    /// <returns>The log.</returns>
+    private static SinkLog Logged(int frames, params float[][] parts)
+    {
+        var log = new SinkLog();
+        IPlatformBrowserAudioSink sink = LoggingSink.Create(log);
+        float[] samples = [.. parts.SelectMany(part => part)];
+        for (int start = 0; start < samples.Length; start += frames)
+        {
+            sink.OnAudioPacket([.. samples.AsSpan(start, frames), .. samples.AsSpan(start, frames)], frames, 0);
+        }
+
+        return log;
+    }
+
     private static void Overflow(MixerCore core)
     {
         _ = core.Register(new ConstantSource(0.25f, 0.25f));

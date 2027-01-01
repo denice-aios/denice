@@ -477,13 +477,14 @@ public sealed partial class DesktopGpuTests
         }
         finally
         {
-            BrowserAudioScenario.Close(browser, pump, clock);
+            BrowserAudioScenario.Close(browser, pump, clock, log);
         }
 
         IReadOnlyList<MixerHarness.SinkLog.Tone> tones = log.Tones();
-        FixtureChildProcess.Stage($"tones heard by the mixer: {string.Join(", ", tones.Select(tone => tone.Hertz.ToString("F0", CultureInfo.InvariantCulture) + " Hz"))}; mixer output cycles {speakers.Cycles}; accelerated frames {frames.Frames}");
+        FixtureChildProcess.Stage($"tones heard by the mixer: {string.Join(", ", tones.Select(BrowserAudioScenario.Describe))}; mixer output cycles {speakers.Cycles}; accelerated frames {frames.Frames}");
         Assert.NotEmpty(tones);
         Assert.InRange(tones[0].Hertz, 400, 480);
+        BrowserAudioScenario.AssertEnded(tones[0]);
         BrowserAudioScenario.AssertEndedCleanly(log, ServiceLookup.Get<MixerCore>());
     }
 

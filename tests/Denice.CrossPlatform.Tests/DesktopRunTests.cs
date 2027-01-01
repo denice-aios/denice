@@ -34,7 +34,7 @@ namespace Denice.CrossPlatform.Tests;
 /// recording pipeline, the boot show's end on the start's timeline, the exit code, and the one statistics sentence. Each
 /// test begins its own fake host's layer (<see cref="FakeDesktopHost.Begin"/>).
 /// </summary>
-public sealed class DesktopRunTests : IDisposable
+public sealed partial class DesktopRunTests : IDisposable
 {
     private const string Recording = "out.mp4";
     private const nint PageTexture = 0x1000;
@@ -761,6 +761,8 @@ public sealed class DesktopRunTests : IDisposable
         long transition = (long)OwnerNumber(online, "transition-ms");
         _startupLines.Should().ContainSingle(line => line.StartsWith("startup event=ready ", StringComparison.Ordinal)).Which.Should().Be($"startup event=ready ms={transition}");
         _startupLines.Should().ContainSingle(line => line.StartsWith("startup event=thump ", StringComparison.Ordinal)).Which.Should().Be($"startup event=thump ms={transition}");
+        online.Should().Contain(" waited-for-turn=false waited-through-frame=none ", "a start that never waited names no wait");
+        OwnerNumber(online, "scheduled-frame").Should().Be(OwnerNumber(online, "boundary-frame"), "the hit is released at its scheduled frame");
 
         // The positive control for the failed leads' check: the same span, in a start that committed, holds the whole hit.
         WholeHit(PlannedHit(host));
@@ -813,32 +815,10 @@ public sealed class DesktopRunTests : IDisposable
     [InlineData(true)]
     public void ATurnShownLateAfterTheHitsScheduledFrame_ReleasesTheWholeHitOnceAtTheLaterCycle_SilentUntilThen(bool reducedMotion)
     {
-        int diagnosticsStarts = 0;
-        long callbackMs = -1;
         using var host = FakeDesktopHost.Begin(_clock);
-        _timeline = new StartupTimeline(_zero, _startupLines.Add, () => { }, () =>
-        {
-            diagnosticsStarts++;
-            callbackMs = RunMilliseconds();
-        });
-        host.Motion.On = reducedMotion;
-        host.Script.Ready = true;
-        FakeDesktopHost.ReportPartsUp();
-        long? scheduledMs = null;
-        host.Window.OnPump = _ =>
-        {
-            Frames(host).OnAcceleratedFrame(new FakeFrame(PageTexture), CefColorType.Bgra8888, 1024, 768, 0, 0, 0, 0, popup: false);
-            if (scheduledMs is null && OwnerLines(host).Any(line => line.Contains("lead state=commanded", StringComparison.Ordinal)))
-            {
-                scheduledMs = RunMillisecondsAtFrame(PlannedHitFrame(host));
-            }
-
-            long now = RunMilliseconds();
-            host.FrameRunner.Held = scheduledMs is { } hit && now >= hit - LateTurnLastFrameBeforeHitMs && now < hit - LateTurnLastFrameBeforeHitMs + LateTurnGapMs;
-        };
-        CloseWindowAfter(host, TimeSpan.FromSeconds(9));
-
-        _ = Run(host, recordingPath: null);
+        LateTurn turn = RunALateTurn(host, reducedMotion);
+        int diagnosticsStarts = turn.DiagnosticsStarts;
+        long callbackMs = turn.CallbackMs;
 
         string[] owner = OwnerLines(host);
         long scheduled = PlannedHitFrame(host);
@@ -853,6 +833,9 @@ public sealed class DesktopRunTests : IDisposable
         long released = (long)OwnerNumber(online, "boundary-frame");
         long transition = (long)OwnerNumber(online, "transition-ms");
         released.Should().BeGreaterThan(scheduled, "the hit is released in a later mixer cycle than its scheduled one");
+        online.Should().Contain(" waited-for-turn=true ", "the scheduled cycle held the hit for the late turn");
+        OwnerNumber(online, "scheduled-frame").Should().Be(scheduled, "the coordinator names the hit's scheduled frame");
+        OwnerNumber(online, "waited-through-frame").Should().Be(released, "every cycle of the wait began where the one before it ended, and the release where the last ended");
         transition.Should().BeGreaterThanOrEqualTo(resumedMs, "the transition is the hit's actual moment, after a frame of the finished turn could reach the screen");
         _startupLines.Should().ContainSingle(line => line.StartsWith("startup event=ready ", StringComparison.Ordinal)).Which.Should().Be($"startup event=ready ms={transition}");
         _startupLines.Should().ContainSingle(line => line.StartsWith("startup event=thump ", StringComparison.Ordinal)).Which.Should().Be($"startup event=thump ms={transition}");
@@ -2315,6 +2298,37 @@ public sealed class DesktopRunTests : IDisposable
         hit.Right.AsSpan().SequenceEqual(sound.Right).Should().BeTrue("the right channel holds every frame of the hit from its planned sample");
     }
 
+    // The late turn the run's test and the real checker's test both read: the last frame drawn 385 ms before the hit's
+    // scheduled frame and the next 689 ms later, with the lead Proven throughout, the window closed after 9 s.
+    private LateTurn RunALateTurn(FakeDesktopHost host, bool reducedMotion)
+    {
+        var turn = new LateTurn();
+        _timeline = new StartupTimeline(_zero, _startupLines.Add, () => { }, () =>
+        {
+            turn.DiagnosticsStarts++;
+            turn.CallbackMs = RunMilliseconds();
+        });
+        host.Motion.On = reducedMotion;
+        host.Script.Ready = true;
+        FakeDesktopHost.ReportPartsUp();
+        long? scheduledMs = null;
+        host.Window.OnPump = _ =>
+        {
+            Frames(host).OnAcceleratedFrame(new FakeFrame(PageTexture), CefColorType.Bgra8888, 1024, 768, 0, 0, 0, 0, popup: false);
+            if (scheduledMs is null && OwnerLines(host).Any(line => line.Contains("lead state=commanded", StringComparison.Ordinal)))
+            {
+                scheduledMs = RunMillisecondsAtFrame(PlannedHitFrame(host));
+            }
+
+            long now = RunMilliseconds();
+            host.FrameRunner.Held = scheduledMs is { } hit && now >= hit - LateTurnLastFrameBeforeHitMs && now < hit - LateTurnLastFrameBeforeHitMs + LateTurnGapMs;
+        };
+        CloseWindowAfter(host, TimeSpan.FromSeconds(9));
+
+        _ = Run(host, recordingPath: null);
+        return turn;
+    }
+
     // The hit's span as StartupOwner.Plan places it: from the commanded lead's heard-from frame plus the sound's cue frame,
     // through the sound's end, with both channels as the mixer rendered them.
     private FakeDesktopHost.MixedSpan PlannedHit(FakeDesktopHost host) => HitSpan(host, PlannedHitFrame(host));
@@ -2781,5 +2795,13 @@ public sealed class DesktopRunTests : IDisposable
         public Guid NewGuid() => new(Interlocked.Increment(ref _next), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 
         public string GetRandomFileName() => string.Create(CultureInfo.InvariantCulture, $"random-{Interlocked.Increment(ref _next)}.tmp");
+    }
+
+    // What the late turn's run told its diagnostics: how many runs it started, and when the first started.
+    private sealed class LateTurn
+    {
+        internal int DiagnosticsStarts { get; set; }
+
+        internal long CallbackMs { get; set; } = -1;
     }
 }
