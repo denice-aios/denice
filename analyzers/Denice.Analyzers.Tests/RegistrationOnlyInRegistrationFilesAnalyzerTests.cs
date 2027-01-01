@@ -4,6 +4,7 @@ using System;
 using System.Collections.Immutable;
 using System.Threading.Tasks;
 using Denice.Analyzers;
+using Denice.TestHelpers;
 using Microsoft.CodeAnalysis;
 using Xunit;
 
@@ -179,6 +180,7 @@ public class RegistrationOnlyInRegistrationFilesAnalyzerTests
     [InlineData("src/Denice.Engine/Registration.cs")]
     [InlineData("src/Denice.CrossPlatform.MacOS/PlatformServices.cs")]
     [InlineData("C:\\repo\\src\\Denice.Engine\\Registration.cs")]
+    [RenamedFrom("Denice.Analyzers.Tests.RegistrationOnlyInRegistrationFilesAnalyzerTests.ARegistrationInARegistrationFile_IsNotReported")]
     public async Task AClassifiedRegistrationInARegistrationFile_IsNotReported(string path)
     {
         Assert.Empty(await RunAsync(ClassifiedEngine, path, source: EngineTypes));
