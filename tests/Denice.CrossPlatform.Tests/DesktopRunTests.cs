@@ -2243,37 +2243,6 @@ public sealed partial class DesktopRunTests : IDisposable
     private static string[] AudioReportsOf(FakeDesktopHost host) =>
         [.. host.Status.Reports.Where(static report => report.StartsWith(IStatus.WebEngineAudio + " ", StringComparison.Ordinal) || report.StartsWith(IStatus.DeniceAudio + " ", StringComparison.Ordinal)).Select(static report => string.Join(' ', report.Split(' ').Take(2)))];
 
-    // The late turn the run's test and the real checker's test both read: the last frame drawn 385 ms before the hit's
-    // scheduled frame and the next 689 ms later, with the lead Proven throughout, the window closed after 9 s.
-    private LateTurn RunALateTurn(FakeDesktopHost host, bool reducedMotion)
-    {
-        var turn = new LateTurn();
-        _timeline = new StartupTimeline(_zero, _startupLines.Add, () => { }, () =>
-        {
-            turn.DiagnosticsStarts++;
-            turn.CallbackMs = RunMilliseconds();
-        });
-        host.Motion.On = reducedMotion;
-        host.Script.Ready = true;
-        FakeDesktopHost.ReportPartsUp();
-        long? scheduledMs = null;
-        host.Window.OnPump = _ =>
-        {
-            Frames(host).OnAcceleratedFrame(new FakeFrame(PageTexture), CefColorType.Bgra8888, 1024, 768, 0, 0, 0, 0, popup: false);
-            if (scheduledMs is null && OwnerLines(host).Any(line => line.Contains("lead state=commanded", StringComparison.Ordinal)))
-            {
-                scheduledMs = RunMillisecondsAtFrame(PlannedHitFrame(host));
-            }
-
-            long now = RunMilliseconds();
-            host.FrameRunner.Held = scheduledMs is { } hit && now >= hit - LateTurnLastFrameBeforeHitMs && now < hit - LateTurnLastFrameBeforeHitMs + LateTurnGapMs;
-        };
-        CloseWindowAfter(host, TimeSpan.FromSeconds(9));
-
-        _ = Run(host, recordingPath: null);
-        return turn;
-    }
-
     private static string[] OwnerLines(FakeDesktopHost host) =>
         [.. host.Console.Output.Split('\n').Where(line => line.StartsWith("startup owner ", StringComparison.Ordinal))];
 
@@ -2327,6 +2296,37 @@ public sealed partial class DesktopRunTests : IDisposable
         hit.Right.AsSpan().IndexOfAnyExcept(0f).Should().BeGreaterThanOrEqualTo(0, "the check hears the committed hit in the right channel");
         hit.Left.AsSpan().SequenceEqual(sound.Left).Should().BeTrue("the left channel holds every frame of the hit from its planned sample");
         hit.Right.AsSpan().SequenceEqual(sound.Right).Should().BeTrue("the right channel holds every frame of the hit from its planned sample");
+    }
+
+    // The late turn the run's test and the real checker's test both read: the last frame drawn 385 ms before the hit's
+    // scheduled frame and the next 689 ms later, with the lead Proven throughout, the window closed after 9 s.
+    private LateTurn RunALateTurn(FakeDesktopHost host, bool reducedMotion)
+    {
+        var turn = new LateTurn();
+        _timeline = new StartupTimeline(_zero, _startupLines.Add, () => { }, () =>
+        {
+            turn.DiagnosticsStarts++;
+            turn.CallbackMs = RunMilliseconds();
+        });
+        host.Motion.On = reducedMotion;
+        host.Script.Ready = true;
+        FakeDesktopHost.ReportPartsUp();
+        long? scheduledMs = null;
+        host.Window.OnPump = _ =>
+        {
+            Frames(host).OnAcceleratedFrame(new FakeFrame(PageTexture), CefColorType.Bgra8888, 1024, 768, 0, 0, 0, 0, popup: false);
+            if (scheduledMs is null && OwnerLines(host).Any(line => line.Contains("lead state=commanded", StringComparison.Ordinal)))
+            {
+                scheduledMs = RunMillisecondsAtFrame(PlannedHitFrame(host));
+            }
+
+            long now = RunMilliseconds();
+            host.FrameRunner.Held = scheduledMs is { } hit && now >= hit - LateTurnLastFrameBeforeHitMs && now < hit - LateTurnLastFrameBeforeHitMs + LateTurnGapMs;
+        };
+        CloseWindowAfter(host, TimeSpan.FromSeconds(9));
+
+        _ = Run(host, recordingPath: null);
+        return turn;
     }
 
     // The hit's span as StartupOwner.Plan places it: from the commanded lead's heard-from frame plus the sound's cue frame,

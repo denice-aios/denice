@@ -339,14 +339,14 @@ internal static class FixtureChildProcess
     /// <param name="Timestamp">The timestamp.</param>
     internal sealed record FixtureStart(long Timestamp);
 
-    /// <summary>How a fixture child ended.</summary>
-    /// <param name="ExitCode">The child's exit code.</param>
-    /// <param name="Error">What the child wrote to standard error.</param>
-    private sealed record ChildExit(int ExitCode, string Error);
-
     /// <summary>A repository tool's run (<see cref="RunToolAsync"/>).</summary>
     /// <param name="ExitCode">The tool's exit code.</param>
     /// <param name="Output">What it wrote to standard output.</param>
     /// <param name="Error">What it wrote to standard error.</param>
     internal sealed record ToolRun(int ExitCode, string Output, string Error);
+
+    /// <summary>How a fixture child ended.</summary>
+    /// <param name="ExitCode">The child's exit code.</param>
+    /// <param name="Error">What the child wrote to standard error.</param>
+    private sealed record ChildExit(int ExitCode, string Error);
 }
