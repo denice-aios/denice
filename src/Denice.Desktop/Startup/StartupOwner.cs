@@ -346,6 +346,11 @@ internal sealed class StartupOwner : IDisposable
     private static string Named(string? waitingFor) =>
         waitingFor is null ? "online" : waitingFor.Split(" (", 2, StringSplitOptions.None)[0];
 
+    // The wait's proof on the online line: none for a boundary that never waited, invalid for a wait that was not one unbroken
+    // run of cycles, otherwise the frame just after the last cycle that found the turn still lacking.
+    private static string WaitedThrough(StartupCoordinator.Boundary boundary) =>
+        !boundary.WaitedForTurn ? "none" : !boundary.WaitContinuous ? "invalid" : MixerClock.Frame(boundary.WaitedThroughNanoseconds).ToString(CultureInfo.InvariantCulture);
+
     private static void Line(string text) =>
         ServiceLookup.Get<IConsole>().WriteLine(string.Create(CultureInfo.InvariantCulture, $"startup owner {text} ms={ServiceLookup.Get<IRunClock>().Milliseconds}"));
 
@@ -501,7 +506,7 @@ internal sealed class StartupOwner : IDisposable
         OnlineEvent online = _coordinator.Online ?? throw new InvalidOperationException("The start is online with no published event.");
         string evidence = string.Join("; ", online.Steps.Zip(online.Evidence, static (step, proof) => $"{step}: {proof}"));
         long transition = ServiceLookup.Get<IRunClock>().MillisecondsAt(FrameClock.Timestamp(online.AtNanoseconds));
-        Line(string.Create(CultureInfo.InvariantCulture, $"online attempt={online.Attempt} boundary-frame={MixerClock.Frame(at)} boundary-ns={at} transition-ms={transition} animation-turn-shown={(boundary.AnimationTurnShown ? "true" : "false")} animation-behind-ms={Milliseconds(boundary.AnimationBehindNanoseconds):F1} animation-allowed-ms={Milliseconds(boundary.AnimationAllowedNanoseconds):F1} animation-longest-gap-ms={Milliseconds(boundary.AnimationLongestGapNanoseconds):F1} lead-received={_leadIn?.Received} lead-status={_leadIn?.Status} run={online.Run} evidence=\"{evidence}\""));
+        Line(string.Create(CultureInfo.InvariantCulture, $"online attempt={online.Attempt} boundary-frame={MixerClock.Frame(at)} boundary-ns={at} scheduled-frame={MixerClock.Frame(boundary.AtNanoseconds)} waited-for-turn={(boundary.WaitedForTurn ? "true" : "false")} waited-through-frame={WaitedThrough(boundary)} transition-ms={transition} animation-turn-shown={(boundary.AnimationTurnShown ? "true" : "false")} animation-behind-ms={Milliseconds(boundary.AnimationBehindNanoseconds):F1} animation-allowed-ms={Milliseconds(boundary.AnimationAllowedNanoseconds):F1} animation-longest-gap-ms={Milliseconds(boundary.AnimationLongestGapNanoseconds):F1} lead-received={_leadIn?.Received} lead-status={_leadIn?.Status} run={online.Run} evidence=\"{evidence}\""));
     }
 
     private void ReportLead()
