@@ -17,6 +17,7 @@ internal sealed class MacMixerOutput : IMixerOutput, IAudioRenderTarget
 {
     private IDisposable? _unit;
     private long _cycles;
+    private long _acceptedFrames;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="MacMixerOutput"/> class. Made only in the assembly's Register
@@ -25,6 +26,10 @@ internal sealed class MacMixerOutput : IMixerOutput, IAudioRenderTarget
     internal MacMixerOutput()
     {
     }
+
+    /// <inheritdoc />
+    /// <remarks>The frames returned to Core Audio by callbacks that rendered without a failure.</remarks>
+    public long AcceptedFrames => Interlocked.Read(ref _acceptedFrames);
 
     /// <inheritdoc />
     public void Open(IMixerRender render, TimeProvider clock)
@@ -43,6 +48,7 @@ internal sealed class MacMixerOutput : IMixerOutput, IAudioRenderTarget
         _ = ServiceLookup.Get<ICoreAudioProbe>();
         _ = ServiceLookup.Get<IMixer>();
         _ = Interlocked.Exchange(ref _cycles, 0);
+        _ = Interlocked.Exchange(ref _acceptedFrames, 0);
         _unit = ServiceLookup.Get<IAudioToolbox>().StartOutputUnit(this, IMixer.SampleRate);
         MixerOutputStart.WaitForFirstCycle(() => Interlocked.Read(ref _cycles), clock);
     }
@@ -73,6 +79,9 @@ internal sealed class MacMixerOutput : IMixerOutput, IAudioRenderTarget
         try
         {
             ServiceLookup.Get<CoreAudioCycle>().Render(render, time, left, right);
+
+            // The callback rendered: its frames go back to Core Audio, the output's accepted result.
+            _ = Interlocked.Add(ref _acceptedFrames, left.Length);
         }
         catch (Exception error) when (render.RecordFailure(CallbackSites.MixerRender, error))
         {

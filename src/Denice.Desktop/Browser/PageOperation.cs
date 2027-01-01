@@ -31,4 +31,10 @@ internal enum PageOperation
 
     /// <summary>Starts the prepared lead once, at once.</summary>
     LeadStart,
+
+    /// <summary>
+    /// Repairs the page's Web Audio silently: resumes its affected audio session, or opens a silent one once that session has
+    /// ended, and answers once the browser's audio clock has advanced. Plays nothing.
+    /// </summary>
+    RecoverWebAudio,
 }

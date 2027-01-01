@@ -19,6 +19,12 @@ internal interface IStartupStep
     /// </summary>
     string Proof { get; }
 
+    /// <summary>
+    /// Gets the type of the evidence source the step is proven by, or <see langword="null"/> when the step is its own evidence:
+    /// the plan keeps it with the step's name and type, so a step whose source changes is not the plan's.
+    /// </summary>
+    Type? Source { get; }
+
     /// <summary>Starts the step for one attempt of the start.</summary>
     /// <param name="evidence">The step's own evidence handle for this attempt.</param>
     /// <param name="stop">Ends the step's work for this attempt.</param>

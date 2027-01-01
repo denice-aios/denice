@@ -170,6 +170,38 @@ public sealed class BootShowTests
     }
 
     [Fact]
+    public void AWithdrawnPlan_IsNeverAskedAgain_AndTheNextReadyPlansFromItsOwnMoment_UntilTheJitterStarts()
+    {
+        // A start's first attempt lost its warm-up after its plan reached the show: the mark loops on its unanswered release,
+        // the plan is withdrawn, and the second attempt's plan is the one that can end the show.
+        BootShow show = Show();
+        int firstAsked = 0;
+        show.Ready(3, () => ++firstAsked < 0);
+        double firstJitter = show.JitterAt;
+        Play(show, 0, firstJitter + 2);
+        firstAsked.Should().BePositive("the first plan's release was asked at its jitter and answered no");
+        int askedBeforeWithdrawal = firstAsked;
+
+        show.Withdraw().Should().BeTrue();
+        show.IsReady.Should().BeFalse();
+        show.Sound.Should().BeNull();
+        show.Ready(firstJitter + 2, static () => true);
+        show.JitterAt.Should().BeGreaterThanOrEqualTo(firstJitter + 2 + WarmUp, "the second plan leaves its own warm-up its time from its own moment");
+        show.Ready(firstJitter + 9, static () => true);
+        double secondJitter = show.JitterAt;
+        secondJitter.Should().BeLessThan(firstJitter + 9 + WarmUp, "within an attempt only the first ready counts");
+        double end = secondJitter + (BootShow.End - BootShow.JitterFrom);
+        Play(show, firstJitter + 2, end - Frame);
+        _ = show.Advance(end - Frame);
+
+        firstAsked.Should().Be(askedBeforeWithdrawal, "a withdrawn release is never asked again");
+        show.Withdraw().Should().BeFalse("the second plan's jitter started at its own time, and once it has nothing is withdrawn");
+        show.Finished.Should().BeFalse("the jitter's last beat ends at the show's end, not a frame before");
+        _ = show.Advance(end);
+        show.Finished.Should().BeTrue("the second plan's jitter runs to the show's end");
+    }
+
+    [Fact]
     public void TheBeatsAreTheApprovedAnimationsLooksSnappedToTheSharedKeyframes()
     {
         new[] { BootShow.MarkFrom, BootShow.MarkFormed, BootShow.JitterFrom, BootShow.OpenFrom, BootShow.IdleFrom, BootShow.End }
@@ -286,6 +318,97 @@ public sealed class BootShowTests
         plan.LeadAtNanoseconds.Should().BeCloseTo(origin + (long)Math.Round(planned.SoundAt * 1e9), 1_000_000_000 / MixerCore.SampleRate, "on the host clock the mixer follows");
         plan.JitterAtNanoseconds.Should().BeCloseTo(origin + (long)Math.Round(planned.JitterAt * 1e9), 1_000_000_000 / MixerCore.SampleRate);
         host.Sounds.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AJitterDueWhileTheStartsAnswerIsPending_HoldsTheMarksFinishedPose_ThenStartsWholeOnTheFirstFrameReleased(bool reducedMotion)
+    {
+        // The start's answer is still pending at the jitter's mark (Denice Audio's hit cycle not yet decided): the walk holds
+        // the mark's whole pose, the coin's turn finished, for every frame while it waits, asking again for each; once the start
+        // went online the jitter starts from that frame, with no loop before it, and runs its whole length to the show's end.
+        BootShow show = Show();
+        show.FollowMotion(reducedMotion);
+        bool? answer = null;
+        int asked = 0;
+        show.Ready(0.3, () =>
+        {
+            asked++;
+            return answer;
+        });
+        double jitterAt = show.JitterAt;
+        Play(show, 0, jitterAt - Frame);
+        asked.Should().Be(0, "the mark asks only once the jitter is due");
+
+        OrbPose held = show.Advance(jitterAt);
+        asked.Should().Be(1);
+        held.CoinTurns.Should().Be(BootShow.CoinTurns, "the coin's turn is finished at the mark");
+        held.Look.Morph.Should().Be(1, "the mark is formed");
+        held.Look.Jitter.Should().Be(0, "nothing of the jitter shows while the answer is pending");
+        held.Seconds.Should().Be(0, "the mark's own pose, at the start of its step");
+        held.Faster.Should().Be(!reducedMotion);
+        double seconds = jitterAt + Frame;
+        for (; seconds < jitterAt + 0.19; seconds += Frame)
+        {
+            show.Advance(seconds).Should().Be(held, "every frame while the answer is pending holds the mark's whole pose");
+        }
+
+        asked.Should().BeGreaterThan(10, "the answer is asked again for each frame while it is pending");
+        answer = true;
+        OrbPose first = show.Advance(seconds);
+        first.Look.Jitter.Should().Be(1, "the jitter starts on the first frame after the start went online");
+        first.Seconds.Should().Be(0, "from its first moment, so none of it is shortened");
+        first.ClipSeconds.Should().Be(0);
+        double end = seconds + (BootShow.End - BootShow.JitterFrom);
+        Play(show, seconds + Frame, end - Frame);
+        _ = show.Advance(end - Frame);
+        show.Finished.Should().BeFalse("the jitter's last beat ends at the show's end, not a frame before");
+        _ = show.Advance(end);
+        show.Finished.Should().BeTrue("the whole jitter played");
+        show.Withdraw().Should().BeFalse("once the jitter has started nothing is withdrawn");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AHeldMark_WhoseStartIsRefusedOrWithdrawn_LoopsOnItsKeyframes_AndNeverShowsTheJitter(bool withdrawn)
+    {
+        // Denice Audio's cutoff passed or the output skipped the hit's cycle: the pending answer becomes no, and the mark loops on
+        // from where the hold began, on its own keyframes. A withdrawn plan ends the hold the same way, and the next plan's jitter
+        // lands on its own shared keyframe.
+        BootShow show = Show();
+        bool? answer = null;
+        show.Ready(0.3, () => answer);
+        double jitterAt = show.JitterAt;
+        Play(show, 0, jitterAt + 0.1);
+        OrbPose held = show.Advance(jitterAt + 0.1);
+        held.Look.Jitter.Should().Be(0);
+        if (withdrawn)
+        {
+            show.Withdraw().Should().BeTrue("the jitter never started");
+        }
+        else
+        {
+            answer = false;
+        }
+
+        OrbPose looped = show.Advance(jitterAt + 0.2);
+        looped.Should().NotBe(held, "the mark loops on");
+        looped.Seconds.Should().BeApproximately(0.2 - Step, 1e-9, "the loop goes on from where the hold began, on its keyframes");
+        for (double seconds = jitterAt + 0.2; seconds < jitterAt + 3; seconds += Frame)
+        {
+            show.Advance(seconds).Look.Jitter.Should().Be(0, "no thump is shown for a start that did not commit");
+        }
+
+        show.Finished.Should().BeFalse();
+        if (withdrawn)
+        {
+            show.Ready(jitterAt + 3, static () => true);
+            ShouldBeShared(show.JitterAt);
+            Play(show, jitterAt + 3, show.JitterAt - Frame);
+            show.Advance(show.JitterAt).Look.Jitter.Should().Be(1, "the next plan's jitter starts at its own planned return to the mark");
+        }
     }
 
     [Fact]

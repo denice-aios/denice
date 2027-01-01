@@ -408,14 +408,47 @@ public sealed class MixerCoreTests
 
         Assert.True(step.StartAsync(evidence, CancellationToken.None).IsCompletedSuccessfully);
         step.CheckBeforeCommit();
+        Assert.Empty(evidence.Reports);
+        core.RenderCycle(new float[Frames], new float[Frames], 2000);
+        step.Observe();
+        step.CheckBeforeCommit();
         Assert.Equal(["ready"], evidence.Reports);
-        Assert.StartsWith("2000 cycles rendered, no output failure since the mixer started", step.Proof, StringComparison.Ordinal);
+        Assert.StartsWith("2001 cycles rendered, no output failure since the mixer started", step.Proof, StringComparison.Ordinal);
 
         _ = core.RecordFailure(CallbackSites.MixerRender, new AudioDeviceException("The Windows audio output lost its render endpoint."));
         step.CheckBeforeCommit();
         step.CheckBeforeCommit();
 
         Assert.Equal(["ready", "lost: the mixer's output recorded a failure before the transition"], evidence.Reports);
+    }
+
+    [Fact]
+    public void TheMixerOutputStep_IsProvenForEachAttemptOnlyByACycleRenderedAfterThatAttemptStarted()
+    {
+        // The mixer ran through a first attempt that was proven and then lost: the second attempt's step has no proof until
+        // the output renders again, however many cycles it rendered before.
+        var core = new MixerCore();
+        using TestLayer layer = Begin(new FakeTimeProvider()).Use(core);
+        var step = new MixerOutputStep();
+        var first = new LoggedEvidence();
+        Assert.True(step.StartAsync(first, CancellationToken.None).IsCompletedSuccessfully);
+        core.RenderCycle(new float[Frames], new float[Frames], 0);
+        step.Observe();
+        Assert.Equal(["ready"], first.Reports);
+
+        var second = new LoggedEvidence();
+        Assert.True(step.StartAsync(second, CancellationToken.None).IsCompletedSuccessfully);
+        step.Observe();
+        step.CheckBeforeCommit();
+
+        Assert.Empty(second.Reports);
+        Assert.Equal("unproven", step.Proof);
+
+        core.RenderCycle(new float[Frames], new float[Frames], Frames);
+        step.Observe();
+
+        Assert.Equal(["ready"], second.Reports);
+        Assert.Equal(["ready"], first.Reports);
     }
 
     // Renders sounding cycles until the mixed queue, never drained, has dropped blocks.

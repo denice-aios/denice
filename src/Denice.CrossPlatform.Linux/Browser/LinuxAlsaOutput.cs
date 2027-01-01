@@ -32,11 +32,15 @@ internal sealed class LinuxAlsaOutput : IDisposable
     private volatile bool _stopping;
     private long _cycles;
     private long _errors;
+    private long _acceptedFrames;
     private bool _writeFailureReported;
     private long _paced;
 
     /// <summary>Gets the cycles written so far.</summary>
     internal long Cycles => Interlocked.Read(ref _cycles);
+
+    /// <summary>Gets the frames the device took in whole-cycle writes since the output started.</summary>
+    internal long AcceptedFrames => Interlocked.Read(ref _acceptedFrames);
 
     /// <summary>Stops the writer thread and closes the device (<see cref="Stop"/>).</summary>
     public void Dispose() => Stop();
@@ -116,7 +120,7 @@ internal sealed class LinuxAlsaOutput : IDisposable
                 if (!_writeFailureReported)
                 {
                     // A refused write is a confirmed output failure whether or not the device recovers: the cycle's frames
-                    // were never played. Recorded once, before the recovery, which stays as it was.
+                    // were never played. Recorded once for each outage, before the recovery, which stays as it was.
                     _writeFailureReported = true;
                     _ = ServiceLookup.Get<IMixer>().RecordFailure(CallbackSites.MixerRender, new AudioDeviceException($"The ALSA default device refused a write ({written})."));
                 }
@@ -125,10 +129,17 @@ internal sealed class LinuxAlsaOutput : IDisposable
 
                 origin = FrameClock.Nanoseconds(clock.GetTimestamp(), clock.TimestampFrequency) - FrameClock.Nanoseconds((Interlocked.Read(ref _cycles) + 1) * Frames, IMixer.SampleRate);
             }
-            else if (written < Frames && !_writeFailureReported)
+            else if (written == Frames)
+            {
+                // The device took the whole cycle: the output's accepted result, and the end of any outage, so the next
+                // refused or short write is reported again.
+                _ = Interlocked.Add(ref _acceptedFrames, Frames);
+                _writeFailureReported = false;
+            }
+            else if (!_writeFailureReported)
             {
                 // A short write discards the rest of the cycle's frames, which are never written again: a confirmed output
-                // loss, recorded once like a refused write. Nothing is retried.
+                // loss, recorded once for each outage like a refused write. Nothing is retried.
                 _writeFailureReported = true;
                 _ = ServiceLookup.Get<IMixer>().RecordFailure(CallbackSites.MixerRender, new AudioDeviceException($"The ALSA default device took {written} of {Frames} frames; the rest of the cycle was not played."));
             }

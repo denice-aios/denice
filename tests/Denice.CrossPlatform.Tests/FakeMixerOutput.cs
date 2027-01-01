@@ -86,6 +86,10 @@ internal sealed class FakeMixerOutput : IMixerOutput
         Render,
     }
 
+    /// <inheritdoc />
+    /// <remarks>The modelled device takes every cycle the output renders.</remarks>
+    public long AcceptedFrames => Interlocked.Read(ref _cycles) * _bufferFrames;
+
     /// <summary>Gets the time one cycle covers, one buffer at 48 kHz: the loop renders a cycle each period on the injected clock.</summary>
     internal TimeSpan Period => Slot(1);
 

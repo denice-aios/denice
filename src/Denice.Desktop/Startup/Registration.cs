@@ -19,7 +19,7 @@ internal static class Registration
     {
         ArgumentNullException.ThrowIfNull(r);
         r.Shared(_ => new DesktopRunSession());
-        foreach (string part in IStatus.Parts)
+        foreach (string part in StatusStep.Parts)
         {
             IStatusEvidence source = part switch
             {
@@ -32,6 +32,10 @@ internal static class Registration
         }
 
         r.Add<IStartupStep>(new BrowserAudioStep());
+
+        // The page's Web Audio lead is the one step the start may go online without, and only at its deadline: the permission
+        // is this registration's, for the browser audio step, never the step's own.
+        r.Add(new StartupCoordinator.DegradedPermission(typeof(BrowserAudioStep), [.. BrowserAudioStep.LossDescriptions]));
         r.Add<IStartupStep>(new MixerOutputStep());
         r.Shared<ILeadInPage>(_ => new PageLeadIn());
         r.Shared<StartupOwner>(_ => new StartupOwner());

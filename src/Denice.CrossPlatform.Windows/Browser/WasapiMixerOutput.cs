@@ -34,6 +34,7 @@ internal sealed class WasapiMixerOutput : IMixerOutput
     private volatile bool _stopping;
     private long _cycles;
     private long _reopened;
+    private long _acceptedFrames;
     private bool _endpointFailureReported;
     private long _placementOrigin = long.MinValue;
     private long _placedFrames;
@@ -63,6 +64,9 @@ internal sealed class WasapiMixerOutput : IMixerOutput
         Opened,
     }
 
+    /// <inheritdoc />
+    public long AcceptedFrames => Interlocked.Read(ref _acceptedFrames);
+
     /// <summary>Gets the cycles rendered so far.</summary>
     internal long Cycles => Interlocked.Read(ref _cycles);
 
@@ -85,6 +89,7 @@ internal sealed class WasapiMixerOutput : IMixerOutput
         Volatile.Write(ref _startFailure, null);
         Interlocked.Exchange(ref _cycles, 0);
         Interlocked.Exchange(ref _reopened, 0);
+        Interlocked.Exchange(ref _acceptedFrames, 0);
         _endpointFailureReported = false;
         _signals.DefaultChanged = false;
         _ = _signals.Wake.Reset();
@@ -272,7 +277,7 @@ internal sealed class WasapiMixerOutput : IMixerOutput
         return null;
     }
 
-    // Every stream failure is the start's last one; only the first is reported to the render.
+    // Only the first stream failure of each outage is reported to the render: the next write the stream takes ends it.
     private void ReportEndpointFailure(IMixerRender render, ComFailure failure, string reason)
     {
         _trace.Failed(failure);
@@ -324,7 +329,16 @@ internal sealed class WasapiMixerOutput : IMixerOutput
             Interlocked.Increment(ref _cycles);
         }
 
-        return stream.TryWrite(_left.AsSpan(0, frames), _right.AsSpan(0, frames), out failure) ? null : failure;
+        if (!stream.TryWrite(_left.AsSpan(0, frames), _right.AsSpan(0, frames), out failure))
+        {
+            return failure;
+        }
+
+        // The endpoint took the frames: the output's accepted result, and the end of any outage, so the next failure is
+        // reported again.
+        _ = Interlocked.Add(ref _acceptedFrames, frames);
+        _endpointFailureReported = false;
+        return null;
     }
 
     /// <summary>What the output's thread waits on: its wake event, and whether the default render endpoint changed.</summary>

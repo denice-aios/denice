@@ -7,8 +7,9 @@ namespace Denice.Desktop.Audio;
 /// <summary>
 /// The cue's hit, Lead-in 50 from its cue on, held out of the mixer's buffer until the start's final boundary decides
 /// (#335). In the cycle that holds the hit's first frame the
-/// boundary is asked once: when it commits, the hit plays from that frame to its end; otherwise, or when no cycle reached
-/// that frame in time, the hit is cancelled and never enters the buffer. Once released it plays exactly once, in output
+/// boundary is asked: when it commits, the hit plays from that frame to its end; when it waits for a late turn of the final
+/// animation, each later cycle asks again with nothing played, and a commit there plays the whole hit from that cycle's first
+/// frame; otherwise, or when no cycle reached that frame in time, the hit is cancelled and never enters the buffer. Once released it plays exactly once, in output
 /// order to its last frame, whatever the cycles' host stamps do afterwards: one THUMP ("It cannot rewrite the startup event
 /// or play a second THUMP."). Render thread only after construction; no locks and no allocation.
 /// </summary>
@@ -18,6 +19,10 @@ internal sealed class CueHit
     private readonly long _startFrame;
     private readonly StartupCoordinator.Boundary _boundary;
     private int _state;
+
+    // The frame the hit's first frame plays at: the scheduled one, or for a late turn the first frame of the cycle that
+    // committed it. Render thread only.
+    private long _fromFrame;
 
     // The hit's frames mixed so far, in output order: written by the render thread only, read by Done from any thread.
     private long _played;
@@ -32,6 +37,7 @@ internal sealed class CueHit
         ArgumentNullException.ThrowIfNull(boundary);
         _hit = hit;
         _startFrame = startFrame;
+        _fromFrame = startFrame;
         _boundary = boundary;
     }
 
@@ -70,9 +76,22 @@ internal sealed class CueHit
                 return;
             }
 
-            // Decided once, by the cycle that holds the hit's first frame; the hit plays only if it committed.
+            // Decided by the cycle that holds the hit's first frame; the hit plays only if it committed. A decision that lacks
+            // only the final animation's turn on screen waits for it: each later cycle asks again, nothing is played meanwhile,
+            // and a late commit plays the whole hit from that cycle's first frame, once.
             _ = _boundary.TryCommit(MixerClock.Nanoseconds(cycleFrame), MixerClock.Nanoseconds(cycleEnd));
-            state = _boundary.IsCommitted && cycleFrame <= _startFrame ? HitState.Released : HitState.Cancelled;
+            if (_boundary.WaitingForTurn)
+            {
+                return;
+            }
+
+            bool late = _boundary.CommittedLate;
+            state = _boundary.IsCommitted && (late || cycleFrame <= _startFrame) ? HitState.Released : HitState.Cancelled;
+            if (late)
+            {
+                _fromFrame = cycleFrame;
+            }
+
             Volatile.Write(ref _state, (int)state);
         }
 
@@ -85,7 +104,7 @@ internal sealed class CueHit
         // then on each cycle continues where the last one ended, so a cycle stamped back or ahead of the sequence can neither
         // play a frame again nor skip one.
         long played = _played;
-        int first = played == 0 ? (int)Math.Max(0, _startFrame - cycleFrame) : 0;
+        int first = played == 0 ? (int)Math.Max(0, _fromFrame - cycleFrame) : 0;
         int take = (int)Math.Min(frames - first, _hit.Frames - played);
         if (take <= 0)
         {

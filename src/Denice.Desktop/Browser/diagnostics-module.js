@@ -298,6 +298,35 @@ globalThis.__deniceDiagnostics ??= (() => {
       return answer(args.execution, { x: Math.round(innerWidth / 2), y: Math.round(innerHeight / 2) });
     },
 
+    // Web Audio's repair (#335): checks the page's live audio session, every context not closed of the other executions
+    // that hold no startup lead, resuming any that is not running (each stays its caller's and keeps playing); when that
+    // session has ended it opens a silent 48 kHz context of this execution instead, which its release closes. The startup
+    // lead's execution is never touched. Plays nothing and starts no recording. Answers once every checked context's
+    // output time has advanced; one that stops running first is refused.
+    async recoverWebAudio(args) {
+      const held = own(args.execution);
+      const live = [...executions.values()].filter(other => other !== held && !other.lead)
+        .flatMap(other => [...other.loose, ...other.contexts.values()])
+        .filter(c => c.state !== 'closed');
+      const woke = live.filter(c => c.state !== 'running').length;
+      for (const c of live) {
+        await running(c);
+      }
+      const checked = live.length ? live : [await fresh(held)];
+      const from = checked.map(c => c.getOutputTimestamp().contextTime);
+      for (;;) {
+        const stopped = checked.find(c => c.state !== 'running');
+        if (stopped) {
+          throw new Error('the audio context stopped (' + stopped.state + ') before its output time advanced');
+        }
+        const now = checked.map(c => c.getOutputTimestamp().contextTime);
+        if (now.every((time, i) => time > from[i])) {
+          return answer(args.execution, { checked: checked.length, woke, opened: live.length ? 0 : 1, from: from[0], contextTime: now[0], pageMs: performance.now() });
+        }
+        await new Promise(resolve => setTimeout(resolve));
+      }
+    },
+
     async release(args) {
       const held = executions.get(args.execution);
       executions.delete(args.execution);

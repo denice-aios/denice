@@ -35,6 +35,7 @@ internal sealed class DesktopFrames
     // The slots of the frame clock the latest frame on screen may be behind the start's decision: the frame being drawn and the
     // frame being presented.
     private const int FinalAnimationSlots = 2;
+    private const string FrameClockNotStarted = "The frame clock has not started.";
 
     private static readonly TimeSpan PictureWaitPoll = TimeSpan.FromMilliseconds(1);
     private readonly Lock _state = new();
@@ -59,6 +60,7 @@ internal sealed class DesktopFrames
     private SKSizeI _window;
     private long? _silenceMark;
     private string? _pendingStatus;
+    private string? _startupFailure;
     private bool _presented;
     private bool _drawing;
     private long _previousSignaled = -1;
@@ -74,7 +76,9 @@ internal sealed class DesktopFrames
     // The plan whose coin turn a frame submitted to the screen showed finished, as its jitter's moment's bits; whether the
     // frame laid out last showed the turn finished.
     private long _turnShownFor = long.MinValue;
-    private bool _poseTurned;
+    private long _finishPlans;
+    private long _finishPlan;
+    private FinishPlan _issuedPlan;
 
     // The main thread's own: the last frame-clock slot a frame request was sent to Chromium in.
     private long _lastRequested = -1;
@@ -138,7 +142,7 @@ internal sealed class DesktopFrames
     }
 
     /// <summary>Gets the time on the frame clock now, in seconds.</summary>
-    internal double Seconds => (_frames ?? throw new InvalidOperationException("The frame clock has not started.")).Elapsed.TotalSeconds;
+    internal double Seconds => (_frames ?? throw new InvalidOperationException(FrameClockNotStarted)).Elapsed.TotalSeconds;
 
     /// <summary>Gets a value indicating whether the boot show's jitter, its thump, has started in a frame drawn.</summary>
     internal bool Thumped
@@ -338,6 +342,15 @@ internal sealed class DesktopFrames
     }
 
     /// <summary>
+    /// Gets the time on the frame clock at a moment of the lookup's clock: the seconds from the frame clock's origin to
+    /// <paramref name="timestamp"/>, negative for a moment before it, as <see cref="Seconds"/> reads now.
+    /// </summary>
+    /// <param name="timestamp">The lookup's clock's timestamp of the moment.</param>
+    /// <returns>The seconds on the frame clock.</returns>
+    internal double SecondsAt(long timestamp) =>
+        ServiceLookup.Get<TimeProvider>().GetElapsedTime((_frames ?? throw new InvalidOperationException(FrameClockNotStarted)).OriginTimestamp, timestamp).TotalSeconds;
+
+    /// <summary>
     /// Plans the start's finish, its last step: the boot show's jitter, the thump, lands at the first return to the mark that
     /// is a shared keyframe and leaves the warm-up its time after <paramref name="fromSeconds"/>, and the warm-up's lead, the
     /// static and hum, is due that lead before it. Nothing is played here: the page plays the lead, and the hit follows only
@@ -346,11 +359,14 @@ internal sealed class DesktopFrames
     /// the recording follows.
     /// </summary>
     /// <param name="fromSeconds">The earliest time on the frame clock the warm-up may start, at or after now.</param>
-    /// <param name="release">Asked at the jitter's return to the mark: whether the start went online.</param>
+    /// <param name="release">
+    /// Asked at the jitter's return to the mark: whether the start went online, or null while its answer is pending, when the
+    /// mark holds its finished pose and asks again for each frame.
+    /// </param>
     /// <returns>The plan, or null when the finish was already planned.</returns>
-    internal FinishPlan? PlanFinish(double fromSeconds, Func<bool> release)
+    internal FinishPlan? PlanFinish(double fromSeconds, Func<bool?> release)
     {
-        FrameClock frames = _frames ?? throw new InvalidOperationException("The frame clock has not started.");
+        FrameClock frames = _frames ?? throw new InvalidOperationException(FrameClockNotStarted);
         lock (_state)
         {
             if (_show.IsReady)
@@ -361,7 +377,31 @@ internal sealed class DesktopFrames
             double seconds = Math.Max(fromSeconds, frames.Elapsed.TotalSeconds);
             _show.Ready(seconds, release);
             _statistics.ShowReady(seconds, _show.JitterAt);
-            return new FinishPlan(_show.SoundAt, _show.JitterAt, frames.HostNanoseconds(_show.SoundAt), frames.HostNanoseconds(_show.JitterAt));
+            _finishPlan = ++_finishPlans;
+            _issuedPlan = new FinishPlan(_show.SoundAt, _show.JitterAt, frames.HostNanoseconds(_show.SoundAt), frames.HostNanoseconds(_show.JitterAt), _finishPlan);
+            return _issuedPlan;
+        }
+    }
+
+    /// <summary>
+    /// Withdraws the planned finish of a start's attempt that ended before the thump, so the next attempt's
+    /// <see cref="PlanFinish"/> plans its own: the show is no longer ready, its release is never asked again, and the finish's
+    /// visual proof (the longest gap on screen and the coin's turn shown) starts again for the next plan.
+    /// </summary>
+    /// <returns>Whether the finish was withdrawn: false once the jitter has started.</returns>
+    internal bool WithdrawFinish()
+    {
+        lock (_state)
+        {
+            if (!_show.Withdraw())
+            {
+                return false;
+            }
+
+            Volatile.Write(ref _finishLongestGap, 0);
+            Volatile.Write(ref _turnShownFor, long.MinValue);
+            _finishPlan = 0;
+            return true;
         }
     }
 
@@ -371,7 +411,14 @@ internal sealed class DesktopFrames
     /// </summary>
     /// <param name="plan">The finish the boundary is armed for.</param>
     /// <returns>The plan's final animation.</returns>
-    internal IFinalAnimation FinalAnimation(FinishPlan plan) => new PlannedAnimation(this, plan.JitterAt);
+    internal IFinalAnimation FinalAnimation(FinishPlan plan)
+    {
+        // Only the plan exactly as it was issued, its schedule and its identity, is shown by the frames laid out for it.
+        lock (_state)
+        {
+            return new PlannedAnimation(this, plan == _issuedPlan ? plan.Plan : 0);
+        }
+    }
 
     /// <summary>
     /// Follows the OS Reduce Motion setting (<see cref="MotionPreference"/>) in the orb: off plays the faster mode; on, the
@@ -401,6 +448,24 @@ internal sealed class DesktopFrames
             _pixels = _fixed ?? pixels;
             _points = _fixed ?? points;
         }
+    }
+
+    /// <summary>
+    /// Main thread: shows a mandatory startup failure while the window stays open, its specific cause in the lower left of
+    /// every later frame (<see cref="SceneLayout.StartupFailure"/>) and the title on the window's status path
+    /// (<see cref="ShowPendingStatus"/>). Temporary (#335): the Diagnostic Agent replaces this message once brain
+    /// connectivity is available.
+    /// </summary>
+    /// <param name="cause">The specific cause, one sentence.</param>
+    /// <param name="title">The window title.</param>
+    internal void ShowStartupFailure(string cause, string title)
+    {
+        lock (_state)
+        {
+            _startupFailure = cause;
+        }
+
+        KeepStatus(title);
     }
 
     /// <summary>Shows, on the main thread, the status the recording kept for the window's title since the last call.</summary>
@@ -546,13 +611,14 @@ internal sealed class DesktopFrames
     /// <returns><see langword="true"/> when this call rendered the slot's frame: one tick of the run's frame clock.</returns>
     internal bool Render()
     {
-        FrameClock frames = _frames ?? throw new InvalidOperationException("The frame clock has not started.");
+        FrameClock frames = _frames ?? throw new InvalidOperationException(FrameClockNotStarted);
         OrbScene scene = _scene ?? throw new InvalidOperationException("The frames are not drawing.");
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         long began = clock.GetTimestamp();
         SceneLayout layout;
         long frameIndex;
         double seconds;
+        long turnedFor;
         lock (_state)
         {
             if (!HasVisibleArea || !frames.TryNextFrame(out frameIndex, out seconds))
@@ -560,7 +626,7 @@ internal sealed class DesktopFrames
                 return false;
             }
 
-            layout = NextLayout(scene, seconds);
+            layout = NextLayout(scene, seconds, out turnedFor);
         }
 
         IWindowFrames window = ServiceLookup.Get<IWindowFrames>();
@@ -580,7 +646,7 @@ internal sealed class DesktopFrames
         lock (_state)
         {
             _presented |= toScreen;
-            OnScreen(toScreen, frames.HostNanoseconds(seconds));
+            OnScreen(toScreen, frames.HostNanoseconds(seconds), turnedFor);
             _statistics.RenderMilliseconds += rendered;
             _statistics.Frames++;
             _statistics.FrameRendered(TimeSpan.FromSeconds(seconds), _recording.AcceptedFrames - accepted, _recording.DroppedFrames - dropped, toScreen);
@@ -624,7 +690,7 @@ internal sealed class DesktopFrames
         SceneLayout layout;
         lock (_state)
         {
-            layout = NextLayout(scene, seconds);
+            layout = NextLayout(scene, seconds, out _);
         }
 
         IWindowFrames window = ServiceLookup.Get<IWindowFrames>();
@@ -685,7 +751,9 @@ internal sealed class DesktopFrames
 
     // A frame of the frame clock, under the state's lock: shown on screen, its moment, and during the finish the wait since
     // the one shown before it.
-    private void OnScreen(bool toScreen, long at)
+    // A frame reached the screen: the longest gap between frames on screen, and, for a frame laid out with the coin's turns
+    // done for the plan that is still current, that plan's turn shown. A frame laid out for a withdrawn plan proves nothing.
+    private void OnScreen(bool toScreen, long at, long turnedFor)
     {
         if (!toScreen)
         {
@@ -698,9 +766,9 @@ internal sealed class DesktopFrames
             Volatile.Write(ref _finishLongestGap, at - previous);
         }
 
-        if (_poseTurned)
+        if (turnedFor != 0 && turnedFor == _finishPlan)
         {
-            Volatile.Write(ref _turnShownFor, BitConverter.DoubleToInt64Bits(_show.JitterAt));
+            Volatile.Write(ref _turnShownFor, turnedFor);
         }
 
         Volatile.Write(ref _onScreenAt, at);
@@ -714,8 +782,11 @@ internal sealed class DesktopFrames
         }
     }
 
-    /// <summary>Picks up each layer's latest finished picture and lays out the frame; under the lock, so no GPU call.</summary>
-    private SceneLayout NextLayout(OrbScene scene, double seconds)
+    /// <summary>
+    /// Picks up each layer's latest finished picture and lays out the frame; under the lock, so no GPU call. Gives the plan the
+    /// frame shows the coin's turns done for, or 0.
+    /// </summary>
+    private SceneLayout NextLayout(OrbScene scene, double seconds, out long turnedFor)
     {
         _page.PickUp(_lastSignaled);
         _popup.PickUp(_lastSignaled);
@@ -725,7 +796,7 @@ internal sealed class DesktopFrames
         bool anyDown = ServiceLookup.Get<IStatus>().AnyDown;
         OrbPose pose = _stage.Advance(seconds, anyDown, ServiceLookup.Get<OrbStack>());
         _drawnSeconds = seconds;
-        _poseTurned = _show.IsReady && pose.CoinTurns >= BootShow.CoinTurns;
+        turnedFor = _show.IsReady && pose.CoinTurns >= BootShow.CoinTurns ? _finishPlan : 0;
         NoteOrbChange();
 
         // From the moment a part goes Down until the orb is back to normal, the orb keeps the slot it was shown in: the page
@@ -748,7 +819,10 @@ internal sealed class DesktopFrames
             _page.OnScreen,
             _popupShown ? _popup.OnScreen : null,
             _popupDestination,
-            pose);
+            pose)
+        {
+            StartupFailure = _startupFailure,
+        };
     }
 
     /// <summary>
@@ -773,9 +847,9 @@ internal sealed class DesktopFrames
     /// being drawn and the one being submitted, so the animation was being drawn up to the decision. Which pose was drawn is
     /// <see cref="TurnShown"/>: a frame submitted to the screen laid out this plan's coin turn finished.
     /// </summary>
-    private sealed class PlannedAnimation(DesktopFrames frames, double jitterAt) : IFinalAnimation
+    private sealed class PlannedAnimation(DesktopFrames frames, long plan) : IFinalAnimation
     {
-        public bool TurnShown => Volatile.Read(ref frames._turnShownFor) == BitConverter.DoubleToInt64Bits(jitterAt);
+        public bool TurnShown => Volatile.Read(ref frames._turnShownFor) == plan;
 
         public long BehindNanoseconds =>
             Volatile.Read(ref frames._onScreenAt) is var at && at != long.MinValue

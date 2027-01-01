@@ -864,7 +864,8 @@ public sealed class WindowsBrowserAudioTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void ALostEndpointIsReportedOnceAndTheOutputKeepsReopeningTheDefault(bool lostAtPadding)
+    [RenamedFrom("Denice.CrossPlatform.Tests.WindowsBrowserAudioTests.ALostEndpointIsReportedOnceAndTheOutputKeepsReopeningTheDefault")]
+    public void ALostEndpointIsReportedOnceForEachOutage_AndTheOutputKeepsReopeningTheDefault_AndOnlyWritesItTookAreAccepted(bool lostAtPadding)
     {
         using TestLayer t = Begin();
         using var first = new FakeAudioClient(_clock);
@@ -881,6 +882,7 @@ public sealed class WindowsBrowserAudioTests
         var render = new ConstantRender(0.5f, 0.5f);
         using var output = new WasapiMixerOutput();
         output.Open(render, _clock);
+        WaitUntil(() => output.AcceptedFrames > 0, "the first endpoint took no frames");
 
         // The device disappears and, for a while, no default endpoint exists: one failure, then retries.
         Func<int, FakeEndpoint>? factory = enumerator.Default;
@@ -897,14 +899,53 @@ public sealed class WindowsBrowserAudioTests
         }
 
         WaitUntil(() => enumerator.DefaultCalls >= 3, "the output did not retry the default endpoint");
+        long acceptedWhileLost = output.AcceptedFrames;
+        WaitUntil(() => enumerator.DefaultCalls >= 5, "the output stopped retrying the default endpoint");
+        Assert.Equal(acceptedWhileLost, output.AcceptedFrames);
         CallbackFailure lost = Assert.IsType<CallbackFailure>(render.Failures.First);
         Assert.Same(CallbackSites.MixerRender, lost.Site);
         Assert.True(lost.Expected);
         Assert.Contains("lost its render endpoint (the stream failed with 0x88890004)", lost.Message, StringComparison.Ordinal);
 
+        // The endpoint returns: the reopened stream's own writes, not the reopening, are accepted frames.
         enumerator.Default = factory;
         WaitUntil(() => second.Written.Length > 0, "the output did not resume on the returned endpoint");
+        WaitUntil(() => output.AcceptedFrames > acceptedWhileLost, "the returned endpoint's writes were not accepted");
         Assert.Same(lost, render.Failures.First);
+
+        // Its writes ended the outage, so the next loss is reported again; then the output keeps reopening the endpoint, whose
+        // stream fails before it writes, and a reopen alone accepts nothing.
+        render.Failures.Reset();
+        second.PaddingStatus = DeviceInvalidated;
+        WaitUntil(() => render.Failures.First is not null, "the second outage was not reported");
+        long acceptedAtSecondLoss = output.AcceptedFrames;
+        long reopensAtSecondLoss = output.Reopened;
+        WaitUntil(() => output.Reopened >= reopensAtSecondLoss + 2, "the output did not reopen the failing endpoint");
+        Assert.Equal(acceptedAtSecondLoss, output.AcceptedFrames);
+        output.Close();
+    }
+
+    [Fact]
+    public void AReopenOnTheSameDeviceClient_StartsItsBufferEmpty_WhateverTheLostStreamLeftQueued()
+    {
+        using TestLayer t = Begin();
+
+        // One client serves every open, as in the outage test above. The device stops playing, so the buffer stays full, and
+        // then the stream is lost: every reopen prefills the new stream's whole buffer, which a new IAudioClient's empty buffer
+        // takes, so the lost stream's queued frames never refuse it.
+        using var client = new FakeAudioClient(_clock);
+        var enumerator = new FakeEnumerator { Default = flow => new FakeEndpoint("{default}", flow, client) };
+        t.Use<DeviceEnumeratorMaker>(Maker(() => enumerator));
+        using var output = new WasapiMixerOutput();
+        output.Open(new ConstantRender(0.5f, 0.5f), _clock);
+        client.Stalled = true;
+        WaitUntil(() => client.FullPolls >= 3, "the output never woke to a full device buffer");
+        long reopens = output.Reopened;
+        int calls = enumerator.DefaultCalls;
+
+        client.PaddingStatus = DeviceInvalidated;
+        WaitUntil(() => enumerator.DefaultCalls >= calls + 3, "the output did not reopen the lost endpoint");
+        Assert.True(output.Reopened >= reopens + 2, "a reopen was refused: the new stream's buffer still held the lost stream's queued frames");
         output.Close();
     }
 
@@ -1282,6 +1323,8 @@ public sealed class WindowsBrowserAudioTests
     /// <summary>An output whose device cannot start.</summary>
     private sealed class ThrowingOutput : IMixerOutput
     {
+        public long AcceptedFrames => 0;
+
         internal bool Stopped { get; private set; }
 
         public void Open(IMixerRender render, TimeProvider clock) => throw new InvalidOperationException("no device");
@@ -1298,6 +1341,8 @@ public sealed class WindowsBrowserAudioTests
     /// <param name="inner">The fake output.</param>
     private sealed class GivenOutput(FakeMixerOutput inner) : IMixerOutput
     {
+        public long AcceptedFrames => inner.AcceptedFrames;
+
         internal IMixerRender? Render { get; private set; }
 
         internal TimeProvider? Clock { get; private set; }

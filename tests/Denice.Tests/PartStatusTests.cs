@@ -81,7 +81,7 @@ public sealed class PartStatusTests : IDisposable
         IStatus status = ServiceLookup.Get<IStatus>();
 
         status.Invoking(s => s.Report("webengine.renderer", PartState.Down, "ended")).Should().Throw<ArgumentException>()
-            .WithMessage("webengine.renderer is not a part; the parts are webengine.graphics, webserver.application, webengine.page.*");
+            .WithMessage("webengine.renderer is not a part; the parts are webengine.graphics, webserver.application, webengine.page, webengine.audio, denice.audio.*");
         status.Invoking(s => s.Read("webengine")).Should().Throw<ArgumentException>();
         status.Invoking(s => s.Report(IStatus.WebEngineGraphics, PartState.Up, string.Empty)).Should().Throw<ArgumentException>();
         _console.Output.Should().BeEmpty();
@@ -102,6 +102,31 @@ public sealed class PartStatusTests : IDisposable
         ScriptValue.Same(facts.Read(IStatus.WebEngineGraphics).Value!, ScriptValue.Text("up")).Should().BeTrue();
         status.Report(IStatus.WebEngineGraphics, PartState.Down, "ended");
         ScriptValue.Same(facts.Read(IStatus.WebEngineGraphics).Value!, ScriptValue.Text("down")).Should().BeTrue();
+    }
+
+    [Fact]
+    public void TheScriptsFacts_ReadEachAudioPart_AndTheSystemStaysDegradedUntilTheLastDownPartRecovers()
+    {
+        using TestLayer t = Layer();
+        IStatus status = ServiceLookup.Get<IStatus>();
+        IScriptFacts facts = ServiceLookup.Get<IScriptFacts>();
+
+        facts.Knows(IStatus.WebEngineAudio).Should().BeTrue();
+        facts.Knows(IStatus.DeniceAudio).Should().BeTrue();
+        facts.Read(IStatus.DeniceAudio).Reason.Should().Be("denice.audio has not reported yet.");
+        status.Report(IStatus.WebEngineAudio, PartState.Down, "the start went online without it");
+        status.Report(IStatus.DeniceAudio, PartState.Down, "the output device was lost");
+        ScriptValue.Same(facts.Read(IStatus.WebEngineAudio).Value!, ScriptValue.Text("down")).Should().BeTrue();
+        ScriptValue.Same(facts.Read(IStatus.DeniceAudio).Value!, ScriptValue.Text("down")).Should().BeTrue();
+        ScriptValue.Same(facts.Read("system.degraded").Value!, ScriptValue.Truth(true)).Should().BeTrue();
+
+        status.Report(IStatus.DeniceAudio, PartState.Up, "the output delivered again");
+        ScriptValue.Same(facts.Read(IStatus.DeniceAudio).Value!, ScriptValue.Text("up")).Should().BeTrue();
+        ScriptValue.Same(facts.Read(IStatus.WebEngineAudio).Value!, ScriptValue.Text("down")).Should().BeTrue("one part recovering clears only its own state");
+        ScriptValue.Same(facts.Read("system.degraded").Value!, ScriptValue.Truth(true)).Should().BeTrue("Web Audio is still Down");
+
+        status.Report(IStatus.WebEngineAudio, PartState.Up, "a page stream played");
+        ScriptValue.Same(facts.Read("system.degraded").Value!, ScriptValue.Truth(false)).Should().BeTrue();
     }
 
     // The fake clock and console above the real status door and facts (each assembly's own registrations, beneath).

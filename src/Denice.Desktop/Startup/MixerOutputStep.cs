@@ -3,6 +3,7 @@
 using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.Desktop.Audio;
 
@@ -19,10 +20,17 @@ namespace Denice.Desktop.Startup;
 /// </summary>
 internal sealed class MixerOutputStep : IStartupStep, IStartupCommitCheck
 {
+    /// <summary>The step's name.</summary>
+    internal const string StepName = "mixer output";
+
+    /// <summary>The status part this step is the start's one check of.</summary>
+    internal const string Part = IStatus.DeniceAudio;
+
     private const string FailedAfterProof = "the mixer's output recorded a failure before the transition";
 
     private IStartupEvidence? _evidence;
     private long _cycles;
+    private long _cyclesAtStart;
     private bool _proven;
     private bool _decided;
 
@@ -32,7 +40,10 @@ internal sealed class MixerOutputStep : IStartupStep, IStartupCommitCheck
     }
 
     /// <inheritdoc />
-    public string Name => "mixer output";
+    public string Name => StepName;
+
+    /// <inheritdoc />
+    public Type? Source => null;
 
     /// <inheritdoc />
     public string Proof =>
@@ -46,6 +57,7 @@ internal sealed class MixerOutputStep : IStartupStep, IStartupCommitCheck
         ArgumentNullException.ThrowIfNull(evidence);
         _decided = false;
         Volatile.Write(ref _proven, false);
+        Interlocked.Exchange(ref _cyclesAtStart, ServiceLookup.Get<MixerCore>().Cycles);
         Volatile.Write(ref _evidence, evidence);
         Observe();
         return Task.CompletedTask;
@@ -64,7 +76,8 @@ internal sealed class MixerOutputStep : IStartupStep, IStartupCommitCheck
 
     /// <summary>
     /// Main thread, once per pass of the start's owner until decided: loses the step when the mixer's output has recorded any
-    /// failure since the mixer was made, and proves it once the output has rendered a cycle with none.
+    /// failure since the mixer was made, in this attempt or an earlier one, and proves it once the output has rendered a cycle
+    /// with none since this attempt's step started: an earlier attempt's cycles are not this attempt's evidence.
     /// </summary>
     internal void Observe()
     {
@@ -79,7 +92,7 @@ internal sealed class MixerOutputStep : IStartupStep, IStartupCommitCheck
             _decided = true;
             evidence.ReportLost($"the mixer's output recorded {mixer.OutputFailures} failure(s) since it started, first: {mixer.OutputFailure}");
         }
-        else if (mixer.Cycles > 0)
+        else if (mixer.Cycles > Interlocked.Read(ref _cyclesAtStart))
         {
             _decided = true;
             Interlocked.Exchange(ref _cycles, mixer.Cycles);

@@ -355,7 +355,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
         }
     }
 
-    private bool Record(Exception error) => Mixer is { } owner && owner.Failures.Record(CallbackSites.Redirection, error);
+    private bool Record(Exception error) => Mixer is { } owner && owner.RecordFailure(CallbackSites.Redirection, error);
 
-    private void Refuse(string message) => _ = Mixer?.Failures.Record(CallbackSites.Redirection, new RedirectionException(message));
+    private void Refuse(string message) => _ = Mixer?.RecordFailure(CallbackSites.Redirection, new RedirectionException(message));
 }
