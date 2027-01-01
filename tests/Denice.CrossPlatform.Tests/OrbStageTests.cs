@@ -717,7 +717,7 @@ public sealed class OrbStageTests : IDisposable
     private BootShow Start()
     {
         BootShow show = BootShow.Create();
-        show.Ready(0.3);
+        show.Ready(0.3, static () => true);
         _boot = ServiceLookup.Get<OrbStack>().TakeBoot();
         _stage = OrbStage.Create(show, _boot);
         return show;

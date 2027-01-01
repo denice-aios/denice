@@ -26,8 +26,14 @@ public interface IStatus
     /// <summary>The web engine's current application page: its renderer, its load and its screen connection.</summary>
     const string WebEnginePage = "webengine.page";
 
+    /// <summary>The web engine's Web Audio: the page's audio streams the browser plays into Denice's mixer.</summary>
+    const string WebEngineAudio = "webengine.audio";
+
+    /// <summary>Denice Audio: Denice's own mixer and its output to the audio device.</summary>
+    const string DeniceAudio = "denice.audio";
+
     /// <summary>Gets the closed list of part names: only these may report or be read.</summary>
-    static IReadOnlyList<string> Parts { get; } = [WebEngineGraphics, WebServerApplication, WebEnginePage];
+    static IReadOnlyList<string> Parts { get; } = [WebEngineGraphics, WebServerApplication, WebEnginePage, WebEngineAudio, DeniceAudio];
 
     /// <summary>Gets a value indicating whether any part is Down now.</summary>
     bool AnyDown { get; }

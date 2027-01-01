@@ -81,7 +81,7 @@ public sealed class DiagnosticsCliTests
     [Fact]
     public async Task ARunStartedByTheBootShow_IsStoppedWhenTheDesktopCloses_AndTheExitIsNonzero()
     {
-        using Launch launch = Prepare((startup, _) => startup.Thump());
+        using Launch launch = Prepare((startup, _) => startup.GoOnline());
         string path = launch.Write("show.yaml", YourScript);
 
         int exit = await launch.RunAsync(script: path);
@@ -100,7 +100,7 @@ public sealed class DiagnosticsCliTests
         using Launch launch = Prepare(
             (startup, control) =>
             {
-                startup.Thump();
+                startup.GoOnline();
                 endRequested = SpinWait.SpinUntil(() => control.EndRequested, TimeSpan.FromSeconds(10));
                 errorWhenEndRequested = running!.Console.Error;
             },
@@ -125,7 +125,7 @@ public sealed class DiagnosticsCliTests
         using Launch launch = Prepare(
             (startup, control) =>
             {
-                startup.Thump();
+                startup.GoOnline();
                 endRequested = SpinWait.SpinUntil(() => control.EndRequested, TimeSpan.FromSeconds(10));
             },
             unreadableFacts: true);
@@ -149,7 +149,7 @@ public sealed class DiagnosticsCliTests
         using Launch launch = Prepare((startup, control) =>
         {
             ServiceLookup.Get<IStatus>().Report(IStatus.WebEngineGraphics, PartState.Down, "the test's graphics are down");
-            startup.Thump();
+            startup.GoOnline();
             endRequested = SpinWait.SpinUntil(() => control.EndRequested, TimeSpan.FromSeconds(10));
         });
         string path = launch.Write("stop.yaml", script);
@@ -232,7 +232,7 @@ public sealed class DiagnosticsCliTests
     [Fact]
     public async Task WithoutAScript_TheDesktopRunsAsBefore()
     {
-        using Launch launch = Prepare((startup, _) => startup.Thump());
+        using Launch launch = Prepare((startup, _) => startup.GoOnline());
 
         int exit = await launch.RunAsync();
 
@@ -252,7 +252,7 @@ public sealed class DiagnosticsCliTests
                 seen[name] = $"{value.Setting.Format(value.Value) ?? "null"} from {value.From}";
             }
 
-            startup.Thump();
+            startup.GoOnline();
         });
         const string Script = "language: denice-script/1\nsettings:\n  recording.size: null\n  browser.debugPort: 9222\n"
             + "  updates.channel: internal\n  updates.enabled: false\nrun:\n  - call:\n      action: application.stop\n  - end:\n";
@@ -290,7 +290,7 @@ public sealed class DiagnosticsCliTests
         launch.Console.Output.Should().NotContain("startup event=");
     }
 
-    private static Launch Prepare(Action<IStartupTimeline, IRunControl>? during, bool unreadableFacts = false, Action<RecordingConsole>? atShutdown = null)
+    private static Launch Prepare(Action<StartupOnlineSwitch, IRunControl>? during, bool unreadableFacts = false, Action<RecordingConsole>? atShutdown = null)
     {
         var console = new RecordingConsole();
         TestLayer t = TestLookup.Begin(Unfaked.Production);
@@ -302,7 +302,9 @@ public sealed class DiagnosticsCliTests
             variables: new Dictionary<string, string>(StringComparer.Ordinal) { ["LOCALAPPDATA"] = home }));
         t.Use(console.Console);
         t.Use<IRunControl>(new LaunchRunControl());
-        t.Use(FakeDesktop.Create(0, null, during: during, atShutdown: () => atShutdown?.Invoke(console)));
+
+        // A run with nothing during it never goes Online: its boot show never reaches the thump.
+        FakeDesktop.Install(t, FakeDesktop.Create(0, null, during: during ?? (static (_, _) => { }), atShutdown: () => atShutdown?.Invoke(console)));
         if (unreadableFacts)
         {
             t.Use(UnreadableMachineFacts.Create(UnreadableFacts));

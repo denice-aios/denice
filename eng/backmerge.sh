@@ -8,7 +8,9 @@
 #     case after a promotion up, whose merge commit the lower branch never gets): stop quietly.
 #   - The merge is clean: the app's merge commit (lower branch tip + upper commit) goes on backmerge/<lower>-<short sha>,
 #     and a pull request into the lower branch with auto-merge on (a merge commit, as the queue merges). Its head is a new
-#     commit, so CI gives it a new, later number (.github/actions/ci-version-file: a commit's first run makes its number).
+#     commit, so CI gives it a new, later number (.github/actions/ci-version-file: a commit's first run makes its number),
+#     except a pure synchronization of an urgent fix, which carries the fix's number and delivers nothing
+#     (eng/release-versions.sh carry).
 #   - The merge conflicts: an issue naming the lower branch, the upper commit and the conflicting files.
 #   An existing branch, pull request or open issue for the same commit is never duplicated.
 #
@@ -127,7 +129,7 @@ run() {
         approval="$(printf '\n%s' "\`$lower\` requires $reviews approving review(s): this pull request waits, open with auto-merge on, until a person approves it.")"
       fi
       body="$(printf '%s\n' \
-        "Back-merges \`$upper\` at $sha into \`$lower\` at $tip, as a new merge commit on \`$branch\` (its own, later version number)." \
+        "Back-merges \`$upper\` at $sha into \`$lower\` at $tip, as a new merge commit on \`$branch\` (its own, later version number, unless it only synchronizes an urgent fix: then it carries the fix's number and is no new release)." \
         "" "The upper commit passed CI: $RUN_URL" "" \
         "Commits \`$lower\` is missing:" '```' "$(git log --no-merges --format='%h %s' "$tip..$sha" | head -n 50)" '```' "" \
         "Auto-merge is on: it merges through \`$lower\`'s merge queue, as a merge commit, once its checks pass.$approval" \

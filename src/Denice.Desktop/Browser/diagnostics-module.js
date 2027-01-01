@@ -11,6 +11,11 @@
 // and starts a 3000 Hz tone for 0.3 s).
 globalThis.__deniceDiagnostics ??= (() => {
   const RATE = 48000;
+  // The lead's start grid, in steps per second. Chromium starts a buffer source at its start time times the rate and, when
+  // that product falls short of a whole frame, reads every sample between two frames, interpolated, so the lead is no longer
+  // the samples the host gave. A context's currentTime is its frame count over the rate, which does not always multiply back
+  // to a whole frame; a time on this grid does: 1/128 s is exact in a double, and 375 whole frames at RATE.
+  const LEAD_GRID = 128;
   const RAMP = 19200;
   const SYNC_HZ = 3000;
   const SYNC_SECONDS = 0.3;
@@ -134,7 +139,64 @@ globalThis.__deniceDiagnostics ??= (() => {
     }
   };
 
+  // The bytes of base64 text as little-endian 32-bit floats: the samples of one channel of a sound the host gives.
+  const floats = text => {
+    const bytes = Uint8Array.from(atob(text), ch => ch.charCodeAt(0));
+    if (bytes.length % 4 !== 0) {
+      throw new Error('the samples are not whole 32-bit floats');
+    }
+    return new Float32Array(bytes.buffer);
+  };
+
   const operations = {
+    // Plays the startup warm-up's lead, the static and hum before the thump, once, on a fresh 48 kHz context of
+    // this execution, from the samples the host gives, and answers as soon as it is started; the host's release stops it
+    // and closes the context. A second lead in the same execution is refused.
+    // The startup lead in two steps, so the costly part never sits between the command to play and the planned moment:
+    // leadPrepare decodes the samples, opens and resumes a fresh 48 kHz context (its output stream opens now, playing
+    // silence) and loads the buffer; leadStart only starts it, at the next step of the lead's grid at least one step ahead.
+    async leadPrepare(args) {
+      const receivedMs = performance.now();
+      const held = own(args.execution);
+      if (held.lead) {
+        throw new Error('this execution already prepared its lead-in');
+      }
+      held.lead = { started: false };
+      const left = floats(args.left);
+      const right = floats(args.right);
+      if (left.length !== right.length || left.length === 0) {
+        throw new Error('the lead-in channels differ in length or are empty');
+      }
+      const c = await fresh(held);
+      const buffer = c.createBuffer(2, left.length, RATE);
+      buffer.copyToChannel(left, 0);
+      buffer.copyToChannel(right, 1);
+      const node = c.createBufferSource();
+      node.buffer = buffer;
+      node.connect(c.destination);
+      held.sources.add(node);
+      node.onended = () => held.sources.delete(node);
+      held.lead.node = node;
+      held.lead.context = c;
+      return answer(args.execution, { frames: left.length, receivedMs, preparedMs: performance.now(), state: c.state });
+    },
+
+    leadStart(args) {
+      const receivedMs = performance.now();
+      const held = own(args.execution);
+      if (!held.lead || !held.lead.node) {
+        throw new Error('this execution has no prepared lead-in');
+      }
+      if (held.lead.started) {
+        throw new Error('this execution already started its lead-in');
+      }
+      held.lead.started = true;
+      // At least one step ahead, so the start time is never already past: Chromium would start it at currentTime instead.
+      const at = (Math.floor(held.lead.context.currentTime * LEAD_GRID) + 2) / LEAD_GRID;
+      held.lead.node.start(at);
+      return answer(args.execution, { contextSeconds: at, receivedMs, startedMs: performance.now() });
+    },
+
     async tone(args) {
       const held = own(args.execution);
       const c = await fresh(held);
@@ -234,6 +296,35 @@ globalThis.__deniceDiagnostics ??= (() => {
       });
       document.body.appendChild(layer);
       return answer(args.execution, { x: Math.round(innerWidth / 2), y: Math.round(innerHeight / 2) });
+    },
+
+    // Web Audio's repair (#335): checks the page's live audio session, every context not closed of the other executions
+    // that hold no startup lead, resuming any that is not running (each stays its caller's and keeps playing); when that
+    // session has ended it opens a silent 48 kHz context of this execution instead, which its release closes. The startup
+    // lead's execution is never touched. Plays nothing and starts no recording. Answers once every checked context's
+    // output time has advanced; one that stops running first is refused.
+    async recoverWebAudio(args) {
+      const held = own(args.execution);
+      const live = [...executions.values()].filter(other => other !== held && !other.lead)
+        .flatMap(other => [...other.loose, ...other.contexts.values()])
+        .filter(c => c.state !== 'closed');
+      const woke = live.filter(c => c.state !== 'running').length;
+      for (const c of live) {
+        await running(c);
+      }
+      const checked = live.length ? live : [await fresh(held)];
+      const from = checked.map(c => c.getOutputTimestamp().contextTime);
+      for (;;) {
+        const stopped = checked.find(c => c.state !== 'running');
+        if (stopped) {
+          throw new Error('the audio context stopped (' + stopped.state + ') before its output time advanced');
+        }
+        const now = checked.map(c => c.getOutputTimestamp().contextTime);
+        if (now.every((time, i) => time > from[i])) {
+          return answer(args.execution, { checked: checked.length, woke, opened: live.length ? 0 : 1, from: from[0], contextTime: now[0], pageMs: performance.now() });
+        }
+        await new Promise(resolve => setTimeout(resolve));
+      }
     },
 
     async release(args) {

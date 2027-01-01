@@ -202,8 +202,9 @@ jobs:
       tag: ${{ needs.plan.outputs.mode == 'probe' && fromJSON(needs.plan.outputs.version).tag || steps.id.outputs.tag }}
       version: ${{ needs.plan.outputs.mode == 'probe' && fromJSON(needs.plan.outputs.version).version || steps.id.outputs.version }}
       # 'true' when this push changed something Denice ships (anything but Markdown and docs/); only then is a release
-      # published and proven.
-      ship: ${{ steps.ship.outputs.ship }}
+      # published and proven. Never for a synchronization of an urgent fix down the chain: the fix was delivered on main,
+      # so it makes no second delivery (no tag, no release); a later release of the channel lists it as its own.
+      ship: ${{ steps.ship.outputs.ship == 'true' && steps.id.outputs.synced != 'true' && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -225,6 +226,10 @@ jobs:
       - name: Test the version (the height; a second run of a commit keeps its number and changes only the channel)
         if: needs.plan.outputs.mode != 'probe' || needs.plan.outputs.version_tests == 'true'
         run: eng/test-compute-build-id.sh
+      - name: The product's name in the release-versions registry (eng/release-versions-import.json, its one source)
+        id: product
+        if: needs.plan.outputs.mode != 'probe'
+        run: echo "name=$(jq -er .product eng/release-versions-import.json)" >> "$GITHUB_OUTPUT"
       - id: id
         if: needs.plan.outputs.mode != 'probe'
         # The number comes from the commit's version file, made once by the commit's first run (Tim: "WE MAKE THE VErsion
@@ -232,8 +237,12 @@ jobs:
         # PR build is not a pre-release, and the number makes each build's evidence identifiable). push to fast => 'fast'
         # (-internal); push to dev => 'dev'; push to main => '' (no prerelease).
         uses: ./.github/actions/ci-version-file
+        env:
+          DENICE_RELEASE_BRANCH: ${{ github.base_ref || github.event.merge_group.base_ref || github.ref_name }}
         with:
           github-token: ${{ github.token }}
+          registry: ${{ github.server_url }}/${{ github.repository }}.git
+          product: ${{ steps.product.outputs.name }}
           channel: ${{ github.event_name == 'merge_group' && 'merge-queue' || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.ref == 'refs/heads/dev' && 'dev' || (github.ref == 'refs/heads/fast' && 'fast' || (github.ref == 'refs/heads/working' && 'working' || ''))) }}
       - name: Test the checkout's base (read from the merge commit, not the pull request event)
         run: eng/test-checkout-base.sh
@@ -2121,16 +2130,80 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
-      contents: read
+      contents: write   # the unpublished draft holder of what this completion keeps
       issues: write
       pull-requests: read
       actions: read   # a completion record counts only when it names CI's push run on working or main, gate passed
+      id-token: write   # cosign keyless (ambient GitHub OIDC) signs the accepted record
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
       - run: bash eng/devsetup.sh install probe
+      - uses: ./.github/actions/install-cosign  # signs the accepted record
+      # keep what the merge gate accepted before any completion record is posted. It reads the same
+      # pull requests completion reads (--since-last-complete) and exits 1 on a problem and 3 when a completed Feature has
+      # no verified gate; either fails this step, so the completion step below never runs and this job fails, and the next
+      # push whose gate passes recovers this push's work from the last push whose work-complete succeeded.
+      - name: Keep the accepted UAT takes of the Features this push completes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          PUSH_BRANCH: ${{ github.ref_name }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/accepted"
+          python3 -IB eng/work/release.py preserve --dist "$RUNNER_TEMP/accepted" --base-sha "$BEFORE" --base "$BEFORE" \
+            --branch "$PUSH_BRANCH" --commit "$AFTER" --run "$RUN_ID" --attempt "$RUN_ATTEMPT" --since-last-complete \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "${PIPESTATUS[0]}"
+      # what preserve kept is signed with this workflow's identity, as the release signs its record,
+      # so a release can tell completion's record from any other. Preserve writes no record only when this push completes
+      # no Feature: then there is nothing to sign or keep.
+      - name: Sign the accepted record
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/accepted"
+          if [ ! -f accepted-record.json ]; then echo "this push completes no Feature; there is no accepted record to sign"; exit 0; fi
+          cosign sign-blob --yes --bundle accepted-record.json.cosign.bundle accepted-record.json
+      # the signed record, its bundle and every file preserve kept go into one unpublished draft
+      # release for this run and attempt, ci-accepted-<run>-<attempt> (eng/work/release.py KEPT_HOLDER), which the release
+      # job finds through the run and attempt of the Feature's Development record. Kept once, never replaced (as
+      # eng/ci-mirror-store.sh keeps its files): a holder of this name already there stops the job. The upload is read
+      # back: exactly one release has the name, it is still a draft, and it holds exactly these files, each with the
+      # SHA-256 GitHub recorded for it equal to the kept file's. It is never published, and eng/list-releases.sh leaves
+      # it out, so no release list or update channel ever names it. Completion is posted only after this step passes.
+      - name: Keep the accepted folder in its unpublished draft holder
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          AFTER: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/accepted"
+          if [ ! -f accepted-record.json ]; then echo "this push completes no Feature; nothing is kept"; exit 0; fi
+          HOLDER="ci-accepted-$RUN_ID-$RUN_ATTEMPT"
+          holders() { gh api --paginate "repos/$REPO/releases?per_page=100" --jq ".[] | select(.tag_name == \"$HOLDER\") | .id"; }
+          [ -z "$(holders)" ] || { echo "::error::$HOLDER is there already; a kept holder is never replaced" >&2; exit 1; }
+          gh release create "$HOLDER" --repo "$REPO" --draft --target "$AFTER" \
+            --title "Accepted UAT kept by run $RUN_ID attempt $RUN_ATTEMPT (never published)" \
+            --notes "What work-complete kept of the merge gate's accepted UAT (bug #316): the signed accepted-record.json and the files it lists. A holder for the release job; it is never published." \
+            ./*
+          id="$(holders)"
+          [ "$(wc -w <<< "$id")" -eq 1 ] || { echo "::error::GitHub lists $(wc -w <<< "$id") releases tagged $HOLDER, not one" >&2; exit 1; }
+          [ "$(gh api "repos/$REPO/releases/$id" --jq .draft)" = true ] || { echo "::error::$HOLDER is published; it must stay a draft" >&2; exit 1; }
+          gh api --paginate "repos/$REPO/releases/$id/assets?per_page=100" --jq '.[] | "\(.name) \(.digest)"' | sort > "$RUNNER_TEMP/stored.txt"
+          for file in *; do echo "$file sha256:$(sha256sum "$file" | cut -d' ' -f1)"; done | sort > "$RUNNER_TEMP/kept.txt"
+          if ! diff "$RUNNER_TEMP/kept.txt" "$RUNNER_TEMP/stored.txt"; then
+            echo "::error::$HOLDER does not hold exactly the kept files with their SHA-256 (kept <, stored >)" >&2
+            exit 1
+          fi
+          echo "kept $(wc -l < "$RUNNER_TEMP/kept.txt" | tr -d ' ') files in the unpublished draft $HOLDER"
       - name: Write the completion records this push earns
         env:
           GH_TOKEN: ${{ github.token }}
@@ -2749,7 +2822,7 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: eng/test-devsetup.sh
-      - name: CI planning, probe launcher, rerun command, unstable-test rerun, reused retry reports, work-item rule, coverage record, test results and recording identity fixture tests (OS-independent, Linux only)
+      - name: CI planning, probe launcher, rerun command, unstable-test rerun, reused retry reports, work-item rule, coverage record, test results, recording identity and release numbering registry fixture tests (OS-independent, Linux only)
         if: runner.os == 'Linux'
         run: |
           bash eng/devsetup.sh install probe
@@ -2770,6 +2843,7 @@ jobs:
           python3 -IB eng/test-diagnostics-sidecar.py
           python3 -IB eng/test-ci-record.py
           python3 -IB eng/test-release-archive.py
+          bash eng/test-release-versions.sh
       # The release record's tests sign and verify with the real, pinned cosign (eng/dev-tools.json). They run on the
       # Linux leg, which runs for pull requests into working too, so a change that breaks the record fails before it
       # reaches a release.
@@ -2828,11 +2902,14 @@ jobs:
   # the mac codesign seals; cosign verify-blob covers all six. The assets are packaged as zips (release-zip-layout):
   # one denice-v<version>-<rid>.zip per binary plus one evidence.zip with a subdirectory per OS/platform build.
   release:
-    needs: [version, plan, restore, gate, macos, windows, linux, ledger]
+    # a push to main can complete a Feature itself (a fix merged straight into main), so its release
+    # waits for that push's work-complete and goes on only when it succeeded, with what it kept in its draft holder. On
+    # fast and dev work-complete never runs, so there it must have been skipped.
+    needs: [version, plan, restore, gate, macos, windows, linux, ledger, work-complete]
     # Every need's result is checked by name instead of by the implicit success(): that also requires every TRANSITIVE
     # need to have succeeded, and the gate's GPU needs are skipped by design on some stages (gpu-windows outside
     # dev/main), which skipped the release on the first fast push (run 46448742849) though the gate was green.
-    if: ${{ !cancelled() && github.event_name == 'push' && needs.version.result == 'success' && needs.version.outputs.ship == 'true' && needs.gate.result == 'success' && needs.macos.result == 'success' && needs.windows.result == 'success' && needs.linux.result == 'success' && needs.ledger.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.restore.result) }}
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.version.result == 'success' && needs.version.outputs.ship == 'true' && needs.gate.result == 'success' && needs.macos.result == 'success' && needs.windows.result == 'success' && needs.linux.result == 'success' && needs.ledger.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.restore.result) && ((github.ref == 'refs/heads/main' && needs.work-complete.result == 'success') || (github.ref != 'refs/heads/main' && needs.work-complete.result == 'skipped')) }}
     runs-on: macos-latest
     # The archive's write identity (OIDC, a create-and-read-only role on the archive's container) is reachable only from
     # this environment, whose deployment branches are fast, dev and main. A pull request's code never runs here: the job
@@ -2862,6 +2939,25 @@ jobs:
         with:
           fetch-depth: 0             # the release check builds Denice.Updates, whose version height is counted over the history
       - run: bash eng/devsetup.sh install probe  # the pinned yq that reads denice-work blocks and the CI units (release record)
+      # Ownership is checked before packaging and again here, before anything is published: the registry's assignment for
+      # the pushed commit (eng/release-versions.sh verify: a promotion's source, or a verified urgent fix's emergency
+      # record on main) must give exactly the tag and version this run built. A synchronization delivers nothing.
+      - name: Verify release ownership again before publication
+        id: ownership
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REGISTRY: ${{ github.server_url }}/${{ github.repository }}.git
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          file="$RUNNER_TEMP/publication.json"
+          product="$(jq -er .product eng/release-versions-import.json)"
+          VERSION_FILE="$file" eng/release-versions.sh verify "$REGISTRY" "$product" "$GITHUB_SHA" "$GITHUB_REF_NAME" "$BEFORE" \
+            > "$RUNNER_TEMP/ownership"
+          if grep -Fx kind=sync "$RUNNER_TEMP/ownership"; then echo "a synchronization delivers nothing" >&2; exit 1; fi
+          identity=$(DENICE_RELEASE_BRANCH="$GITHUB_REF_NAME" GITHUB_OUTPUT='' eng/compute-build-id.sh "$GITHUB_REF_NAME" "$file" "$GITHUB_SHA")
+          grep -Fx "tag=$TAG" <<< "$identity"
+          grep -Fx "version=$DENICE_ASSET_VERSION" <<< "$identity"
       # docs/feature-release-tracking-spec.html, release-source: "For every published version, the Denice CI server keeps a
       # second copy in the existing Azure archive." Missing archive settings can never give a successful backup, so before
       # anything is built or published the archive's settings, sign-in and write permission are checked (an empty blob at
@@ -3110,14 +3206,21 @@ jobs:
         run: |
           set -euo pipefail
           eng/list-releases.sh "${{ github.repository }}" > "$RUNNER_TEMP/published.json"
-          eng/release-check/check.sh "$RUNNER_TEMP/published.json" "$TAG" "$DENICE_ASSET_VERSION" dist
+          # A retry of this push's own publication (#319): its tag is already on this very commit (the version job and the
+          # ownership check refuse it on any other), so it is checked against every other release.
+          jq --arg tag "$TAG" 'map(select(.tag_name != $tag))' "$RUNNER_TEMP/published.json" > "$RUNNER_TEMP/others.json"
+          eng/release-check/check.sh "$RUNNER_TEMP/others.json" "$TAG" "$DENICE_ASSET_VERSION" dist
       # docs/feature-release-tracking-spec.html 11.1: the release record names this push's build, the work delivered
       # since the previous release in this channel, and by hash every file the release publishes: the six install zips
       # and their .zip.sha256, the Windows setup .exe files with their .exe.sha256 and cosign bundles, install.sh, the
       # test certificates and trust scripts of each OS still on its test certificate, evidence.zip, the recordings with
       # their sidecars and the build log's .txt, and each target's test results, the test ledger, hardware results and
       # coverage records, which it copies into dist. The record and its cosign bundle cannot list themselves and are
-      # left out of its hash list. A missing or failed target's file stops it. It is signed with this workflow's
+      # left out of its hash list. A missing or failed target's file stops it. each delivered
+      # Feature's UAT recordings are the ones its completion kept, which the record downloads into --kept from the
+      # unpublished draft holder its Development record's run and attempt name and checks against completion's signed
+      # accepted record (the job's contents: write lists drafts); a removed or altered kept file stops it, naming the
+      # file, and the Feature stays complete. It is signed with this workflow's
       # identity and checked before anything is published: the signature against this exact push, the build against
       # this run and attempt, every listed file against dist. The release step publishes only the files it lists.
       - name: Write and sign the release record
@@ -3129,7 +3232,7 @@ jobs:
           python3 -IB eng/work/release.py record --branch "$GITHUB_REF_NAME" --tag "$TAG" --version "$DENICE_ASSET_VERSION" \
             --commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
             --dist dist --coverage coverage-artifacts --evidence evidence-artifacts --plan plan-artifacts \
-            --diagnostics diagnostics-artifacts | tee -a "$GITHUB_STEP_SUMMARY"
+            --diagnostics diagnostics-artifacts --kept "$RUNNER_TEMP/kept" | tee -a "$GITHUB_STEP_SUMMARY"
           cosign sign-blob --yes --bundle dist/release-record.json.cosign.bundle dist/release-record.json
           python3 -IB eng/work/release.py verify --record dist/release-record.json \
             --bundle dist/release-record.json.cosign.bundle --dist dist \
@@ -3140,6 +3243,7 @@ jobs:
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/ci.yml@${{ github.ref }}
         run: |
           set -euo pipefail
           # VERSION/tag is consumed from the single owner (the `version` job's `tag` output) — already
@@ -3186,15 +3290,39 @@ jobs:
             printf 'Built, tested, and signed from commit: https://github.com/%s/commit/%s\n' "$REPO" "$GITHUB_SHA"
           } > "$NOTES"
           cd dist
-          gh release create "$VERSION" \
-            --repo "$REPO" \
-            --target "$GITHUB_SHA" \
-            --title "$TITLE" \
-            --notes-file "$NOTES" \
-            $PRERELEASE \
-            "${ASSETS[@]}" \
-            release-record.json \
-            release-record.json.cosign.bundle
+          if gh release view "$VERSION" --repo "$REPO" > /dev/null 2>&1; then
+            # A retry of this run's own publication (#319): a retry resumes only verified missing work of the same release.
+            # The release's published, signed record decides: it must be this tag, this push's commit and this run, every
+            # published file must be one it lists by hash, and only the files it lists that are still missing are
+            # uploaded, each the file it names (eng/work/release.py resume). Nothing published is replaced, and the
+            # published record and bundle stand for the release in the steps after this one.
+            mkdir -p ../published
+            gh api "repos/$REPO/releases/tags/$VERSION" --jq '[.assets[] | {id, name, digest}]' > ../published-assets.json
+            for name in release-record.json release-record.json.cosign.bundle; do
+              id="$(jq -r --arg name "$name" '.[] | select(.name == $name) | .id' ../published-assets.json)"
+              [ -z "$id" ] || gh api -H 'Accept: application/octet-stream' "repos/$REPO/releases/assets/$id" > "../published/$name"
+            done
+            if [ -f ../published/release-record.json ] && [ -f ../published/release-record.json.cosign.bundle ]; then
+              cosign verify-blob --certificate-identity "$IDENTITY" --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+                --bundle ../published/release-record.json.cosign.bundle ../published/release-record.json
+            fi
+            MISSING="$(python3 -IB ../eng/work/release.py resume --published ../published --assets ../published-assets.json --dist . \
+              --tag "$TAG" --tagged "$(git rev-parse --verify "refs/tags/$TAG^{commit}")" --commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID")"
+            while IFS= read -r file; do
+              [ -z "$file" ] || gh release upload "$VERSION" "$file" --repo "$REPO"
+            done <<< "$MISSING"
+            cp ../published/release-record.json ../published/release-record.json.cosign.bundle .
+          else
+            gh release create "$VERSION" \
+              --repo "$REPO" \
+              --target "$GITHUB_SHA" \
+              --title "$TITLE" \
+              --notes-file "$NOTES" \
+              $PRERELEASE \
+              "${ASSETS[@]}" \
+              release-record.json \
+              release-record.json.cosign.bundle
+          fi
 
       # Denice and install.sh read this signed copy of GitHub's release list instead of GitHub's API, whose limit is 60
       # requests per hour per internet address (pkg-05bdc04efda0 github-limit "c"). The list is GitHub's own answer

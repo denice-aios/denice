@@ -27,6 +27,7 @@ internal sealed class ApplicationPageWatch
     private long _revision;
     private string _missing = "an application page shown";
     private PartState? _reported;
+    private long? _freshAfter;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ApplicationPageWatch"/> class: no application page shown. Made only in
@@ -45,6 +46,42 @@ internal sealed class ApplicationPageWatch
             {
                 return _ready is not null;
             }
+        }
+    }
+
+    /// <summary>Gets the current revision's readiness; null while it is not ready. Reads without the lock: safe on the audio thread.</summary>
+    internal PageReadiness? Current => Volatile.Read(ref _ready);
+
+    /// <summary>
+    /// Gets a value indicating whether the ready page is wanted checked again (<see cref="WantFresh"/>): its readiness is from
+    /// a check that answered at or before the wanted moment.
+    /// </summary>
+    internal bool FreshWanted
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _freshAfter is { } after && _ready is { } ready && ready.ReadyAt <= after;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Wants the page shown ready from a check that answers after a moment, without forcing it down: the graphics watch checks
+    /// a ready page again where it stands. Nothing is wanted when its readiness already is from after it.
+    /// </summary>
+    /// <param name="after">The moment, the clock's timestamp.</param>
+    internal void WantFresh(long after)
+    {
+        lock (_gate)
+        {
+            if (_ready is { } ready && ready.ReadyAt > after)
+            {
+                return;
+            }
+
+            _freshAfter = after;
         }
     }
 
@@ -125,7 +162,7 @@ internal sealed class ApplicationPageWatch
     {
         lock (_gate)
         {
-            _ready = null;
+            Volatile.Write(ref _ready, null);
             _revision = pageRevision;
 
             // A wait for an older revision is never answered now; it ends with its caller's stop.
@@ -141,7 +178,7 @@ internal sealed class ApplicationPageWatch
     {
         lock (_gate)
         {
-            _ready = null;
+            Volatile.Write(ref _ready, null);
         }
     }
 
@@ -165,7 +202,12 @@ internal sealed class ApplicationPageWatch
         List<TaskCompletionSource<PageReadiness>> later;
         lock (_gate)
         {
-            _ready = ready;
+            Volatile.Write(ref _ready, ready);
+            if (_freshAfter is { } after && at > after)
+            {
+                _freshAfter = null;
+            }
+
             _ = _waits.Remove(pageRevision, out wait);
             later = [.. _later.Where(item => item.After < at).Select(item => item.Wait)];
             _ = _later.RemoveAll(item => item.After < at);
@@ -185,7 +227,7 @@ internal sealed class ApplicationPageWatch
     {
         lock (_gate)
         {
-            _ready = null;
+            Volatile.Write(ref _ready, null);
         }
 
         Report(PartState.Down, reason);

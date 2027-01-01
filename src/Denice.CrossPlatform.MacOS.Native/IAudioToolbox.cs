@@ -27,8 +27,9 @@ public interface IAudioToolbox
 
     /// <summary>
     /// Replaces the <c>AudioComponentInstanceNew</c>, <c>AudioUnitSetProperty</c>, <c>AudioOutputUnitStart</c>,
-    /// <c>AudioOutputUnitStop</c> and <c>AudioComponentInstanceDispose</c> imports of the first loaded image whose path
-    /// ends with <paramref name="imageSuffix"/>, once per process. Each replacement reports to <paramref name="target"/> and
+    /// <c>AudioOutputUnitStop</c> and <c>AudioComponentInstanceDispose</c> imports, and Core Audio's
+    /// <c>AudioObjectGetPropertyData</c> import, of the first loaded image whose path ends with
+    /// <paramref name="imageSuffix"/>, once per process. Each replacement reports to <paramref name="target"/> and
     /// calls the real function for whatever the target does not take over. The replacements stay until the process exits.
     /// </summary>
     /// <param name="imageSuffix">The end of the image's path.</param>

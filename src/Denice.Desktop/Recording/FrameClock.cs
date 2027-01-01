@@ -53,6 +53,13 @@ public sealed class FrameClock
     public static long Nanoseconds(long timestamp, long frequency) =>
         checked((long)((Int128)timestamp * 1_000_000_000 / frequency));
 
+    /// <summary>Gets a moment in host nanoseconds as a timestamp of the run's clock: the reverse of <see cref="Nanoseconds(long)"/>.</summary>
+    /// <param name="nanoseconds">The moment in host nanoseconds.</param>
+    /// <returns>The run's clock's timestamp.</returns>
+    /// <exception cref="OverflowException">The moment lies past what a timestamp can hold.</exception>
+    internal static long Timestamp(long nanoseconds) =>
+        checked((long)((Int128)nanoseconds * ServiceLookup.Get<TimeProvider>().TimestampFrequency / 1_000_000_000));
+
     /// <summary>Starts a timeline at the run's clock's current time.</summary>
     /// <param name="framesPerSecond">The frame slots per second.</param>
     /// <returns>The timeline, with no frame taken yet.</returns>

@@ -36,6 +36,36 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void A44100OutputDeviceReadsAsTheMixerRateSoTheBrowserStreamIsNotConverted()
+    {
+        var source = new FakeSource();
+        using TestLayer layer = source.Begin();
+        var redirection = new AudioOutputRedirection();
+
+        // 44.1 kHz output hardware: Chromium reads the mixer's rate and opens its stream at it, so nothing converts it.
+        double read = redirection.OnNominalSampleRate(7, SourceRate, hasOutput: true);
+        Assert.Equal(IMixer.SampleRate, read);
+        using (RedirectedStream stream = source.Stream(read, 2, []))
+        {
+            Assert.False(StreamRateConverter.IsNeeded(stream));
+        }
+
+        // A headset also has output, so its browser stream follows the same rule.
+        Assert.Equal(IMixer.SampleRate, redirection.OnNominalSampleRate(8, SourceRate, hasOutput: true));
+
+        // No confirmed output streams: preserve the original rate and the fallback converter.
+        double unchanged = redirection.OnNominalSampleRate(10, SourceRate, hasOutput: false);
+        Assert.Equal(SourceRate, unchanged);
+        using (RedirectedStream stream = source.Stream(unchanged, 2, []))
+        {
+            Assert.True(StreamRateConverter.IsNeeded(stream));
+        }
+
+        // Hardware already at the mixer's rate reads as it is.
+        Assert.Equal(IMixer.SampleRate, redirection.OnNominalSampleRate(9, IMixer.SampleRate, hasOutput: true));
+    }
+
+    [Fact]
     public void OutputIsTheSameWhateverTheCycleSize()
     {
         var source = new FakeSource();

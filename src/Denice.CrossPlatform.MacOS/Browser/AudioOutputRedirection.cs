@@ -158,6 +158,13 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// Chromium renders to the mixer even when the device also supports input. The browser uses one nominal rate
+    /// for both directions. Denice does not capture microphone input through Chromium.
+    /// </remarks>
+    public double OnNominalSampleRate(uint device, double rate, bool hasOutput) => hasOutput ? IMixer.SampleRate : rate;
+
+    /// <inheritdoc />
     public void OnDevice(Handle unit, uint device)
     {
         try
@@ -348,7 +355,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
         }
     }
 
-    private bool Record(Exception error) => Mixer is { } owner && owner.Failures.Record(CallbackSites.Redirection, error);
+    private bool Record(Exception error) => Mixer is { } owner && owner.RecordFailure(CallbackSites.Redirection, error);
 
-    private void Refuse(string message) => _ = Mixer?.Failures.Record(CallbackSites.Redirection, new RedirectionException(message));
+    private void Refuse(string message) => _ = Mixer?.RecordFailure(CallbackSites.Redirection, new RedirectionException(message));
 }

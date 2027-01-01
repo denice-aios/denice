@@ -26,6 +26,8 @@ internal sealed class GraphicsProcessReporter
     private int _current;
     private int _announced;
     private int _losses;
+    private GraphicsDrawing? _drawing;
+    private long? _freshAfter;
     private TaskCompletionSource _lost = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>
@@ -46,6 +48,24 @@ internal sealed class GraphicsProcessReporter
     internal int Losses => Volatile.Read(ref _losses);
 
     /// <summary>
+    /// Gets the current process's drawing as the graphics watch last saw it, frames flowing with a picture from it; null
+    /// before it has drawn and from its loss or the stop on. Reads without the lock: safe on the audio thread.
+    /// </summary>
+    internal GraphicsDrawing? Drawing => Volatile.Read(ref _drawing);
+
+    /// <summary>Gets the moment after which a fresh drawing is wanted (<see cref="WantFresh"/>); null while none is.</summary>
+    internal long? FreshWantedAfter
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _freshAfter;
+            }
+        }
+    }
+
+    /// <summary>
     /// Gets when the latest end of a graphics process was observed, the clock's timestamp, or <see langword="null"/> while
     /// none has ended.
     /// </summary>
@@ -57,6 +77,47 @@ internal sealed class GraphicsProcessReporter
             {
                 return _lostAt.Count == 0 ? null : _lostAt[^1];
             }
+        }
+    }
+
+    /// <summary>
+    /// The graphics watch saw the page drawn from a process, its frames flowing: the current process's drawing, unless the
+    /// process is no longer current. A drawing after the moment a fresh one was wanted answers that want.
+    /// </summary>
+    /// <param name="process">The process's id.</param>
+    /// <param name="at">When, the clock's timestamp.</param>
+    internal void Drew(int process, long at)
+    {
+        lock (_gate)
+        {
+            if (process == 0 || process != _current)
+            {
+                return;
+            }
+
+            Volatile.Write(ref _drawing, new GraphicsDrawing(new GraphicsTarget(process, _losses), at));
+            if (_freshAfter is { } after && at > after)
+            {
+                _freshAfter = null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Wants the current process seen drawing afresh after a moment, without forcing anything down: the graphics watch asks
+    /// the page's frames again while it is Up. Nothing is wanted when the drawing already is from after it.
+    /// </summary>
+    /// <param name="after">The moment, the clock's timestamp.</param>
+    internal void WantFresh(long after)
+    {
+        lock (_gate)
+        {
+            if (_drawing is { } drawing && drawing.At > after)
+            {
+                return;
+            }
+
+            _freshAfter = after;
         }
     }
 
@@ -144,6 +205,7 @@ internal sealed class GraphicsProcessReporter
         lock (_gate)
         {
             Volatile.Write(ref _current, 0);
+            Volatile.Write(ref _drawing, null);
         }
     }
 
@@ -195,6 +257,7 @@ internal sealed class GraphicsProcessReporter
     // can pass for drawing after the end.
     private void Ended()
     {
+        Volatile.Write(ref _drawing, null);
         Volatile.Write(ref _losses, _losses + 1);
         _lostAt.Add(ServiceLookup.Get<TimeProvider>().GetTimestamp());
         TaskCompletionSource lost = _lost;

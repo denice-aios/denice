@@ -1,0 +1,19 @@
+{
+  "product": "denice",
+  "base": "e102b725a462c32893270da7c70dc0acb0f41c5a",
+  "series": {"0.2": 49},
+  "records": [
+    {"patch": 39, "commit": "a0043102b3e79ffd2d4f5e1321957527d7b1204b", "carried": "47aa796300a880aa44a2efe8f8dafbf1484339ea",
+     "run": "52335589139", "attempt": "1", "evidence": "working push version job 161865887572: 0.2.39-working+47aa796"},
+    {"patch": 40, "commit": "9997818f68efa7bb42984bef6fc2798df0244884", "carried": "2bd5968a6d21da6612332f74db22c1914a7ba6d7",
+     "run": "52397540268", "attempt": "1", "evidence": "working push version job 162077812502: 0.2.40-working+2bd5968"},
+    {"patch": 48, "commit": "f8217bb54cdc81a7650595e76617dbbc87e8aa87", "carried": "f25086c05838dd28e6ac48359aebf179a5bce8b9",
+     "run": "52662918829", "attempt": "1", "evidence": "working push version job 162975719372: 0.2.48-working+f25086c"},
+    {"patch": 41, "commit": "13a24a55a7d769d24c9b2cf0f6c0e1e32f7444ea", "carried": "37502a1d2812a8151e6d298268277031260309e9",
+     "run": "52732853612", "attempt": "1", "evidence": "working push version job 163206982329: 0.2.41-working+37502a1"},
+    {"patch": 42, "commit": "999ac16137bd118cec21012c240c48a95450886b", "carried": "8336df277f5231a0231eedbc26f2f01568e14047",
+     "run": "52754864141", "attempt": "1", "evidence": "working push version job 163281048169: 0.2.42-working+8336df2"},
+    {"patch": 45, "commit": "e102b725a462c32893270da7c70dc0acb0f41c5a", "carried": "00872040fe864a9389c383dd2cc6625c8e32854e",
+     "run": "52762986200", "attempt": "1", "evidence": "working push version job 163308604693: 0.2.45-working+0087204"}
+  ]
+}

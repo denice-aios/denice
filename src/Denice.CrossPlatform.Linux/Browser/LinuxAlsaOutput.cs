@@ -3,6 +3,7 @@
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Linux.Native;
+using Denice.Desktop;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Recording;
 
@@ -31,10 +32,15 @@ internal sealed class LinuxAlsaOutput : IDisposable
     private volatile bool _stopping;
     private long _cycles;
     private long _errors;
+    private long _acceptedFrames;
+    private bool _writeFailureReported;
     private long _paced;
 
     /// <summary>Gets the cycles written so far.</summary>
     internal long Cycles => Interlocked.Read(ref _cycles);
+
+    /// <summary>Gets the frames the device took in whole-cycle writes since the output started.</summary>
+    internal long AcceptedFrames => Interlocked.Read(ref _acceptedFrames);
 
     /// <summary>Stops the writer thread and closes the device (<see cref="Stop"/>).</summary>
     public void Dispose() => Stop();
@@ -91,10 +97,15 @@ internal sealed class LinuxAlsaOutput : IDisposable
     {
         Handle pcm = _pcm ?? throw new InvalidOperationException("The browser audio output is not open.");
         long started = clock.GetTimestamp();
+
+        // Each cycle is stamped where it falls in the frames written, not when it was rendered: the pacing renders cycles
+        // back to back, so their render times coincide while their frames follow one another. A failed write the device
+        // recovered from is a real break, so the sequence starts again at that moment.
+        long origin = FrameClock.Nanoseconds(started, clock.TimestampFrequency);
         while (!_stopping)
         {
             PaceAgainstClock(clock, started);
-            long host = FrameClock.Nanoseconds(clock.GetTimestamp(), clock.TimestampFrequency);
+            long host = origin + FrameClock.Nanoseconds(Interlocked.Read(ref _cycles) * Frames, IMixer.SampleRate);
             render.RenderCycle(_left, _right, host);
             for (int frame = 0; frame < Frames; frame++)
             {
@@ -106,7 +117,31 @@ internal sealed class LinuxAlsaOutput : IDisposable
             if (written < 0)
             {
                 _ = Interlocked.Increment(ref _errors);
+                if (!_writeFailureReported)
+                {
+                    // A refused write is a confirmed output failure whether or not the device recovers: the cycle's frames
+                    // were never played. Recorded once for each outage, before the recovery, which stays as it was.
+                    _writeFailureReported = true;
+                    _ = ServiceLookup.Get<IMixer>().RecordFailure(CallbackSites.MixerRender, new AudioDeviceException($"The ALSA default device refused a write ({written})."));
+                }
+
                 _ = ServiceLookup.Get<IAlsaPcm>().Recover(pcm, (int)written);
+
+                origin = FrameClock.Nanoseconds(clock.GetTimestamp(), clock.TimestampFrequency) - FrameClock.Nanoseconds((Interlocked.Read(ref _cycles) + 1) * Frames, IMixer.SampleRate);
+            }
+            else if (written == Frames)
+            {
+                // The device took the whole cycle: the output's accepted result, and the end of any outage, so the next
+                // refused or short write is reported again.
+                _ = Interlocked.Add(ref _acceptedFrames, Frames);
+                _writeFailureReported = false;
+            }
+            else if (!_writeFailureReported)
+            {
+                // A short write discards the rest of the cycle's frames, which are never written again: a confirmed output
+                // loss, recorded once for each outage like a refused write. Nothing is retried.
+                _writeFailureReported = true;
+                _ = ServiceLookup.Get<IMixer>().RecordFailure(CallbackSites.MixerRender, new AudioDeviceException($"The ALSA default device took {written} of {Frames} frames; the rest of the cycle was not played."));
             }
 
             _ = Interlocked.Increment(ref _cycles);

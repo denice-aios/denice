@@ -150,22 +150,25 @@ public sealed class OrbDegradedTests
         degraded.Should().BeGreaterThan(1000, "the sphere, its filaments and its crust turn amber");
     }
 
-    [Fact]
-    public void TheFrames_ReadTheStatusDoorEachFrame_AndTheOrbGoesDegradedWhileAPartIsDown()
+    [Theory]
+    [InlineData(IStatus.WebEngineGraphics)]
+    [InlineData(IStatus.WebEngineAudio)]
+    [InlineData(IStatus.DeniceAudio)]
+    public void TheFrames_ReadTheStatusDoorEachFrame_AndTheOrbGoesDegradedWhileAPartIsDown(string part)
     {
         using var host = FakeDesktopHost.Begin(_clock);
         DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
         frames.Start(encoders: null);
-        frames.Ready();
+        _ = frames.PlanFinish(frames.Seconds, static () => true);
         _clock.Advance(TimeSpan.FromSeconds(8));
         frames.Render();
         frames.ShowFinished.Should().BeTrue();
 
-        ServiceLookup.Get<IStatus>().Report(IStatus.WebEngineGraphics, PartState.Down, "gpu process 41 exited");
+        ServiceLookup.Get<IStatus>().Report(part, PartState.Down, "it failed");
         Render(frames, 60);
         host.Window.Presented[^20..].Should().AllSatisfy(shown => shown.Degraded.Jerking.Should().BeTrue(), "within a second the orb is Degraded");
 
-        ServiceLookup.Get<IStatus>().Report(IStatus.WebEngineGraphics, PartState.Up, "gpu process 42 started");
+        ServiceLookup.Get<IStatus>().Report(part, PartState.Up, "it recovered");
         Render(frames, 60);
         host.Window.Presented[^10..].Should().AllSatisfy(shown => shown.Degraded.Should().Be(OrbDegradedLook.Normal), "it comes back out once nothing is Down");
         OrbLines(host).Should().SatisfyRespectively(
@@ -184,7 +187,7 @@ public sealed class OrbDegradedTests
         var passing = SKRect.Create(362, 200, 300, 300);
         frames.OrbSlot = spot;
         frames.Start(encoders: null);
-        frames.Ready();
+        _ = frames.PlanFinish(frames.Seconds, static () => true);
         _clock.Advance(TimeSpan.FromSeconds(8));
         frames.Render();
         int before = host.Window.Presented.Count;
@@ -210,7 +213,7 @@ public sealed class OrbDegradedTests
         using var host = FakeDesktopHost.Begin(_clock);
         DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
         frames.Start(encoders: null);
-        frames.Ready();
+        _ = frames.PlanFinish(frames.Seconds, static () => true);
         _clock.Advance(TimeSpan.FromSeconds(8));
         frames.Render();
         OrbLines(host).Should().BeEmpty("nothing is Down, so the orb is normal and nothing changed");

@@ -3,7 +3,8 @@
 Everything here works on plain data (see `Issue`), so CI, the agent skills and the tests share one implementation.
 eng/work/validate.py reads the data from GitHub and reports what these functions find.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+import datetime
 import hashlib
 import importlib
 import json
@@ -32,6 +33,24 @@ RESOLVE = re.compile(r"\A/denice resolve ([^\s:]+)[ \t]*\Z")
 # (section 10, "The human decision"). It counts only from an account with Maintain or Admin access; a rejection gives
 # its reason.
 DECISION = re.compile(rf"\A/denice demonstration (approved|rejected) {SHA256}(?::[ \t]*(\S.*))?\Z", re.DOTALL)
+# A decision Denice.ai records with what its reviewer was shown (#315): the one-line decision, then one line
+# "ref <owner>/<name>#<issue> revision sha256:<hash>" and what the decision names (verified_decisions, reference). An
+# approval of the public text names the challenges it lifts (" challenges none" or " challenges <id>,<id>"), a
+# resolution the challenge it lifts (" objection <id>"), and a separate Task pull request approval the Task's parent
+# (" parent #<n>"); a challenge names nothing more. Any later line that starts with "ref" makes a /denice comment a
+# referenced decision, so a reference that does not verify is never read as part of a reason. The issue's own repository
+# (Issue.repository) is the one named; REPOSITORY is Denice's, these rules' own.
+REPOSITORY = ("denice-aios", "denice")
+REFERENCE = re.compile(r"ref (\S+) revision sha256:([0-9a-f]{64})(.*)")
+# The line breaks a referenced decision is read with: each is one "\n".
+LINE_BREAK = re.compile("\r\n|[\r\n\f\x85\u2028\u2029]")
+# The white space trimmed around a reference line's "ref".
+REFERENCE_SPACE = "\t\n\v\f\r \x85\xa0\u1680" + "".join(map(chr, range(0x2000, 0x200B))) + "\u2028\u2029\u202f\u205f\u3000"
+# A revision is the SHA-256 of its fields as compact JSON: keys in the order given, a number exactly as written, and in a
+# string printable ASCII as it is but for " & ' + < > \ and `; \ and the control characters with a short escape keep it,
+# and every other character is \uXXXX (upper-case hex) for each of its UTF-16 code units.
+REVISION_PLAIN = frozenset(map(chr, range(0x20, 0x7F))) - frozenset("\"&'+<>\\`")
+REVISION_SHORT = {"\\": "\\\\", "\n": "\\n", "\r": "\\r", "\t": "\\t", "\b": "\\b", "\f": "\\f"}
 # Completion records, posted only by CI after the required checks pass on working (requirements feature-completion,
 # lock-at-development). A record from any other author proves nothing, and neither does a manual close.
 CI_AUTHOR = "github-actions"
@@ -59,6 +78,7 @@ class Comment:
     body: str
     created: str
     edited: bool = False
+    author_id: int = 0  # the author's account id (databaseId): an account keeps it across a login rename
 
 
 @dataclass
@@ -80,6 +100,7 @@ class Issue:
     blocked_by: list = field(default_factory=list)
     comments: list = field(default_factory=list)
     work_approval: str | None = None
+    repository: tuple = REPOSITORY  # (owner, name) of the issue's repository, which its decision references name
 
 
 @dataclass
@@ -488,8 +509,15 @@ def test_moniker_problems(owner, cited):
 
 def approved_texts(issue, people, notes=None):
     """Each approval of the issue's public text that counts, oldest first, as (sha256, text): posted by a listed human
-    developer, never edited, naming the exact bytes a request comment on the same issue carries. A deleted comment is
-    simply absent, so it approves nothing. Each approval ignored is explained in `notes`."""
+    developer, never edited, naming the exact bytes a request comment on the same issue carries, and, when it carries a
+    reference, verified (verified_decisions). A deleted comment is simply absent, so it approves nothing. Each approval
+    ignored is explained in `notes`."""
+    return [(digest, text) for _, digest, text in _approvals(verified_decisions(issue, people, notes), people, notes)]
+
+
+def _approvals(issue, people, notes=None):
+    """approved_texts' approvals of an issue whose references are already read, each as (the comment that approved,
+    sha256, text)."""
     n = f"#{issue.number}"
     notes = [] if notes is None else notes
     requested = {}
@@ -513,7 +541,7 @@ def approved_texts(issue, people, notes=None):
             notes.append(f"{n}: ignored the approval of sha256:{digest[:12]}…: no approval request on the issue "
                          "carries text with that fingerprint.")
             continue
-        approvals.append((digest, requested[digest]))
+        approvals.append((comment, digest, requested[digest]))
     return approvals
 
 
@@ -591,34 +619,215 @@ class Approval:
 def check_approval(issue, block, people):
     """Read the issue's approval-request and approval comments (requirement publication-approval). An approval counts
     when a listed human developer posted it, it was never edited, and a request comment on the same issue carries the
-    exact bytes it names. A deleted comment is simply absent, so it approves nothing."""
+    exact bytes it names. A deleted comment is simply absent, so it approves nothing. An approval, challenge or
+    resolution that carries a reference counts only verified (verified_decisions)."""
     n = f"#{issue.number}"
     text = public_text(issue, block)
     state = Approval(current_hash=fingerprint(text))
+    issue = verified_decisions(issue, people, state.notes)
     approvals = approved_texts(issue, people, state.notes)
     if approvals:
         state.approved_hash, state.approved = approvals[-1]
     state.current = state.approved_hash == state.current_hash
     state.problems += history_problems(n, read_approvals(approvals), block)
-    challenged = {}
-    for comment in sorted(issue.comments, key=lambda c: c.created):
-        body = comment.body.strip()
-        match = CHALLENGE.match(body)
-        if match and comment.author in people and not comment.edited:
-            # The repository is public: only a listed developer's challenge holds the work (requirement acceptance).
-            challenged[match.group(1)] = comment.created
-            continue
-        match = RESOLVE.match(body)
-        if match and comment.author in people and not comment.edited:
-            challenged.pop(match.group(1), None)
-            continue
-        match = APPROVE.match(body)
-        if match and comment.author in people and not comment.edited and match.group(1) == state.current_hash:
-            challenged = {name: at for name, at in challenged.items() if at > comment.created}
-    for name in challenged:
+    for name in _open_challenges(issue, people, state.current_hash):
         state.problems.append(f"{n}: the check for {name} is challenged. The developer answers with \"/denice resolve "
                               f"{name}\" or approves revised text.")
     return state
+
+
+def _listed(issue, people):
+    """The issue's comments that can be a developer's decision, oldest first, each with its text: a listed human
+    developer's, never edited. The repository is public: no one else's challenge holds the work (requirement
+    acceptance)."""
+    return [(comment, comment.body.strip()) for comment in sorted(issue.comments, key=lambda c: c.created)
+            if comment.author in people and not comment.edited]
+
+
+def _open_challenges(issue, people, current_hash):
+    """{requirement name: the comment that challenges its check} for each check challenged now: a resolution lifts the
+    challenge of its name, an approval of the current text (`current_hash`) every challenge posted before it, and a later
+    challenge of a name takes the earlier one's place."""
+    challenged = {}
+    for comment, body in _listed(issue, people):
+        if match := CHALLENGE.match(body):
+            challenged[match.group(1)] = comment
+        elif match := RESOLVE.match(body):
+            challenged.pop(match.group(1), None)
+        elif (match := APPROVE.match(body)) and match.group(1) == current_hash:
+            challenged = {name: challenge for name, challenge in challenged.items() if challenge.created > comment.created}
+    return challenged
+
+
+def verified_decisions(issue, people, notes=None, also=None):
+    """The issue as its referenced decisions (REFERENCE) let the rules read it. A referenced decision counts, as its
+    first line, only when a listed human developer posted it, it was never edited, and it is exactly the comment the
+    comments posted before it (by comment id, GitHub's posting order, each read this way) give for that decision
+    (reference). Any other referenced decision counts as nothing, so one made from a page that showed another revision,
+    or that names another objection, never takes effect; each refused approval, challenge or resolution is explained in
+    `notes`. `also` verifies a separate Task pull request approval (eng/work/pullrequest.py task_pr_reference). A comment
+    without a reference is read as it is."""
+    if not _references(issue):
+        return issue
+    n = f"#{issue.number}"
+    notes = [] if notes is None else notes
+    read = list(issue.comments)
+    before = []
+    for index in sorted(range(len(read)), key=lambda i: read[i].id):
+        comment = read[index]
+        body = _referenced(comment)
+        if body is not None:
+            first = body.partition("\n")[0]
+            why = _unverified(comment, body, replace(issue, comments=before), people, also)
+            if why and any(form.match(first.strip()) for form in (APPROVE, CHALLENGE, RESOLVE)):
+                notes.append(f"{n}: ignored \"{first.strip()}\" by {comment.author}: {why}.")
+            read[index] = replace(comment, body="" if why else first)
+        before.append(read[index])
+    return replace(issue, comments=read)
+
+
+def _references(issue):
+    """Whether any comment on the issue has a reference line (_reference_line): only then are references read."""
+    return any(_reference_line(comment.body) for comment in issue.comments)
+
+
+def _reference_line(body):
+    """Whether a comment's text has a reference line: a line after its first that starts with "ref" and white space, or
+    is "ref" alone."""
+    return any(line.lstrip(REFERENCE_SPACE).startswith(("ref ", "ref\t")) or line.strip(REFERENCE_SPACE) == "ref"
+               for line in body.split("\n")[1:])
+
+
+def _referenced(comment):
+    """The comment's text with its line breaks read as one "\\n" each (LINE_BREAK) when it is a referenced decision: a
+    /denice command with a reference line. None otherwise."""
+    body = LINE_BREAK.sub("\n", comment.body)
+    return body if body.startswith("/denice ") and _reference_line(body) else None
+
+
+def _unverified(comment, body, before, people, also):
+    """Why the referenced decision `body` does not count (verified_decisions), naming what differs; None when it does."""
+    if comment.edited:
+        return "it was edited after it was posted"
+    if comment.author not in people:
+        return "its author is not listed in eng/work/people.yaml"
+    wanted = reference(body.partition("\n")[0], before, people, also)
+    if wanted is None:
+        return f"#{before.number} held nothing that decision could decide when it was posted"
+    if body == wanted:
+        return None
+    found, expected = (REFERENCE.fullmatch(text.partition("\n")[2]) for text in (body, wanted))
+    if found is None:
+        return f"its reference is not the one line \"{expected.group(0)}\""
+    target = expected.group(1)
+    differences = []
+    if found.group(1) != target:
+        differences.append(f"it decides {found.group(1)}, not {target}")
+    if found.group(2) != expected.group(2):
+        differences.append(f"it was decided at revision sha256:{found.group(2)[:12]}…, but {target} was at revision "
+                           f"sha256:{expected.group(2)[:12]}… when it was posted")
+    if found.group(3) != expected.group(3):
+        differences.append(f"it names \"{found.group(3).strip() or 'nothing more'}\" where {target} then held "
+                           f"\"{expected.group(3).strip() or 'nothing more'}\"")
+    return "; ".join(differences)
+
+
+def reference(first, before, people, also=None):
+    """The whole comment a referenced decision whose first line is `first` must be to count (REFERENCE), as `before`
+    gives it: the issue with only the comments posted before the decision, each read as verified_decisions reads it.
+    None when `before` holds nothing the decision can decide. The proposed text is the newest unedited approval
+    request's. Approving it turns on that text, every challenge and resolution of any check and every approval that
+    counts (approved_texts), and names the challenges it lifts. A challenge or resolution turns on the requirement's
+    wording in that text, every challenge and resolution of it, and the challenge standing, which a resolution names;
+    a resolution needs a standing challenge, and a challenge a requirement the text lists. `also` gives what a separate
+    Task pull request approval names (verified_decisions)."""
+    def written(revision, detail=""):
+        return f"{first}\nref {'/'.join(before.repository)}#{before.number} revision sha256:{revision}{detail}"
+
+    if also is not None and (named := also(first, before)) is not None:
+        return written(*named)
+    requests = [match.group(1) for comment in sorted(before.comments, key=lambda c: c.id)
+                if not comment.edited and (match := REQUEST.match(comment.body.strip()))]
+    proposed = _exact_json(requests[-1]) if requests else None
+    if not isinstance(proposed, dict):
+        return None
+    digest = fingerprint(requests[-1])
+    decisions = [(match.group(1), comment.id if match.re is CHALLENGE else -comment.id)
+                 for comment, body in _listed(before, people) if (match := CHALLENGE.match(body) or RESOLVE.match(body))]
+    standing = _open_challenges(before, people, digest)
+    approve = APPROVE.match(first.strip())
+    if approve and approve.group(1) == digest:
+        lifted = ",".join(str(challenge.id) for challenge in sorted(standing.values(), key=lambda c: c.id))
+        approvals = [f"{comment.author.lower()} {approved} {_seconds(comment.created)}"
+                     for comment, approved, _ in _approvals(before, people)]
+        return written(_revision({"sha256": digest, "decisions": [signed for _, signed in decisions],
+                                  "approvals": approvals}), f" challenges {lifted or 'none'}")
+    match = RESOLVE.match(first) or CHALLENGE.match(first)
+    if not match:
+        return None
+    name = match.group(1)
+    entries = proposed.get("requirements") if isinstance(proposed.get("requirements"), list) else []
+    wording = next((entry for entry in entries
+                    if entry == name or isinstance(entry, dict) and entry.get("id") == name), None)
+    held = standing.get(name)
+    if match.re is RESOLVE and held is None or match.re is CHALLENGE and wording is None:
+        return None
+    return written(_revision({"requirement": name, "wording": wording,
+                              "decisions": [signed for named, signed in decisions if named == name],
+                              "standing": held.id if held else None}),
+                   f" objection {held.id}" if match.re is RESOLVE else "")
+
+
+@dataclass(frozen=True)
+class _Number:
+    """A JSON number exactly as written, so a revision keeps a requirement's wording byte for byte."""
+    text: str
+
+
+def _exact_json(text):
+    """`text` read as JSON with every number kept as written (_Number); None when it is not JSON (NaN and Infinity are
+    not)."""
+    def refuse(constant):
+        raise ValueError(f"{constant} is not JSON")
+    try:
+        return json.loads(text, parse_int=_Number, parse_float=_Number, parse_constant=refuse)
+    except (ValueError, RecursionError):
+        return None
+
+
+def _seconds(at):
+    """A GitHub time as whole seconds since 1970, as a revision lists an approval's."""
+    return int(datetime.datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp())
+
+
+def _revision(fields):
+    """The SHA-256 of `fields` in a revision's JSON (REVISION_PLAIN)."""
+    return fingerprint(_revision_json(fields))
+
+
+def _revision_json(value):
+    """`value` in a revision's JSON (REVISION_PLAIN): compact, keys in the order given, a number as written."""
+    if value is None or isinstance(value, bool):
+        return {None: "null", True: "true", False: "false"}[value]
+    if isinstance(value, _Number):
+        return value.text
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, str):
+        return '"' + "".join(map(_revision_character, value)) + '"'
+    if isinstance(value, list):
+        return "[" + ",".join(map(_revision_json, value)) + "]"
+    return "{" + ",".join(f"{_revision_json(key)}:{_revision_json(item)}" for key, item in value.items()) + "}"
+
+
+def _revision_character(character):
+    """One character of a string in a revision's JSON (REVISION_PLAIN, REVISION_SHORT)."""
+    if character in REVISION_PLAIN:
+        return character
+    if character in REVISION_SHORT:
+        return REVISION_SHORT[character]
+    units = character.encode("utf-16-be", "surrogatepass")
+    return "".join(f"\\u{int.from_bytes(units[i:i + 2], 'big'):04X}" for i in range(0, len(units), 2))
 
 
 def check_ready(issue, approval, parent=None, parent_approval=None):
@@ -643,18 +852,35 @@ def check_ready(issue, approval, parent=None, parent_approval=None):
     return problems
 
 
+@dataclass(frozen=True)
+class Decision:
+    """One valid UAT decision on a recording: approved or rejected, the rejection's reason, and the comment that recorded
+    it (its author's login and account id, its id and when it was posted), so an acceptance can be kept exactly as it
+    was made."""
+    decision: str
+    reason: str
+    by: str
+    comment: int
+    at: str
+    by_id: int
+
+
 def demonstration_decisions(issue, may_decide):
-    """({recording sha256: (decision, reason)}, notes): the newest valid UAT decision on the issue for each recording. A
-    decision counts when `may_decide` says its author has Maintain or Admin access now, it was never edited and, for a
-    rejection, it gives a reason."""
+    """({recording sha256: Decision}, notes): the newest valid UAT decision on the issue for each recording. A decision
+    counts when `may_decide` says its author has Maintain or Admin access now, it was never edited, it has no reference
+    line (REFERENCE) and, for a rejection, it gives a reason."""
     n = f"#{issue.number}"
     decisions, notes = {}, []
+    referenced = _references(issue)
     for comment in sorted(issue.comments, key=lambda c: c.created):
         match = DECISION.match(comment.body.strip())
         if not match:
             continue
         decision, digest, reason = match.group(1), match.group(2), (match.group(3) or "").strip()
-        if comment.edited:
+        if referenced and _referenced(comment) is not None:
+            notes.append(f"{n}: ignored the {decision} decision on recording sha256:{digest[:12]}…, which has a reference "
+                         "line: a demonstration decision is its one line, and no reference verifies one.")
+        elif comment.edited:
             notes.append(f"{n}: ignored the {decision} decision on recording sha256:{digest[:12]}…, which was edited "
                          "after it was posted.")
         elif decision == "rejected" and not reason:
@@ -663,7 +889,7 @@ def demonstration_decisions(issue, may_decide):
             notes.append(f"{n}: ignored the {decision} decision on recording sha256:{digest[:12]}… by {comment.author}, "
                          "who does not have Maintain or Admin access.")
         else:
-            decisions[digest] = (decision, reason)
+            decisions[digest] = Decision(decision, reason, comment.author, comment.id, comment.created, comment.author_id)
     return decisions, notes
 
 
@@ -727,7 +953,8 @@ def uat_problems(issue, block, current, decisions, where, alternative=None):
             problems.append(f"{n}: the current {system} recording of this change ({place}) {what}. Fix the Feature "
                             "and record it again.")
             continue
-        decision, reason = decisions.get(digest, (None, ""))
+        found = decisions.get(digest)
+        decision, reason = (found.decision, found.reason) if found else (None, "")
         if decision == "rejected":
             problems.append(f"{n}: UAT rejected the {system} recording sha256:{digest[:12]}… ({place}): {reason}. Fix the "
                             "Feature, record it again and get the new recording approved.")
@@ -754,10 +981,13 @@ def completion_record(issue, block, commit, run, attempt):
 @dataclass
 class Record:
     """A completion record CI posted: its kind (development or completed), the requirement hashes a Development record
-    locks, and the commit it was earned by."""
+    locks, the commit it was earned by, and the run and attempt that posted it (whose work-complete job kept the
+    Feature's accepted UAT first, eng/work/release.py kept_completions)."""
     kind: str
     locked: dict
     commit: str
+    run: int
+    attempt: int
 
 
 def records(issue, trusted=lambda run, commit, attempt: True):
@@ -773,14 +1003,15 @@ def records(issue, trusted=lambda run, commit, attempt: True):
         match = DEVELOPMENT.match(body) or COMPLETED.match(body)
         if not match or int(match.group(1)) != issue.number:
             continue
-        if not trusted(int(match.group(3)), match.group(2), int(match.group(4))):
+        run, attempt = int(match.group(3)), int(match.group(4))
+        if not trusted(run, match.group(2), attempt):
             continue
         if match.re is DEVELOPMENT:
             pairs = match.group(5).split()
             found.append(Record("development", {pairs[i]: pairs[i + 1][len("sha256:"):] for i in range(0, len(pairs), 2)},
-                                match.group(2)))
+                                match.group(2), run, attempt))
         else:
-            found.append(Record("completed", {}, match.group(2)))
+            found.append(Record("completed", {}, match.group(2), run, attempt))
     return found
 
 

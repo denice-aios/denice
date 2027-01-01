@@ -33,7 +33,7 @@ public sealed class OrbTakeTests
         shellRing.Should().NotBe(coreRing, "the two rings are their own lengths, so together they repeat far less often");
 
         BootShow show = BootShow.Create();
-        show.Ready(0);
+        show.Ready(0, static () => true);
         var pairs = new HashSet<(int Core, int Shell)>();
         for (int frame = 0; frame < 3600; frame += OrbGraph.KeyFrames)
         {
@@ -81,7 +81,7 @@ public sealed class OrbTakeTests
         using var nothing = new SKNoDrawCanvas(Size, Size);
         BootShow show = BootShow.Create();
         show.FollowMotion(reduced: false);
-        show.Ready(0.3);
+        show.Ready(0.3, static () => true);
         double thump = show.JitterAt;
         double turnsFrom = thump - BootShow.CoinStillSeconds - BootShow.CoinTurnSeconds;
         var angles = new List<(double Seconds, double Angle)>();
@@ -110,7 +110,7 @@ public sealed class OrbTakeTests
         using OrbFigure aaie = OrbFigure.CreateAaie();
         BootShow show = BootShow.Create();
         show.FollowMotion(reduced: false);
-        show.Ready(0.3);
+        show.Ready(0.3, static () => true);
         var checkedAngles = new List<double>();
         for (int frame = 0; frame * Frame < show.JitterAt; frame++)
         {
@@ -260,7 +260,7 @@ public sealed class OrbTakeTests
     private static IEnumerable<OrbPose> Walk()
     {
         BootShow show = BootShow.Create();
-        show.Ready(1);
+        show.Ready(1, static () => true);
         for (int frame = 0; frame < 900; frame++)
         {
             yield return show.Advance(frame * Frame, anyDown: frame is > 400 and < 500);

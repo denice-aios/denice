@@ -161,9 +161,12 @@ FAKE_LOADER = textwrap.dedent("""\
     done
     head -c 4096 /dev/zero | tr '\\0' v > "$video"
     echo 'startup event=first-frame ms=1'
-    echo 'startup event=ready ms=2'
-    echo 'startup event=show-finished ms=3'
-    echo 'diagnostics step line=3 command="diagnostics.show card: os" state=Passed start-ms=10 end-ms=20'
+    echo 'startup owner lead status=Proven received=109440 heard-from=2000 misaligned-by=0 ms=2320'
+    echo 'startup event=ready ms=2322'
+    echo 'startup event=thump ms=2322'
+    echo 'startup owner online attempt=1 boundary-frame=111440 boundary-ns=2321666666 transition-ms=2322 animation-turn-shown=true animation-behind-ms=8 animation-allowed-ms=33 lead-received=109440 lead-status=Proven evidence="mixer output: 232 cycles rendered" ms=2322'
+    echo 'startup event=show-finished ms=2323'
+    echo 'diagnostics step line=3 command="diagnostics.show card: os" state=Passed start-ms=2330 end-ms=2340'
     echo 'diagnostics run state=Passed stage="Run ended"'
     echo 'Renderer: 30 captured frames into the video at 1920x1080; 0 dropped'
     echo 'shutdown disposed=3 kept=0 failed=0 duration-ms=12'

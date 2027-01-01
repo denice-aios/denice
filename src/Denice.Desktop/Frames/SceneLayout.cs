@@ -62,6 +62,12 @@ public readonly record struct SceneLayout(SKSizeI SceneSize, SKRect SceneDestina
     /// <summary>Gets how the orb looks in this frame.</summary>
     internal OrbLook Look => Pose.Look;
 
+    /// <summary>
+    /// Gets the specific cause of a mandatory startup failure, shown in the scene's lower left under its heading
+    /// (<see cref="SceneDrawing.DrawStartupFailure"/>), or <see langword="null"/> for none.
+    /// </summary>
+    internal string? StartupFailure { get; init; }
+
     /// <summary>Maps the canvas's following drawing from the scene's coordinates onto <see cref="SceneDestination"/>.</summary>
     /// <param name="canvas">The window-sized canvas.</param>
     public void MapScene(SKCanvas canvas)
@@ -87,7 +93,8 @@ public readonly record struct SceneLayout(SKSizeI SceneSize, SKRect SceneDestina
 
     /// <summary>
     /// Composes the frame onto a canvas at the composition's pixel size: clears it to the ground, maps the scene, draws the
-    /// orb in its slot, then the page over the scene and a shown popup, each through the window's own pictures.
+    /// orb in its slot, then the page over the scene and a shown popup, each through the window's own pictures, and last a
+    /// mandatory startup failure's message, which needs no page frame.
     /// </summary>
     /// <param name="canvas">The composition's canvas, which this leaves mapped to the scene.</param>
     /// <param name="seconds">The frame's time, which animates the orb.</param>
@@ -107,6 +114,11 @@ public readonly record struct SceneLayout(SKSizeI SceneSize, SKRect SceneDestina
         if (PopupSource is { } popup)
         {
             painter.DrawLayer(canvas, SceneLayer.Popup, popup, PopupDestination);
+        }
+
+        if (StartupFailure is { } cause)
+        {
+            SceneDrawing.DrawStartupFailure(canvas, SceneBounds, cause);
         }
     }
 }

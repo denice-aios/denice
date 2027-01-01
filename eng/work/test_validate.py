@@ -25,8 +25,9 @@ pullrequest = importlib.import_module("pullrequest")
 validate = importlib.import_module("validate")
 workitem = importlib.import_module("workitem")
 test_workitem = importlib.import_module("test_workitem")
-DEVELOPER, OBVIOUS, TABS, TASK, body = (test_workitem.DEVELOPER, test_workitem.OBVIOUS, test_workitem.TABS,
-                                         test_workitem.TASK, test_workitem.body)
+DEVELOPER, OBVIOUS, TABS, TASK, BUG, body = (test_workitem.DEVELOPER, test_workitem.OBVIOUS, test_workitem.TABS,
+                                              test_workitem.TASK, test_workitem.BUG, test_workitem.body)
+ACCOUNT_IDS = {DEVELOPER: 5_100_001}  # the account id GitHub gives each fake account, as its comments carry it
 
 VOCABULARY_TEXT = (HERE / "vocabulary.yaml").read_text(encoding="utf-8")
 
@@ -68,6 +69,8 @@ def uploaded(os_name, run, attempt=1):
 
 
 class FakeGitHub:
+    owner, name = validate.REPOSITORY
+
     def __init__(self, *nodes, pulls=None):
         self.nodes = {n["number"]: n for n in nodes}
         self.pulls = pulls or {}
@@ -78,6 +81,28 @@ class FakeGitHub:
         self.queue = {}             # branch -> the pull requests in its merge queue
         self.recorded = {}          # head commit -> the sidecars of the recordings CI made of it
         self.maintainers = {DEVELOPER}  # the accounts with Maintain or Admin access
+        self.details = {}           # pull request number -> the pull request as GitHub's REST API gives it
+        self.review_list = {}       # pull request number -> its reviews, oldest first
+        self.approvals_required = 1  # main's required approving reviews; an Unreadable here is GitHub's failure
+        self.queue_passed = set()   # (branch, commit) a successful merge-queue CI run tested
+        self.pushes = {}            # (branch, commit) -> GitHub's activity entry for the push that moved the branch there
+
+    def pull_details(self, number):
+        return self.details[number]
+
+    def reviews(self, number):
+        return self.review_list.get(number, [])
+
+    def required_approvals(self, branch):
+        if isinstance(self.approvals_required, Exception):
+            raise self.approvals_required
+        return self.approvals_required
+
+    def queue_run_passed(self, branch, sha):
+        return (branch, sha) in self.queue_passed
+
+    def branch_push(self, branch, sha):
+        return self.pushes.get((branch, sha))
 
     def recordings(self, head, since):
         return self.recorded.get(head, [])
@@ -114,6 +139,9 @@ class FakeGitHub:
         default), and the records that did not verify, as problems in self.release_problems."""
         return getattr(self, "released", {}), getattr(self, "release_problems", [])
 
+    def unjudged(self):
+        return []
+
     def pull_request(self, number):
         return self.pulls[number]
 
@@ -133,7 +161,7 @@ class FakeGitHub:
         """A UAT decision Denice.ai posted on the Feature under the reviewer's account."""
         text = f"/denice demonstration {decision} sha256:{digest}" + (f": {reason}" if reason else "")
         self.nodes[feature]["comments"]["nodes"].append({
-            "databaseId": 900 + len(self.nodes[feature]["comments"]["nodes"]), "author": {"login": author or DEVELOPER},
+            "databaseId": 900 + len(self.nodes[feature]["comments"]["nodes"]), "author": {"login": author or DEVELOPER, "databaseId": ACCOUNT_IDS.get(author or DEVELOPER, 0)},
             "body": text, "createdAt": f"2026-12-25T1{len(self.nodes[feature]['comments']['nodes']) % 10}:00:00Z",
             "lastEditedAt": "2026-12-25T23:00:00Z" if edited else None})
 
@@ -679,6 +707,209 @@ class PullRequestCommand(unittest.TestCase):
         self.assertIn('needs an "Impact:" line', out)
 
 
+# An urgent fix into main: a pull request naming a Bug, which completes it.
+URGENT_BODY = """Start the Windows ARM64 installer again
+
+Work:
+- #450 completes
+
+Impact: The Windows ARM64 installer starts and installs Denice.
+Verification: The release-proof job runs the installer on win-arm64; it exits 0.
+"""
+
+
+def urgent_bug(approve=True):
+    raw = node(450, "Bug", BUG, work_approval="Approved")
+    return approved(raw) if approve else raw
+
+
+def urgent_fix(body_=URGENT_BODY, nodes=None, setup=None):
+    """validate.py arrival --kind urgent-fix on pull request #490 merged into main as the merge queue merges it: from a branch made
+    on main's tip, its head approved by the developer, work-check passed on that head, a merge-queue CI run of main
+    passed on the merge, and GitHub recording the push of the merge from main's previous tip. `setup(github, history,
+    head, sha)` changes any of that first. Returns (exit code, output)."""
+    github = FakeGitHub(*(nodes if nodes is not None else (urgent_bug(),)))
+    with History() as history:
+        before = history.tip("main")
+        head = history.head(before, "the fix")
+        sha = history.merge("main", head, merged(490, body_, base="main"))
+        github.commits = history.commits
+        github.details[490] = {"number": 490, "merged": True, "merge_commit_sha": sha, "body": body_, "created_at": OPENED,
+                               "base": {"ref": "main"}, "head": {"sha": head, "repo": {"full_name": "denice-aios/denice"}}}
+        github.review_list[490] = [{"user": {"login": DEVELOPER}, "state": "APPROVED", "commit_id": head}]
+        github.queue_passed.add(("main", sha))
+        github.pushes[("main", sha)] = {"activity_type": "merge_queue_merge", "before": before, "after": sha}
+        if setup:
+            setup(github, history, head, sha)
+        enforcement, read_file = rules(enforcement=None)
+        with history.published(), enforcement, read_file:
+            return run(github, "arrival", "--branch", "main", "--sha", sha, "--kind", "urgent-fix")
+
+
+class UrgentFix(unittest.TestCase):
+    """The emergency's eligibility (validate.py arrival --kind urgent-fix): positive evidence of every point, failing closed. Before
+    enforcement starts (no eng/work/enforcement.json, as here) the work check only reports, so its green result is never
+    taken as evidence: the rules are applied here, and any problem refuses."""
+
+    def refused(self, why, expected, **case):
+        code, out = urgent_fix(**case)
+        self.assertNotEqual(code, 0, f"{why}: {out}")
+        self.assertIn("not shown to be urgent-fix" if code == 1 else "", out, why)
+        self.assertIn(expected, out, why)
+
+    def test_an_approved_queue_tested_fix_naming_a_valid_bug_is_eligible(self):
+        code, out = urgent_fix()
+        self.assertEqual(code, 0, out)
+        self.assertIn("shown to be urgent-fix", out)
+
+    def test_a_green_report_only_work_check_is_no_evidence(self):
+        # work-check passed on the head (report only), but the Work: line names a requirement #450 does not have.
+        self.refused("a problem the report-only work check let through", "which is not one of #450's requirements",
+                     body_=URGENT_BODY.replace("- #450 completes", "- #450 completes  tabs-r1"))
+
+    def test_a_missing_work_check_refuses(self):
+        self.refused("no work-check on the head", "no work-check succeeded on its head",
+                     setup=lambda github, history, head, sha: github.unchecked.add(head))
+
+    def test_a_pull_request_without_a_work_block_refuses(self):
+        self.refused("no Work: block", 'has no "Work:" block', body_="Start the installer again.\n")
+
+    def test_a_work_block_naming_only_a_task_refuses(self):
+        feature, task = feature_and_task()
+        task_pr_comments(task, "2026-12-22T08:00:00Z")
+        self.refused("only a Task", "A fix straight into main must name a Bug or a Feature in its Work: block.",
+                     body_=URGENT_BODY.replace("- #450 completes", "- #411 completes"), nodes=(feature, task))
+
+    def test_a_bug_that_does_not_exist_or_does_not_validate_refuses(self):
+        self.refused("a Bug that does not exist", "names an issue that does not exist",
+                     body_=URGENT_BODY.replace("#450", "#4500"))
+        self.refused("an unapproved Bug", "#450: the public text has no approval.", nodes=(urgent_bug(approve=False),))
+
+    def test_approvals_on_another_head_refuse(self):
+        def elsewhere(github, history, head, sha):
+            github.review_list[490] = [{"user": {"login": DEVELOPER}, "state": "APPROVED", "commit_id": "f" * 40}]
+        self.refused("approved on another head", "0 approving review(s) on its head", setup=elsewhere)
+
+    def test_a_later_request_for_changes_withdraws_an_approval(self):
+        def withdrawn(github, history, head, sha):
+            github.review_list[490].append({"user": {"login": DEVELOPER}, "state": "CHANGES_REQUESTED", "commit_id": head})
+        self.refused("approval withdrawn", "0 approving review(s) on its head", setup=withdrawn)
+
+    def test_main_s_required_approvals_count(self):
+        def two(github, history, head, sha):
+            github.approvals_required = 2
+        self.refused("one approval of two", "1 approving review(s) on its head", setup=two)
+
+    def test_unreadable_rules_refuse(self):
+        def unreadable(github, history, head, sha):
+            github.approvals_required = validate.Unreadable("could not read main's rules from GitHub: HTTP 403")
+        code, out = urgent_fix(setup=unreadable)
+        self.assertEqual(code, 2, out)
+        self.assertIn("could not read main's rules", out)
+
+    def test_no_merge_queue_run_refuses(self):
+        self.refused("no queue run", "no successful merge-queue CI run of main tested",
+                     setup=lambda github, history, head, sha: github.queue_passed.clear())
+
+    def test_main_s_history_must_be_the_recorded_push_from_the_previous_tip(self):
+        def forced(github, history, head, sha):
+            github.pushes[("main", sha)]["activity_type"] = "force_push"
+        self.refused("a force push", "was force-pushed to main", setup=forced)
+        def unrecorded(github, history, head, sha):
+            github.pushes.clear()
+        self.refused("no recorded push", "GitHub records no push of", setup=unrecorded)
+        def moved(github, history, head, sha):
+            github.pushes[("main", sha)]["before"] = "e" * 40
+        self.refused("another previous tip", "the merge's first parent", setup=moved)
+        def behind(github, history, head, sha):
+            history.git("checkout", "-q", "main")
+            history.commit("a later push to main")
+        self.refused("not main's tip", "is not main's tip", setup=behind)
+
+    def test_the_merge_must_be_the_pull_request_s_own(self):
+        def other_merge(github, history, head, sha):
+            github.details[490]["merge_commit_sha"] = "d" * 40
+        self.refused("another merge commit", "is not this repository's change merged into main", setup=other_merge)
+        def fork(github, history, head, sha):
+            github.details[490]["head"]["repo"]["full_name"] = "someone/denice"
+        self.refused("a fork's head", "is not this repository's change merged into main", setup=fork)
+
+    def test_a_promotion_is_no_urgent_fix(self):
+        def promotion(github, history, head, sha):
+            # The head was made on dev: the merge brings a promotion.
+            history.git("update-ref", "refs/heads/dev", head)
+        self.refused("a promotion", "a promotion or back-merge, not an urgent fix", setup=promotion)
+
+
+def arrival(kind, branch, make):
+    """validate.py arrival for a merge into `branch` made by make(history) -> (pull request head, the branch's tip
+    before), merged as pull request #491 as the queue merges, with GitHub recording its push. Returns (code, output)."""
+    github = FakeGitHub()
+    with History() as history:
+        head, before = make(history)
+        sha = history.merge(branch, head, merged(491, "", base=branch))
+        github.commits = history.commits
+        github.details[491] = {"number": 491, "merged": True, "merge_commit_sha": sha, "body": "", "created_at": OPENED,
+                               "base": {"ref": branch}, "head": {"sha": head, "repo": {"full_name": "denice-aios/denice"}}}
+        github.pushes[(branch, sha)] = {"activity_type": "merge_queue_merge", "before": before, "after": sha}
+        # The rules are the trusted checkout's own (this tree's eng/work), as the release-number job reads them, never the
+        # pushed commit's.
+        with history.published(), patch.object(validate, "read_file",
+                                               side_effect=lambda name, base: (HERE / name).read_text(encoding="utf-8")):
+            return run(github, "arrival", "--branch", branch, "--sha", sha, "--kind", kind)
+
+
+def promoted_dev(history):
+    """dev's tip, made on dev, and main's tip: the head and base of a promotion into main."""
+    history.git("checkout", "-q", "dev")
+    return history.commit("a change promoted to dev"), history.tip("main")
+
+
+def back_merge(history):
+    """A back-merge of main into dev (main's tip first merged by a change made on main, then dev's tip with it), as
+    eng/backmerge.sh makes it: the head and base of its pull request into dev."""
+    fix = history.head(history.tip("main"), "the fix")
+    history.merge("main", fix, merged(490, URGENT_BODY, base="main"))
+    dev = history.tip("dev")
+    tree = history.git("merge-tree", "--write-tree", dev, history.tip("main")).splitlines()[0]
+    return history.git("commit-tree", tree, "-p", dev, "-p", history.tip("main"), "-m", "Back-merge main into dev"), dev
+
+
+class Arrivals(unittest.TestCase):
+    """validate.py arrival for the pushes the release-number workflow takes no number for: a promotion and a
+    back-merge are shown as such from GitHub's evidence and git, never because an urgent fix's check refused them."""
+
+    def test_a_promotion_merged_by_the_queue_is_shown(self):
+        code, out = arrival("promotion", "main", promoted_dev)
+        self.assertEqual(code, 0, out)
+        self.assertIn("shown to be promotion", out)
+
+    def test_a_promotion_looking_push_that_github_does_not_show_is_refused(self):
+        def moved_before(history):
+            head, _ = promoted_dev(history)
+            return head, "e" * 40
+        code, out = arrival("promotion", "main", moved_before)
+        self.assertEqual(code, 1, out)
+        self.assertIn("the merge's first parent", out)
+        code, out = arrival("promotion", "main", lambda history: (history.head(history.tip("main"), "not dev's"),
+                                                                     history.tip("main")))
+        self.assertEqual(code, 1, out)
+        self.assertIn("is not dev's, promoted to main", out)
+
+    def test_a_back_merge_merged_by_the_queue_is_shown(self):
+        code, out = arrival("sync", "dev", back_merge)
+        self.assertEqual(code, 0, out)
+        self.assertIn("shown to be sync", out)
+        code, out = arrival("sync", "dev", lambda history: (history.head(history.tip("dev"), "a change"), history.tip("dev")))
+        self.assertEqual(code, 1, out)
+        self.assertIn("no back-merge into dev", out)
+
+    def test_an_urgent_fix_goes_only_into_main(self):
+        code, out = arrival("urgent-fix", "dev", lambda history: (history.head(history.tip("dev"), "a fix"), history.tip("dev")))
+        self.assertEqual(code, 1, out)
+        self.assertIn("an urgent fix merges straight into main, not dev", out)
+
+
 def merged(number, body_, merged_at="2026-12-23T09:00:00Z", head="x", base="working"):
     return validate.pull(number, body_, "2026-12-22T09:00:00Z", merged_at, head, base, f"head-{number}")
 
@@ -1029,6 +1260,17 @@ class TestMonikers(unittest.TestCase):
         self.assertEqual(found, ({}, ["release-record.json of release nightly-1 does not verify (its tag 'nightly-1' has "
                                       "no release tag form of fast, dev, main, so no branch can have signed it), so the "
                                       "requirement names it delivered are not trusted."]))
+
+    def test_only_denice_s_reader_verifies_release_records(self):
+        """Denice's reader still reads and verifies its release records and refuses one whose signature does not
+        verify; another repository's reader reads no release and never reaches the signature check."""
+        (found, _), _, signed = self.released(self.RECORDS, refuse=("b" * 40,))
+        self.assertEqual([commit for commit, _ in signed], ["a" * 40, "b" * 40])
+        self.assertEqual(found[0], {410: ["tabs-r1", "tabs-r3"]})
+        self.assertTrue(found[1][0].startswith("release-record.json of release 0.2.100-internal does not verify"), found)
+        with patch.object(validate.subprocess, "run", side_effect=AssertionError("no release is read")), \
+                patch.object(validate, "verify_release_record", side_effect=AssertionError("no signature is checked")):
+            self.assertEqual(validate.Reader(*EXAMPLE).released_requirements(), ({}, []))
 
     def test_a_record_that_does_not_verify_or_has_no_bundle_is_a_problem_and_reserves_nothing(self):
         (found, _), _, _ = self.released(self.RECORDS, refuse=("b" * 40,))
@@ -2147,8 +2389,31 @@ class LinkedChecks(unittest.TestCase):
                               uat=False)[0]
 
     def test_the_record_names_each_feature_the_change_finishes_with_its_approved_requirements(self):
-        self.assertEqual(self.finishing(FakeGitHub(*feature_and_task())),
+        entries = self.finishing(FakeGitHub(*feature_and_task()))
+        self.assertEqual([{key: value for key, value in entry.items() if key != "accepted"} for entry in entries],
                          [{"feature": 410, "pr": 482, "requirements": ["tabs-r1", "tabs-r3"], "exempt": []}])
+
+    def test_a_passing_uat_records_exactly_the_takes_it_accepted_with_the_comment_that_approved_each(self):
+        # Bug #316: what the gate accepted is kept as it was judged, so completion and promotion never re-read live
+        # artifacts, the reviewer's access now, or the pull request's body.
+        github = FakeGitHub(*feature_and_task())
+        accepted = self.finishing(github)[0]["accepted"]
+        self.assertEqual(accepted["head"], github.pulls[482]["headRefOid"])
+        self.assertEqual(sorted(accepted["takes"]), ["linux", "macos", "windows"])
+        self.assertEqual(accepted["takes"]["windows"],
+                         {"recording_sha256": "b" * 64, "run_id": 51200000001, "run_attempt": 1,
+                          "decision": {"by": DEVELOPER, "by_id": 5_100_001, "comment": 903,
+                                       "at": "2026-12-25T13:00:00Z"}})
+
+    def test_a_uat_that_does_not_pass_records_no_acceptance(self):
+        def pending(github, history, head):
+            github.record(head, os_name="linux", digest="c" * 64, run=51200000009)   # a later Linux take, not approved
+        github = FakeGitHub(*feature_and_task())
+        with tempfile.TemporaryDirectory() as folder:
+            record = Path(folder) / "work.json"
+            pr(github, GOOD_BODY, setup=pending, record=record)
+            entries = json.loads(record.read_text(encoding="utf-8"))["finishing"]
+        self.assertIsNone(entries[0]["accepted"])
 
     def test_the_requirements_are_the_approved_text_s_never_an_unapproved_edit(self):
         feature, task = feature_and_task()
@@ -2477,6 +2742,174 @@ class GitHubReads(unittest.TestCase):
                                           ("write", "write", False), ("triage", "read", False), ("read", "read", False)):
             with self.subTest(role=role), self.answer({}, {}, {}, {"permission": permission, "role_name": role}):
                 self.assertEqual(validate.GitHub().may_decide("reviewer"), allowed)
+
+
+# A neutral example of another repository read with these rules (validate.py selected_records).
+EXAMPLE = ("example-org", "example-site")
+
+
+class ExampleGitHub(FakeGitHub):
+    """The example repository's records, each issue naming it as its repository, its releases left unread as Reader
+    leaves them."""
+    owner, name = EXAMPLE
+    released_requirements = validate.Reader.released_requirements
+    unjudged = validate.Reader.unjudged
+
+    def issue(self, number):
+        return validate.issue_from_graphql(self.nodes[number], EXAMPLE)
+
+    def all_issues(self):
+        return [validate.issue_from_graphql(n, EXAMPLE) for n in self.nodes.values()]
+
+
+class RepositorySelection(unittest.TestCase):
+    """Another repository is read only when named with its checkout, only by all-open, without --base and through a
+    reader that cannot write; git reads its checkout, and its decision references must name it."""
+
+    def setUp(self):
+        self.folders = []
+
+    def tearDown(self):
+        for folder in self.folders:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def checkout(self, origin=None, git=True):
+        """A new folder, as a git checkout with `origin` as its origin remote when given."""
+        folder = Path(tempfile.mkdtemp()).resolve()
+        self.folders.append(folder)
+        if git:
+            subprocess.run(["git", "-C", str(folder), "init", "-q"], check=True, capture_output=True)
+        if origin:
+            subprocess.run(["git", "-C", str(folder), "remote", "add", "origin", origin], check=True, capture_output=True)
+        return folder
+
+    def select(self, named, root, command="all-open", base=None):
+        return validate.selected_records(named, None if root is None else str(root), command, base)
+
+    @contextlib.contextmanager
+    def inside(self, folder):
+        before = os.getcwd()
+        os.chdir(folder)
+        try:
+            yield
+        finally:
+            os.chdir(before)
+
+    def test_without_a_repository_only_the_rules_own_checkout_is_read_and_only_from_inside_it(self):
+        rules = self.checkout()
+        with patch.object(validate.workitem, "ROOT", rules):
+            with self.inside(rules):
+                github, folder = self.select(None, None)
+                self.assertIs(type(github), validate.GitHub)
+                self.assertEqual(((github.owner, github.name), folder), (validate.REPOSITORY, None))
+            with self.inside(self.checkout()):
+                with self.assertRaisesRegex(validate.Unreadable, "runs outside the checkout holding these rules"):
+                    self.select(None, None)
+        pinned = self.checkout(git=False)
+        with patch.object(validate.workitem, "ROOT", pinned), self.inside(pinned):
+            with self.assertRaisesRegex(validate.Unreadable, "--repository <owner>/<name> --checkout <dir>"):
+                self.select(None, None)
+
+    def test_the_repository_and_its_checkout_are_named_together(self):
+        folder = self.checkout("https://github.com/example-org/example-site.git")
+        for named, root in (("example-org/example-site", None), (None, folder)):
+            with self.subTest(named=named, root=root):
+                with self.assertRaisesRegex(validate.Unreadable, "give both"):
+                    self.select(named, root)
+        for named in ("example-site", "example-org/example-site/extra", "/example-site", "example org/site"):
+            with self.subTest(named=named):
+                with self.assertRaisesRegex(validate.Unreadable, "is not <owner>/<name>"):
+                    self.select(named, folder)
+
+    def test_another_repository_is_read_only_by_all_open_without_base_through_a_reader_that_cannot_write(self):
+        folder = self.checkout("https://github.com/example-org/example-site.git")
+        github, root = self.select("example-org/example-site", folder)
+        self.assertIs(type(github), validate.Reader)
+        self.assertFalse(hasattr(github, "post_comment"))
+        self.assertFalse(hasattr(github, "draft_release"))
+        self.assertEqual(((github.owner, github.name), root), (EXAMPLE, folder))
+        for command in ("issue", "request", "task-request", "pr", "range", "pulls", "complete"):
+            with self.subTest(command):
+                with self.assertRaisesRegex(validate.Unreadable, "only all-open, without --base"):
+                    self.select("example-org/example-site", folder, command)
+        with self.assertRaisesRegex(validate.Unreadable, "only all-open, without --base"):
+            self.select("example-org/example-site", folder, base="origin/main")
+        with self.assertRaisesRegex(ValueError, "is read with Reader"):
+            validate.GitHub(*EXAMPLE)
+
+    def test_the_checkout_must_be_the_top_of_a_checkout_whose_origin_names_the_repository(self):
+        for origin in ("https://github.com/example-org/example-site", "https://github.com/Example-Org/Example-Site.git",
+                       "git@github.com:example-org/example-site.git", "ssh://git@github.com/example-org/example-site.git"):
+            with self.subTest(origin):
+                self.assertIs(type(self.select("example-org/example-site", self.checkout(origin))[0]), validate.Reader)
+        other = self.checkout("https://github.com/example-org/another-site.git")
+        nested = self.checkout("https://github.com/example-org/example-site.git") / "nested"
+        nested.mkdir()
+        for root, why in ((other, "is of https://github.com/example-org/another-site.git, not example-org/example-site"),
+                          (nested, "is not the top of a git checkout"),
+                          (self.checkout(), "could not read the origin"),
+                          (self.checkout(git=False) / "missing", "is not a folder"),
+                          (self.checkout("https://example.com/example-org/example-site.git"), "not example-org")):
+            with self.subTest(why):
+                with self.assertRaisesRegex(validate.Unreadable, why):
+                    self.select("example-org/example-site", root)
+
+    def test_git_reads_the_selected_checkout(self):
+        folder = self.checkout("https://github.com/example-org/example-site.git")
+        self.assertEqual(validate.checkout_root(), validate.workitem.ROOT)
+        with patch.object(validate, "checkout", folder):
+            self.assertEqual(validate.git("remote", "get-url", "origin", what="read the origin").strip(),
+                             "https://github.com/example-org/example-site.git")
+
+    def test_main_refuses_another_repository_before_reading_anything(self):
+        folder = self.checkout("https://github.com/example-org/example-site.git")
+        only_all_open = ("example-org/example-site is not denice-aios/denice: only all-open, without --base, runs for "
+                         "another repository, and it only reports\n")
+        with patch.object(validate, "checkout", None), patch.object(validate, "Reader", side_effect=AssertionError), \
+                patch.object(validate, "GitHub", side_effect=AssertionError):
+            for argv, refusal in ((["--repository", "example-org/example-site", "--checkout", str(folder), "complete",
+                                    "--base-sha", "a", "--head-sha", "b", "--base", "a", "--branch", "working", "--run",
+                                    "1", "--attempt", "1", "--post"], only_all_open),
+                                  (["--repository", "example-org/example-site", "--checkout", str(folder), "all-open",
+                                    "--base", "origin/main"], only_all_open),
+                                  (["--repository", "example-org/example-site", "all-open"],
+                                   "--repository and --checkout name the repository to read together: give both\n")):
+                with self.subTest(argv[4] if len(argv) > 4 else argv[-1]):
+                    out = io.StringIO()
+                    self.assertEqual(validate.main(argv, out=out), 2)
+                    # Refused with its reason alone: no reader or writer was made, so no command ran and nothing
+                    # was read or written.
+                    self.assertEqual(out.getvalue(), refusal)
+
+    def test_all_open_reads_the_selected_repository_and_its_decision_references(self):
+        """A resolution recorded with a reference counts only when the reference names the repository the issue is in:
+        one naming Denice's repository for the example's issue leaves the challenge standing."""
+        folder = self.checkout("https://github.com/example-org/example-site.git")
+        raw = approved(node(31, "Feature", TABS))
+        challenge = {"databaseId": 3, "author": {"login": DEVELOPER}, "lastEditedAt": None,
+                     "body": "/denice challenge tabs-r3: two tabs could be one tab reopened twice",
+                     "createdAt": "2026-12-21T09:00:00Z"}
+        raw["comments"]["nodes"].append(challenge)
+        before = validate.issue_from_graphql(raw, EXAMPLE)
+        recorded = workitem.reference("/denice resolve tabs-r3", before, test_workitem.PEOPLE)
+        self.assertIn("\nref example-org/example-site#31 revision sha256:", recorded)
+        for text, challenged in ((recorded, False),
+                                 (recorded.replace("example-org/example-site#31", "denice-aios/denice#31"), True)):
+            with self.subTest(challenged=challenged):
+                listed = dict(raw, comments={**raw["comments"], "nodes": raw["comments"]["nodes"] + [
+                    {"databaseId": 4, "author": {"login": DEVELOPER}, "body": text, "createdAt": "2026-12-21T10:00:00Z",
+                     "lastEditedAt": None}]})
+                github = ExampleGitHub(listed)
+                out = io.StringIO()
+                with patch.object(validate, "checkout", None), \
+                        patch.object(validate, "Reader", side_effect=lambda owner, name: github) as reader:
+                    validate.main(["--repository", "example-org/example-site", "--checkout", str(folder), "all-open"],
+                                  out=out)
+                    self.assertEqual(validate.checkout, folder)
+                reader.assert_called_once_with(*EXAMPLE)
+                self.assertEqual("#31: the check for tabs-r3 is challenged" in out.getvalue(), challenged, out.getvalue())
+                self.assertIn("NOTE example-org/example-site: release delivery is not judged here; requirement names are "
+                              "checked against its issues only.", out.getvalue())
 
 
 if __name__ == "__main__":

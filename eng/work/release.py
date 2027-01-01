@@ -5,7 +5,7 @@ cosign, and checked against the push that publishes it.
 
   release.py record --branch <fast|dev|main> --tag <tag> --version <asset version> --commit <sha> --run <id>
                     --attempt <n> --dist <folder> --coverage <folder> --evidence <folder> --plan <folder>
-                    --diagnostics <folder> [--out <file>]
+                    --diagnostics <folder> --kept <new folder> [--out <file>]
       write release-record.json (default <dist>/release-record.json) for the push, listing by hash every file the
       release publishes, and copy each coverage record it names into the dist folder so the release publishes them
       beside it
@@ -18,12 +18,23 @@ cosign, and checked against the push that publishes it.
   release.py files <record>
       print each file the record lists (listed_files), one per line: the files the release step publishes beside the
       record and its bundle
+  release.py resume --published <folder> --assets <file> --dist <folder> --tag <tag> --tagged <sha> --commit <sha>
+                    --run <id>
+      a retry of a release this run already created (#319): print each file its published, signed
+      record lists that the release still lacks, for upload from dist, after checking that the record names this tag,
+      push commit and run, that the tag is on that commit, that every published file is one the record lists with its
+      sha256, and that each missing file in dist has the record's sha256; anything else is refused and nothing is
+      printed. --published holds the release's record and bundle as published, --assets the release's assets as GitHub
+      lists them ([{name, digest}]).
 
 --coverage holds the downloaded coverage-json-<rid> artifacts and --evidence the evidence artifacts (the targets' test
 results, the evidence-rust-<rid> artifacts and the one that carries the build's test-ledger.json), one folder per
 artifact; each attempt uploads a target's evidence as <name>-<attempt>, and the record reads the newest up to its own.
 --diagnostics holds the downloaded diagnostics-<os> artifacts, one folder each, whose recordings the release job copies
 into the dist folder: a restored one's origin.json is read there (build_log).
+--kept is a new folder the record downloads each delivered Feature's completion into: the draft
+holder its Development record's run and attempt name (KEPT_HOLDER), whose signed accepted record and the recordings it
+kept are the only UAT recordings the release publishes (kept_completions, kept_recordings).
 The previous release in the channel is the nearest earlier tag of the same channel that the commit holds.
 Exit 0 when nothing is wrong, 1 when the release breaks a rule, 2 when GitHub, git or a file cannot be read.
 """
@@ -70,6 +81,7 @@ class Findings:
     """What the record or the check found: problems stop the release, notes explain."""
     problems: list = field(default_factory=list)
     notes: list = field(default_factory=list)
+    pending: list = field(default_factory=list)  # preserve only: work no verified gate covers yet, so nothing is kept
 
 
 # A file's SHA-256, read in pieces: eng/check-recording.py's, which checks a recording the same way.
@@ -857,74 +869,142 @@ def standalone_problems(sidecar, video, expected, commit, source, built):
     return None
 
 
-def finishing_pull(feature, entries, brought):
-    """The pull request that finished the Feature, whose recordings work-check judged UAT by (validate.check_uat runs
-    on the merge into working that finishes it): the last one, in merge order, of the range's pull requests that are
-    not moves and complete the Feature or one of its Tasks. None when the range brings none."""
-    tasks = {child.number for child in feature.children}
-    completing = {pr for pr, entry in entries if entry.role == "completes" and (entry.issue == feature.number or entry.issue in tasks)}
-    found = [pull for pull in brought.pulls if pull["number"] in completing and not pull.get("move")]
-    return found[-1] if found else None
+def read_accepted(folder, identity, cosign, findings):
+    """one completion's kept acceptance, as the release reads it back from the
+    permanent working release artifacts (folder: that completion's ACCEPTED_RECORD, its cosign bundle and the files it
+    kept). The record must carry completion's signature with `identity` (cosign keyless as ci.yml on working or main),
+    and every file it lists (listed_files: the kept recordings, their sidecars and any exception file) must be in the
+    folder with its recorded SHA-256. The document, or None with each problem: a
+    file removed or altered there stops the release and is named, and restoring its exact bytes lets it go on."""
+    record, bundle = Path(folder) / ACCEPTED_RECORD, Path(folder) / f"{ACCEPTED_RECORD}.cosign.bundle"
+    if not record.is_file() or not bundle.is_file():
+        findings.problems.append(f"{folder} holds no signed {ACCEPTED_RECORD}; the release cannot read what completion kept.")
+        return None
+    code, _ = validate.cosign_verify(cosign, str(record), str(bundle), identity)
+    if code != 0:
+        findings.problems.append(f"cosign verify-blob refused {record} with its bundle (exit {code}); what completion kept "
+                                 "is not trusted.")
+        return None
+    document = read_json(record)
+    wrong = []
+    for name, digest in listed_files(document):
+        path = Path(folder) / name
+        if digest is None or not path.is_file() or file_sha256(path) != digest:
+            wrong.append(f"{name} ({'missing' if not path.is_file() else 'sha256 ' + file_sha256(path)}; kept sha256 {digest})")
+    if wrong:
+        findings.problems += [f"A file completion kept in {folder} is missing or changed: {item}. Restore its exact bytes; "
+                              "the release never takes another file in its place." for item in wrong]
+        return None
+    return document
 
 
-def uat_recordings(github, delivered, entries, brought, dist, findings):
-    """The approved UAT recording of each Feature the release delivers, on every system it supports, still on GitHub,
-    exactly the approved file, and published from the artifact that holds it (revision 118: "Feature UAT requires the
-    exact approved hash for every required OS and must never be replaced by a fresh take"; "Fail the release if required
-    evidence is absent. Verify the published file against the recorded hash."; "The release job takes recordings only by
-    their sidecar and lists each with its source build in the release record"). Each system's take is the one
-    work-check judged UAT by: the current recording of the pull request that finished the Feature
-    (validate.current_recordings), passed and approved on the Feature issue (workitem.uat_problems; any problem there
-    fails the release). Its artifact is found by the run and attempt its sidecar names and its video checked by SHA-256
-    (verify_take); the video and its sidecar go into the dist folder as UAT_ASSET. A Feature whose demonstration is an
-    approved exception has no recording, but its agreed evidence is checked again ("The approved exception (approval
-    comment) is separate from the report; a missing report fails step 8"): the file the finishing pull request's
-    Evidence: line names must still be on GitHub in CI's run of that change with the named sha256 (validate.check_uat:
-    evidence_file and workitem.uat_problems), or the release fails. Never another take in place of a missing one. Each
-    entry is the record's
-    recording entry {os, asset, sha256, features, source {run, attempt, head}}, features the delivered Features the take
-    is approved for (one entry for a take approved for several)."""
+def kept_recordings(delivered, kept, dist, findings):
+    """the approved UAT recording of each Feature the release delivers, taken from
+    what completion kept for it (`kept`: {Feature number: (read_accepted document, its folder)}), never from today's
+    decisions, reviewers' access or current recordings, so every promotion publishes the same takes. Each kept video and
+    its sidecar are copied into `dist` under their kept names, and their entries are the record's recording entries
+    {os, asset, sha256, features, source, sidecar}, one per file however many Features it was approved for. An approved
+    exception publishes no recording: its kept file was checked by read_accepted. A delivered Feature with nothing kept
+    stops the release."""
     found = {}
     for item in delivered:
         if item["type"] != "Feature":
             continue
         n = item["issue"]
-        feature = github.issue(n)
-        block = workitem.read_block(feature)
-        pull = finishing_pull(feature, entries, brought)
-        if pull is None:
-            findings.problems.append(f"#{n}: the release finds no pull request in its range that finished Feature #{n}, so "
-                                     "it cannot find the recordings approved for it. Never release a Feature without its "
-                                     "approved UAT recordings.")
+        document, folder = kept.get(n, (None, None))
+        entry = next((e for e in (document or {}).get("features") or [] if e.get("feature") == n), None)
+        if entry is None:
+            findings.problems.append(f"#{n}: completion kept no accepted UAT for Feature #{n}. Never release a Feature "
+                                     "without its approved UAT recordings.")
             continue
-        if (block.get("demonstration") or {}).get("kind") == "exception":
-            problems = validate.check_uat(github, feature, block, pull["head_sha"], pull["number"],
-                                          pullrequest.read_work_block(pull["body"]).evidence)
-            findings.problems += [f"The release cannot verify Feature #{n}'s approved exception: {problem}"
-                                  for problem in problems]
-            if not problems:
-                findings.notes.append(f"#{n}: its UAT is an approved exception, whose agreed evidence still matches; the "
-                                      "release publishes no recording for it.")
+        if entry.get("exception") is not None:
+            findings.notes.append(f"#{n}: its UAT is an approved exception, whose kept file still matches; the release "
+                                  "publishes no recording for it.")
             continue
-        current = validate.current_recordings(github, feature, pull["head_sha"], pull["number"],
-                                              (block.get("demonstration") or {}).get("script"))
-        decisions, _ = workitem.demonstration_decisions(feature, github.may_decide)
-        problems = workitem.uat_problems(feature, block, current, decisions, f"pull request #{pull['number']}'s runs")
-        if problems:
-            findings.problems += [f"The release cannot verify Feature #{n}'s approved UAT recordings: {problem}"
-                                  for problem in problems]
+        recordings = {r["asset"]: r for r in document.get("recordings") or []}
+        for os_name, take in sorted((entry.get("accepted") or {}).items()):
+            recording = recordings.get(take.get("kept_as"))
+            if recording is None or recording.get("sha256") != take.get("recording_sha256") or recording.get("os") != os_name:
+                findings.problems.append(f"#{n}: completion's record lists no kept {os_name} recording "
+                                         f"sha256:{take.get('recording_sha256')} as {take.get('kept_as')}.")
+                continue
+            name, sidecar = recording["asset"], (recording.get(SIDECAR_FIELD) or {}).get("asset")
+            if name not in found:
+                for kept_name in (name, sidecar):
+                    target = Path(dist) / str(kept_name)
+                    if target.exists():
+                        findings.problems.append(f"{kept_name} is already the name of another file in {dist}; the release "
+                                                 f"cannot publish Feature #{n}'s kept {os_name} take under it.")
+                        break
+                    target.write_bytes((Path(folder) / str(kept_name)).read_bytes())
+                else:
+                    found[name] = {"os": os_name, "asset": name, "sha256": recording["sha256"], "features": [],
+                                   "source": recording["source"],
+                                   SIDECAR_FIELD: asset(dist, sidecar, findings, f"the sidecar of recording {name}")}
+            if name in found:
+                found[name]["features"] = sorted({*found[name]["features"], n})
+    return sorted(found.values(), key=lambda entry: (entry["os"], entry["asset"]))
+
+
+# the unpublished draft release that holds what one completion kept, named for work-complete's run
+# and attempt in the holder style of release-list and ci-mirror. It is never published; eng/list-releases.sh leaves it
+# out by this name as well as for being a draft, so no release list or update channel ever names it.
+KEPT_HOLDER = "ci-accepted-{run}-{attempt}"
+
+
+def accepted_identity(commit):
+    """The cosign identity arguments completion's ACCEPTED_RECORD is checked with: ci.yml on a completing branch
+    (validate.COMPLETING_BRANCHES, working or main) at the push commit its Development record names, in the form of
+    validate.release_identity."""
+    return validate.release_identity(commit, f"({'|'.join(validate.COMPLETING_BRANCHES)})")
+
+
+def kept_completions(github, delivered, commit, kept, findings):
+    """{Feature number: (read_accepted document, its folder)}, as kept_recordings takes it, for each
+    Feature the release delivers. A Feature's completion is the one its Development record names: CI's push run that this
+    release holds (trusted_in), whose work-complete job kept the accepted takes before it posted that record. That run
+    and attempt's draft holder (KEPT_HOLDER) is downloaded once into `kept` (GitHub.draft_release) and read back
+    (kept_completion). A Feature with no such record, or with two, has no completion to read. Each problem stops the
+    release; nothing here touches the Feature's completion, which stays as it is."""
+    found, read = {}, {}
+    for item in delivered:
+        if item["type"] != "Feature":
             continue
-        for system in block.get("systems") or []:
-            take = current[workitem.RECORDING_OS[system]]
-            digest = take["recording_sha256"]
-            if digest not in found:
-                verified = verify_take(github, take, n, system, findings)
-                if verified is None:
-                    continue
-                found[digest] = publish_take(take, *verified, dist, findings)
-            if found[digest] is not None:
-                found[digest]["features"] = sorted({*found[digest]["features"], n})
-    return sorted((entry for entry in found.values() if entry is not None), key=lambda entry: (entry["os"], entry["asset"]))
+        n = item["issue"]
+        developed = {(earned.run, earned.attempt, earned.commit)
+                     for earned in workitem.records(github.issue(n), trusted_in(github, commit)) if earned.kind == "development"}
+        if len(developed) != 1:
+            findings.problems.append(f"#{n}: this release holds {len(developed)} Development records of Feature #{n}, not "
+                                     "one, so it cannot tell which completion kept its approved UAT recordings.")
+            continue
+        run, attempt, made = developed.pop()
+        holder = KEPT_HOLDER.format(run=run, attempt=attempt)
+        if holder not in read:
+            read[holder] = kept_completion(github, holder, Path(kept) / holder, {"commit": made, "run": run, "attempt": attempt},
+                                           findings)
+        if read[holder] is not None:
+            found[n] = (read[holder], Path(kept) / holder)
+    return found
+
+
+def kept_completion(github, holder, folder, build, findings):
+    """The ACCEPTED_RECORD that the completion `build` {commit, run, attempt} kept in its draft holder, downloaded into
+    `folder` and read back by read_accepted: signed by ci.yml on working or main at that commit (accepted_identity), every
+    file it lists there with its kept SHA-256, and naming exactly that build. None, with the problem naming the holder or
+    the file."""
+    why = github.draft_release(holder, folder)
+    if why:
+        findings.problems.append(f"The release cannot read what run {build['run']} attempt {build['attempt']} kept: {why}.")
+        return None
+    document = read_accepted(folder, accepted_identity(build["commit"]), "cosign", findings)
+    if document is None:
+        return None
+    if not isinstance(document, dict) or document.get("build") != build:
+        findings.problems.append(f"{holder}'s {ACCEPTED_RECORD} names the build "
+                                 f"{document.get('build') if isinstance(document, dict) else None!r}, not {build!r}, the "
+                                 "completion its Development record names.")
+        return None
+    return document
 
 
 def publish_take(take, video, sidecar_bytes, sidecar, dist, findings):
@@ -1088,7 +1168,7 @@ def record(args, github, out):
         findings.problems.append(f"The version {args.version} is not the tag {tag} with build metadata.")
     tree = validate.git("rev-parse", f"{commit}^{{tree}}", what=f"read {commit}'s tree").strip()
     provenance = Provenance(github, {"run": args.run, "attempt": args.attempt, "sha": commit}, findings)
-    delivered, history, entries, brought = [], [], [], validate.Brought()
+    delivered, history = [], []
     previous = previous_release(branch, tag, commit, findings)
     if previous is not None:
         print(f"Previous {CHANNELS[branch]} release: {previous[0]} ({previous[1][:12]}).", file=out)
@@ -1118,7 +1198,8 @@ def record(args, github, out):
         "rust_coverage": coverage_entries(args.evidence, newest(found.rust), "rust-coverage-{rid}.json", provenance,
                                           args.dist, findings),
         "recordings": build_log(args.dist, args.diagnostics, plan, provenance, commit, findings)
-                      + uat_recordings(github, delivered, entries, brought, args.dist, findings),
+                      + kept_recordings(delivered, kept_completions(github, delivered, commit, args.kept, findings),
+                                        args.dist, findings),
         "evidence": asset(args.dist, "evidence.zip", findings, "the evidence zip"),
         "install": asset(args.dist, INSTALL, findings, "the macOS and Linux install script"),
         "test_certificates": certificate_entries(args.dist, findings),
@@ -1145,6 +1226,382 @@ def listed_files(value):
     elif isinstance(value, list):
         for item in value:
             yield from listed_files(item)
+
+
+ACCEPTED_RECORD = "accepted-record.json"
+
+
+HEX40, HEX64 = re.compile(r"[0-9a-f]{40}"), re.compile(r"[0-9a-f]{64}")
+
+
+def positive(value):
+    """Whether a JSON value is a positive whole number: never a bool, zero, a negative or a string."""
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def accepted_problems(entry):
+    """Why a gate's finishing entry cannot be kept, or nothing: a Feature number and a pull request,
+    and an `accepted` that names the head the gate judged and either the agreed exception file or, for exactly the
+    systems the gate required (`systems`), one take each with its recording's 64-hex SHA-256, its run and attempt, and the
+    decision that approved it (the reviewer's login, the comment id and its time)."""
+    feature = entry.get("feature") if isinstance(entry, dict) else None
+    where = f"Feature #{feature}'s accepted UAT"
+    if not positive(feature) or not positive(entry.get("pr")):
+        return [f"A finishing entry names no Feature and pull request: {entry!r}."]
+    accepted = entry.get("accepted")
+    if not isinstance(accepted, dict):
+        return [f"Feature #{feature}'s gate recorded no accepted UAT; completion keeps nothing for it."]
+    if not isinstance(accepted.get("head"), str) or not HEX40.fullmatch(accepted["head"]):
+        return [f"{where} names no head commit."]
+    if "exception" in accepted:
+        exception = accepted["exception"]
+        fields = ("artifact", "path", "sha256", "run_id", "run_attempt")
+        if set(accepted) != {"head", "exception"}:
+            return [f"{where} names both an exception and takes; an accepted UAT is one or the other."]
+        if (not isinstance(exception, dict) or set(exception) != set(fields)
+                or not HEX64.fullmatch(str(exception.get("sha256")))
+                or not positive(exception.get("run_id")) or not positive(exception.get("run_attempt"))
+                or not all(isinstance(exception.get(name), str) and exception[name] for name in ("artifact", "path"))):
+            return [f"{where} names its exception file incompletely: {exception!r}."]
+        return []
+    systems, takes = accepted.get("systems"), accepted.get("takes")
+    if set(accepted) != {"head", "systems", "takes"} or not isinstance(systems, list) or not systems \
+            or not isinstance(takes, dict):
+        return [f"{where} names no systems or no takes."]
+    known = set(workitem.RECORDING_OS.values())
+    problems = []
+    if len(set(map(str, systems))) != len(systems) or set(takes) != set(systems) or not set(systems) <= known:
+        problems.append(f"{where} has takes for {sorted(takes)}, but its gate required {sorted(map(str, systems))}.")
+    for os_name, take in sorted(takes.items()):
+        decision = take.get("decision") if isinstance(take, dict) else None
+        if (not isinstance(take, dict) or not HEX64.fullmatch(str(take.get("recording_sha256")))
+                or not positive(take.get("run_id")) or not positive(take.get("run_attempt"))):
+            problems.append(f"{where} names its {os_name} take incompletely: {take!r}.")
+        elif (not isinstance(decision, dict) or set(decision) != {"by", "by_id", "comment", "at"}
+              or not isinstance(decision.get("by"), str) or not decision["by"] or not positive(decision.get("by_id"))
+              or not positive(decision.get("comment")) or not isinstance(decision.get("at"), str) or not decision["at"]):
+            problems.append(f"{where} names no approving decision for its {os_name} take.")
+    return problems
+
+
+def keep_exception(github, entry, dist, findings):
+    """The approved exception's agreed evidence file, read again from the run and attempt the gate named (evidence_bytes,
+    the gate's own check: CI's run of the judged head, the live artifact of that attempt), kept in `dist` as
+    exception-<feature>-<sha256[:12]>-<file name> when its bytes still have the agreed SHA-256, and listed as that file
+    with its hash; or None, with the problem, when it cannot be kept. None for a Feature whose UAT has takes."""
+    exception = entry["accepted"].get("exception")
+    if exception is None:
+        return None
+    named = pullrequest.Evidence(exception["run_id"], exception["run_attempt"], exception["artifact"], exception["path"],
+                                 exception["sha256"])
+    found, why = github.evidence_bytes(named, entry["accepted"]["head"])
+    if found is None:
+        findings.problems.append(f"Feature #{entry['feature']}'s approved exception file {named.path} cannot be kept: {why}.")
+        return None
+    digest = hashlib.sha256(found).hexdigest()
+    if digest != named.sha256:
+        findings.problems.append(f"Feature #{entry['feature']}'s approved exception file {named.path} now has sha256:{digest}, "
+                                 f"not the agreed sha256:{named.sha256}; it is not kept.")
+        return None
+    name = f"exception-{entry['feature']}-{digest[:12]}-{Path(named.path).name}"
+    Path(dist, name).write_bytes(found)
+    return dict(exception, file=name)
+
+
+GATE_JOB = "work-check"  # ci.yml's job that writes the work record (validate.py write_record)
+
+
+def gate_record(github, run, attempt):
+    """The work record the gate run's passing work-check job wrote, as GitHub holds it, or (None, why). The job is read
+    from GitHub's jobs of that attempt: exactly one work-check job, successful, and the attempt it actually ran in (a rerun
+    of failed jobs only lists the earlier attempt's passing job; any other rerun runs it again). The record is then
+    work.json in that attempt's own work-check-<n> artifact, which must still be live: an earlier attempt's record that
+    survives never stands in for a newer gate that ran, and an unknown job attempt is refused."""
+    jobs = [job for listed in github.pages(f"actions/runs/{run}/attempts/{attempt}/jobs", f"the jobs of run {run}", "jobs")
+            for job in listed if job.get("name") == GATE_JOB]
+    if len(jobs) != 1:
+        return None, f"attempt {attempt} of run {run} lists {len(jobs)} {GATE_JOB} jobs, so which gate ran is unknown"
+    ran = jobs[0].get("run_attempt")
+    if jobs[0].get("conclusion") != "success" or not positive(ran) or ran > attempt:
+        return None, (f"the {GATE_JOB} job of run {run} attempt {attempt} did not pass in a known attempt "
+                      f"(conclusion {jobs[0].get('conclusion')!r}, attempt {ran!r})")
+    name = f"{GATE_JOB}-{ran}"
+    listed = github.rest(f"actions/runs/{run}/artifacts?name={name}&per_page=100", f"the artifacts of run {run}")
+    live = [artifact for artifact in listed.get("artifacts", []) if artifact.get("name") == name and not artifact.get("expired")]
+    if len(live) != 1:
+        return None, f"run {run} has {len(live)} live artifacts named {name}, the record of the gate that ran in attempt {ran}"
+    found = github.artifact_bytes(live[0]["id"], "work.json")
+    if found is None:
+        return None, f"artifact {name} of run {run} holds no work.json"
+    try:
+        return json.loads(found), None
+    except ValueError as error:
+        return None, f"work.json in artifact {name} of run {run} is not JSON: {error}"
+
+
+def systems_problem(github, entry):
+    """Why a Feature's accepted takes are not for exactly the systems its approved text names, or None (an approved
+    exception has no takes). The approved text is the issue's denice-work block, as the gate read it (workitem.read_block)."""
+    accepted = entry["accepted"]
+    if "exception" in accepted:
+        return None
+    try:
+        block = workitem.read_block(github.issue(entry["feature"]))
+    except (validate.Unreadable, workitem.WorkError) as error:
+        return f"Feature #{entry['feature']}'s approved systems cannot be read: {error}"
+    required = sorted(workitem.RECORDING_OS.get(system, system) for system in block.get("systems") or [])
+    if required != sorted(accepted["takes"]):
+        return (f"Feature #{entry['feature']}'s accepted takes are for {sorted(accepted['takes'])}, but its approved text "
+                f"names {required}.")
+    return None
+
+
+def take_run_problem(github, entry, os_name, take):
+    """Why a take's run is not CI's run of the head the gate judged, or None: the attempt the take names must be
+    .github/workflows/ci.yml, and must have built accepted.head. Fixed facts of the run, read once."""
+    try:
+        attempt = github.rest(f"actions/runs/{take['run_id']}/attempts/{take['run_attempt']}",
+                              f"run {take['run_id']} attempt {take['run_attempt']}")
+    except validate.Unreadable as error:
+        return str(error)
+    if str(attempt.get("path", "")).split("@")[0] != validate.CI_WORKFLOW or attempt.get("head_sha") != entry["accepted"]["head"]:
+        return (f"Feature #{entry['feature']}'s accepted {os_name} take names run {take['run_id']} attempt "
+                f"{take['run_attempt']}, which is not CI's run of the head the gate judged "
+                f"({entry['accepted']['head'][:12]}).")
+    return None
+
+
+def decision_problem(github, entry, os_name, take):
+    """Why a take's approving decision is not the comment it names, or None: that comment, read again, must be on the
+    Feature's issue, by account by_id, posted at `at`, never edited, approving exactly that recording. Its author's
+    access now is never asked."""
+    decision, where = take["decision"], f"Feature #{entry['feature']}'s accepted {os_name} take"
+    try:
+        comment = github.rest(f"issues/comments/{decision['comment']}", f"comment {decision['comment']}")
+    except validate.Unreadable as error:
+        return f"{where} names decision comment {decision['comment']}, which cannot be read: {error}"
+    match = workitem.DECISION.match(str(comment.get("body", "")).strip())
+    facts = {"issue": str(comment.get("issue_url", "")).rsplit("/", 1)[-1], "by_id": (comment.get("user") or {}).get("id"),
+             "at": comment.get("created_at"), "edited": comment.get("updated_at") != comment.get("created_at"),
+             "decision": match and match.group(1), "digest": match and match.group(2)}
+    wanted = {"issue": str(entry["feature"]), "by_id": decision["by_id"], "at": decision["at"], "edited": False,
+              "decision": "approved", "digest": take["recording_sha256"]}
+    wrong = [name for name in wanted if facts[name] != wanted[name]]
+    return f"{where} names decision comment {decision['comment']}, which differs in {', '.join(wrong)}." if wrong else None
+
+
+def gate_problems(github, run, attempt, head, work):
+    """Why the work record cannot be the gate that judged `head`, or nothing: the record passed and
+    was enforced, and run `run` attempt `attempt` is CI's merge-queue run of this repository that tested exactly `head`
+    and succeeded. Fixed facts of the run, read once."""
+    if not isinstance(work, dict):
+        return ["The gate's work.json is not a work record."]
+    problems = []
+    if work.get("problems") != [] or work.get("enforced") is not True:
+        problems.append(f"The gate's work.json is not a passing, enforced gate: problems {work.get('problems')!r}, enforced "
+                        f"{work.get('enforced')!r}.")
+    try:
+        found = github.rest(f"actions/runs/{run}/attempts/{attempt}", f"run {run} attempt {attempt}")
+    except validate.Unreadable as error:
+        return problems + [str(error)]
+    expected = {"event": "merge_group", "path": validate.CI_WORKFLOW, "head_sha": head, "conclusion": "success",
+                "repository": "/".join(validate.REPOSITORY)}
+    facts = {"event": found.get("event"), "path": str(found.get("path", "")).split("@")[0],
+             "head_sha": found.get("head_sha"), "conclusion": found.get("conclusion"),
+             "repository": (found.get("repository") or {}).get("full_name")}
+    problems += [f"run {run} attempt {attempt} has {name} {facts[name]!r}, not {wanted!r}: it is not the merge-queue gate "
+                 f"that passed {head[:12]}." for name, wanted in expected.items() if facts[name] != wanted]
+    return problems
+
+
+def group_gate(github, commit):
+    """The work record of the merge-queue gate that passed `commit`, a pull request's integration commit, or (None, why):
+    exactly one CI merge_group run of that commit, its newest attempt passing (gate_problems), and the record its
+    work-check job wrote (gate_record). Anything else leaves the commit's group unverified."""
+    listed = github.rest(f"actions/workflows/{Path(validate.CI_WORKFLOW).name}/runs?event=merge_group&head_sha="
+                         f"{commit}&per_page=100", f"the merge-queue runs of {commit}")
+    runs = [run for run in listed.get("workflow_runs", []) if run.get("head_sha") == commit]
+    if len(runs) != 1:
+        return None, f"GitHub lists {len(runs)} merge-queue CI runs of {commit[:12]}"
+    run, attempt = runs[0].get("id"), runs[0].get("run_attempt")
+    if not positive(run) or not positive(attempt):
+        return None, f"the merge-queue run of {commit[:12]} names no run and attempt"
+    work, why = gate_record(github, run, attempt)
+    if work is None:
+        return None, why
+    problems = gate_problems(github, run, attempt, commit, work)
+    return (None, " ".join(problems)) if problems else (work, None)
+
+
+def completed_plan(args, github, out):
+    """(the Features this push completes, the pull requests it brought), from the completion job's own plan:
+    validate.completion_records over the pull requests completion reads (from the last completed push with
+    --since-last-complete, as work-complete reads), Features finished through their Tasks included. Records an earlier
+    attempt of this push's run already posted still count as this push's (`again`), so a retry keeps the same Features."""
+    people = workitem.read_people(validate.read_rule_file("people.yaml", args.base, out))
+    pulls = validate.completion_pulls(github, args.branch, args.run, args.commit, args.base_sha, args.since_last_complete, out)
+    plan = validate.completion_records(github, pulls, args.commit, args.run, args.attempt, people, again=args.run)
+    return sorted(number for number, _ in plan if github.issue(number).type == "Feature"), pulls
+
+
+def gated_entries(github, pulls, findings):
+    """Each finishing entry of the gate that passed each brought pull request's own integration commit. An entry for
+    another pull request is a problem; a pull request carried by a move, or whose gate is not verified, is noted: only a
+    completed Feature that no verified gate accepted leaves the push pending."""
+    entries = []
+    for pr in pulls:
+        if pr["carried"]:
+            findings.notes.append(f"#{pr['number']} was carried by a move; its gate is on another branch's history.")
+            continue
+        work, why = group_gate(github, pr["commit"])
+        if work is None:
+            findings.notes.append(f"#{pr['number']} (integration commit {pr['commit'][:12]}) has no verified gate: {why}")
+            continue
+        listed = work.get("finishing")
+        if not isinstance(listed, list):
+            findings.problems.append(f"The gate of #{pr['number']} names no finishing list.")
+            continue
+        for entry in listed:
+            if not isinstance(entry, dict) or entry.get("pr") != pr["number"]:
+                findings.problems.append(f"The gate of #{pr['number']} at {pr['commit'][:12]} lists a finishing entry for "
+                                         f"pull request {entry.get('pr') if isinstance(entry, dict) else entry!r}, not "
+                                         f"#{pr['number']}.")
+            else:
+                entries.append(entry)
+    return entries
+
+
+def preserve(args, github, out):
+    """what completion keeps of what the merge gate accepted. The Features are the
+    completion plan's (completed_plan); each is kept only from the gate that passed the integration commit of the pull
+    request that brought it (gated_entries), and a Feature no verified gate accepted leaves the push pending (exit 3),
+    with nothing written. Every finishing entry is checked first (accepted_problems)
+    and nothing is fetched or written while any fails. Then each accepted take's exact bytes are fetched from its run
+    (verify_take, unchanged: its sha256 and attempt must be the accepted ones) and written into `--dist` under the
+    published take names (publish_take, unchanged). Only when every take was kept is ACCEPTED_RECORD written, listing
+    them by hash with the decision that approved each, for the build `--commit/--run/--attempt`; a partial result is
+    never written, so nothing partial can be signed. ci.yml's work-complete job then signs it and keeps the folder in its
+    unpublished draft holder (KEPT_HOLDER) before any completion record is posted."""
+    findings = Findings()
+    completed, pulls = completed_plan(args, github, out)
+    if not completed:
+        print(f"this push completed no Feature; there is nothing to keep, and no {ACCEPTED_RECORD} is written", file=out)
+        return findings
+    entries = gated_entries(github, pulls, findings)
+    if findings.problems:
+        return findings
+    numbers = [entry.get("feature") for entry in entries]
+    if len(set(numbers)) != len(numbers):
+        findings.problems.append(f"The gates name a Feature twice: {numbers}.")
+    for entry in entries:
+        findings.problems += accepted_problems(entry)
+    if findings.problems:
+        return findings
+    finishing = sorted(set(numbers))
+    if extra := sorted(set(finishing) - set(completed)):
+        findings.problems.append(f"The gates finish Features {extra}, which this push does not complete (it completes "
+                                 f"{completed}).")
+        return findings
+    findings.pending += [f"Feature #{number} is completed by this push, but no verified gate accepted it."
+                         for number in completed if number not in finishing]
+    if findings.pending:
+        return findings
+    findings.problems += [problem for entry in entries if (problem := systems_problem(github, entry))]
+    if findings.problems:
+        return findings
+    # Files are shared by their bytes only: each Feature's acceptance on each system is verified on its own and kept with
+    # its own decision. A file name (system and hash) is published once, and only for one source run and attempt.
+    files, features = {}, []
+    for entry in entries:
+        accepted, kept = entry["accepted"], {}
+        for os_name, taken in sorted((accepted.get("takes") or {}).items()):
+            take = {"artifact_os": os_name, "recording_sha256": taken["recording_sha256"], "run_id": taken["run_id"],
+                    "run_attempt": taken["run_attempt"]}
+            refused = take_run_problem(github, entry, os_name, taken) or decision_problem(github, entry, os_name, taken)
+            if refused:
+                findings.problems.append(refused)
+                continue
+            verified = verify_take(github, take, entry["feature"], os_name, findings)
+            if verified is None:
+                continue
+            key = (os_name, take["recording_sha256"])
+            if key not in files:
+                files[key] = publish_take(take, *verified, args.dist, findings)
+            published = files[key]
+            if published is None:
+                continue
+            if (published["source"]["run"], published["source"]["attempt"]) != (take["run_id"], take["run_attempt"]):
+                findings.problems.append(f"Feature #{entry['feature']}'s accepted {os_name} take sha256:{take['recording_sha256']} "
+                                         f"names run {take['run_id']} attempt {take['run_attempt']}, but the same file is "
+                                         f"already kept from run {published['source']['run']} attempt "
+                                         f"{published['source']['attempt']}.")
+                continue
+            published["features"] = sorted({*published["features"], entry["feature"]})
+            kept[os_name] = {"kept_as": published["asset"], "recording_sha256": take["recording_sha256"], "run_id": take["run_id"],
+                             "run_attempt": take["run_attempt"], "decision": taken["decision"]}
+        features.append({"feature": entry["feature"], "pr": entry["pr"], "gate": {"head": accepted["head"]},
+                         "exception": keep_exception(github, entry, args.dist, findings), "accepted": kept})
+    if findings.problems:
+        return findings
+    write_accepted(args.dist, {"commit": args.commit, "run": args.run, "attempt": args.attempt}, features, files.values())
+    print(f"wrote {ACCEPTED_RECORD}: {len(files)} recordings for {len(features)} features", file=out)
+    return findings
+
+
+def write_accepted(dist, build, features, recordings):
+    """Writes ACCEPTED_RECORD into `dist`: the completion `build` {commit, run, attempt}, each Feature's kept acceptance
+    and every kept recording entry, once, by system and name (preserve)."""
+    document = {"schema": 1, "build": build, "features": features,
+                "recordings": sorted(recordings, key=lambda entry: (entry["os"], entry["asset"]))}
+    Path(dist, ACCEPTED_RECORD).write_text(json.dumps(document, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def resume(args):
+    """(findings, the files to upload): see the module's resume command. The published record decides; this attempt's
+    own record never replaces it, and no published file is ever replaced."""
+    findings = Findings()
+    published = Path(args.published)
+    assets = {asset.get("name"): asset.get("digest") for asset in read_json(args.assets)}
+    for name in (RECORD, BUNDLE):
+        if name not in assets or not (published / name).is_file():
+            findings.problems.append(f"release {args.tag} has no published {name} to resume from")
+        elif assets[name] != f"sha256:{file_sha256(published / name)}":
+            findings.problems.append(f"the downloaded {name} is not the one release {args.tag} publishes")
+    if findings.problems:
+        return findings, []
+    document = read_json(published / RECORD)
+    build = document.get("build") if isinstance(document.get("build"), dict) else {}
+    if document.get("tag") != args.tag:
+        findings.problems.append(f"the published record names tag {document.get('tag')}, not {args.tag}")
+    if build.get("commit") != args.commit or args.tagged != args.commit:
+        findings.problems.append(f"release {args.tag} is of commit {build.get('commit')} (tag on {args.tagged}), not this "
+                                 f"push's {args.commit}")
+    if build.get("run") != args.run:
+        findings.problems.append(f"release {args.tag} was published by run {build.get('run')}, not this run {args.run}: "
+                                 "only the run that created a release resumes it")
+    listed = {}
+    for name, digest in listed_files(document):
+        if listed.setdefault(name, digest) != digest:
+            findings.problems.append(f"the published record lists {name} twice with different hashes")
+    for name, digest in sorted(assets.items()):
+        if name in (RECORD, BUNDLE):
+            continue
+        if name not in listed:
+            findings.problems.append(f"release {args.tag} publishes {name}, which its record does not list")
+        elif digest != f"sha256:{listed[name]}":
+            findings.problems.append(f"the published {name} is not the file its record lists")
+    missing = []
+    for name, digest in sorted(listed.items()):
+        if name in assets:
+            continue
+        path = Path(args.dist) / name
+        if not path.is_file():
+            findings.problems.append(f"{name}, listed by the published record and not yet published, is not in dist")
+        elif file_sha256(path) != digest:
+            findings.problems.append(f"{name} in dist is not the file the published record lists: it is never published")
+        else:
+            missing.append(name)
+    return findings, [] if findings.problems else missing
 
 
 def verify(args, identity, out):
@@ -1202,6 +1659,9 @@ def main(argv=None, github=None, out=sys.stdout):
     write.add_argument("--diagnostics", required=True,
                        help="the diagnostics-<os> artifacts, one folder each, whose recordings the release job copied into "
                             "--dist")
+    write.add_argument("--kept", required=True,
+                       help="a new folder the release downloads each delivered Feature's completion holder into, one "
+                            "folder per holder")
     write.add_argument("--out")
     check = commands.add_parser("verify", help="check a signed release record against the publishing push")
     check.add_argument("--record", required=True)
@@ -1210,9 +1670,23 @@ def main(argv=None, github=None, out=sys.stdout):
     check.add_argument("--cosign", default="cosign")
     which = commands.add_parser("branch", help="print the one publishing branch whose release tag form the tag has")
     which.add_argument("tag")
+    keep = commands.add_parser("preserve", help="keep the gate's accepted takes and write their record")
+    keep.add_argument("--dist", required=True)
+    keep.add_argument("--base-sha", required=True, help="the push's base, as work-complete is given it")
+    keep.add_argument("--base", required=True, help="the ref the rule files are read from")
+    keep.add_argument("--branch", required=True, choices=validate.COMPLETING_BRANCHES)
+    keep.add_argument("--since-last-complete", action="store_true", help="read from the last completed push, as work-complete does")
     listing = commands.add_parser("files", help="print each file the record lists, one per line")
     listing.add_argument("record")
-    for command in (write, check):
+    retry = commands.add_parser("resume", help="print each file a release this run created still lacks, after checks")
+    retry.add_argument("--published", required=True)
+    retry.add_argument("--assets", required=True)
+    retry.add_argument("--dist", required=True)
+    retry.add_argument("--tag", required=True)
+    retry.add_argument("--tagged", required=True)
+    retry.add_argument("--commit", required=True)
+    retry.add_argument("--run", required=True, type=int)
+    for command in (write, check, keep):
         command.add_argument("--commit", required=True)
         command.add_argument("--run", required=True, type=int)
         command.add_argument("--attempt", required=True, type=int)
@@ -1226,8 +1700,17 @@ def main(argv=None, github=None, out=sys.stdout):
             for name, _digest in listed_files(read_json(args.record)):
                 print(name, file=out)
             return 0
+        if args.command == "resume":
+            findings, missing = resume(args)
+            for line in findings.problems:
+                print(f"PROBLEM {line}", file=sys.stderr)
+            for name in missing:
+                print(name, file=out)
+            return 1 if findings.problems else 0
         if args.command == "record":
             findings = record(args, github or validate.GitHub(), out)
+        elif args.command == "preserve":
+            findings = preserve(args, github or validate.GitHub(), out)
         else:
             findings = verify(args, identity, out)
     except validate.Unreadable as error:
@@ -1240,7 +1723,9 @@ def main(argv=None, github=None, out=sys.stdout):
         print(f"PROBLEM {line}", file=out)
     for line in findings.notes:
         print(f"NOTE {line}", file=out)
-    return 1 if findings.problems else 0
+    for line in findings.pending:
+        print(f"PENDING {line}", file=out)
+    return 1 if findings.problems else 3 if findings.pending else 0
 
 
 if __name__ == "__main__":

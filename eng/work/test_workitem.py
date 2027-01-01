@@ -556,6 +556,305 @@ class Approvals(unittest.TestCase):
         self.assertIn("#411: its parent Feature #410 is not approved. A Task is approved only inside an approved Feature.", found)
 
 
+# Reference cases shared with Denice.ai's reader (#315), which runs the same table: plain data, made-up issues, reviewers
+# and wording. Each gives the comments before the decision ([id, author, posted at, text]), the decision comment's exact
+# text, the text decided (the newest approval request's), the revision and reference the comments before it give, and
+# the verdict: accepted, or refused for the reasons SHARED_REASONS names.
+SHARED_PEOPLE = frozenset({"octo-reviewer", "octo-second", "Octo-Lead"})
+SHARED_REASONS = {"revision": "it was decided at revision", "reference": "it names \"", "issue": "it decides ",
+                  "form": "its reference is not the one line"}
+SHARED_REFERENCE_CASES = [
+    {
+        "case": "current revision: a resolution of the challenge it was shown",
+        "issue": 7342,
+        "comments": [
+            [101, "octo-second", "2026-12-28T09:00:00Z", "/denice approval-request public\n\n```json\n{\"requirements\":[{\"id\":\"lamp-r1\",\"text\":\"The lamp turns on.\"},{\"id\":\"lamp-r2\",\"text\":\"The lamp dims.\"}],\"summary\":\"A desk lamp.\"}\n```"],
+            [102, "octo-second", "2026-12-28T10:00:00Z", "/denice challenge lamp-r2: dimming is not checked"],
+        ],
+        "decision": [103, "octo-reviewer", "2026-12-28T11:00:00Z", "/denice resolve lamp-r2\nref denice-aios/denice#7342 revision sha256:25b7239245843223791c9b3e122dc7ca2c0cfaccc3a8904aa0169cd45da6a39f objection 102"],
+        "decided": "{\"requirements\":[{\"id\":\"lamp-r1\",\"text\":\"The lamp turns on.\"},{\"id\":\"lamp-r2\",\"text\":\"The lamp dims.\"}],\"summary\":\"A desk lamp.\"}",
+        "revision": "25b7239245843223791c9b3e122dc7ca2c0cfaccc3a8904aa0169cd45da6a39f",
+        "reference": "denice-aios/denice#7342 objection 102",
+        "verdict": "accepted",
+    },
+    {
+        "case": "current revision: an approval naming the challenge it lifts",
+        "issue": 7342,
+        "comments": [
+            [101, "octo-second", "2026-12-28T09:00:00Z", "/denice approval-request public\n\n```json\n{\"requirements\":[{\"id\":\"lamp-r1\",\"text\":\"The lamp turns on.\"},{\"id\":\"lamp-r2\",\"text\":\"The lamp dims.\"}],\"summary\":\"A desk lamp.\"}\n```"],
+            [102, "octo-second", "2026-12-28T10:00:00Z", "/denice challenge lamp-r2: dimming is not checked"],
+        ],
+        "decision": [103, "octo-reviewer", "2026-12-28T11:00:00Z", "/denice approve public sha256:5e52ba2da48e3719c4222c5bf08f285dbfb726ded0d073596326b079bdd1df3d\nref denice-aios/denice#7342 revision sha256:0161c3660be42e83c65c5a2f47a4d3f8f92bd1402006ef5cce4513be2915ac7a challenges 102"],
+        "decided": "{\"requirements\":[{\"id\":\"lamp-r1\",\"text\":\"The lamp turns on.\"},{\"id\":\"lamp-r2\",\"text\":\"The lamp dims.\"}],\"summary\":\"A desk lamp.\"}",
+        "revision": "0161c3660be42e83c65c5a2f47a4d3f8f92bd1402006ef5cce4513be2915ac7a",
+        "reference": "denice-aios/denice#7342 challenges 102",
+        "verdict": "accepted",
+    },
+    {
+        "case": "current revision: an approval after another reviewer's approval",
+        "issue": 7342,
+        "comments": [
+            [101, "octo-second", "2026-12-28T09:00:00Z", "/denice approval-request public\n\n```json\n{\"requirements\":[{\"id\":\"lamp-r1\",\"text\":\"The lamp turns on.\"},{\"id\":\"lamp-r2\",\"text\":\"The lamp dims.\"}],\"summary\":\"A desk lamp.\"}\n```"],
+            [102, "octo-second", "2026-12-28T10:00:00Z", "/denice challenge lamp-r2: dimming is not checked"],
+            [103, "Octo-Lead", "2026-12-28T11:00:00Z", "/denice approve public sha256:5e52ba2da48e3719c4222c5bf08f285dbfb726ded0d073596326b079bdd1df3d"],
+        ],
+        "decision": [104, "octo-reviewer", "2026-12-28T12:00:00Z", "/denice approve public sha256:5e52ba2da48e3719c4222c5bf08f285dbfb726ded0d073596326b079bdd1df3d\nref denice-aios/denice#7342 revision sha256:4aaa047b02fce9d715bb85097722e5499dacb528752a1e488ecd3188df075cbf challenges none"],
+        "decided": "{\"requirements\":[{\"id\":\"lamp-r1\",\"text\":\"The lamp turns on.\"},{\"id\":\"lamp-r2\",\"text\":\"The lamp dims.\"}],\"summary\":\"A desk lamp.\"}",
+        "revision": "4aaa047b02fce9d715bb85097722e5499dacb528752a1e488ecd3188df075cbf",
+        "reference": "denice-aios/denice#7342 challenges none",
+        "verdict": "accepted",
+    },
+    {
+        "case": "stale revision: a check raised and resolved while the page was open",
+        "issue": 7342,
+        "comments": [
+            [101, "octo-second", "2026-12-28T09:00:00Z", "/denice approval-request public\n\n```json\n{\"requirements\":[{\"id\":\"lamp-r1\",\"text\":\"The lamp turns on.\"},{\"id\":\"lamp-r2\",\"text\":\"The lamp dims.\"}],\"summary\":\"A desk lamp.\"}\n```"],
+            [102, "octo-second", "2026-12-28T10:00:00Z", "/denice challenge lamp-r2: dimming is not checked"],
+            [103, "octo-second", "2026-12-28T11:00:00Z", "/denice challenge lamp-r1: turning on is not checked"],
+            [104, "octo-second", "2026-12-28T12:00:00Z", "/denice resolve lamp-r1"],
+        ],
+        "decision": [105, "octo-reviewer", "2026-12-28T13:00:00Z", "/denice approve public sha256:5e52ba2da48e3719c4222c5bf08f285dbfb726ded0d073596326b079bdd1df3d\nref denice-aios/denice#7342 revision sha256:0161c3660be42e83c65c5a2f47a4d3f8f92bd1402006ef5cce4513be2915ac7a challenges 102"],
+        "decided": "{\"requirements\":[{\"id\":\"lamp-r1\",\"text\":\"The lamp turns on.\"},{\"id\":\"lamp-r2\",\"text\":\"The lamp dims.\"}],\"summary\":\"A desk lamp.\"}",
+        "revision": "310cebc1c0db9464998d57ac0dc825914ccdc40c9edbc36d07c7c620449d933a",
+        "reference": "denice-aios/denice#7342 challenges 102",
+        "verdict": "refused: revision",
+    },
+    {
+        "case": "wrong reference ID: another objection",
+        "issue": 7342,
+        "comments": [
+            [101, "octo-second", "2026-12-28T09:00:00Z", "/denice approval-request public\n\n```json\n{\"requirements\":[{\"id\":\"lamp-r1\",\"text\":\"The lamp turns on.\"},{\"id\":\"lamp-r2\",\"text\":\"The lamp dims.\"}],\"summary\":\"A desk lamp.\"}\n```"],
+            [102, "octo-second", "2026-12-28T10:00:00Z", "/denice challenge lamp-r2: dimming is not checked"],
+        ],
+        "decision": [103, "octo-reviewer", "2026-12-28T11:00:00Z", "/denice resolve lamp-r2\nref denice-aios/denice#7342 revision sha256:25b7239245843223791c9b3e122dc7ca2c0cfaccc3a8904aa0169cd45da6a39f objection 109"],
+        "decided": "{\"requirements\":[{\"id\":\"lamp-r1\",\"text\":\"The lamp turns on.\"},{\"id\":\"lamp-r2\",\"text\":\"The lamp dims.\"}],\"summary\":\"A desk lamp.\"}",
+        "revision": "25b7239245843223791c9b3e122dc7ca2c0cfaccc3a8904aa0169cd45da6a39f",
+        "reference": "denice-aios/denice#7342 objection 102",
+        "verdict": "refused: reference",
+    },
+    {
+        "case": "wrong reference ID: another issue",
+        "issue": 7342,
+        "comments": [
+            [101, "octo-second", "2026-12-28T09:00:00Z", "/denice approval-request public\n\n```json\n{\"requirements\":[{\"id\":\"lamp-r1\",\"text\":\"The lamp turns on.\"},{\"id\":\"lamp-r2\",\"text\":\"The lamp dims.\"}],\"summary\":\"A desk lamp.\"}\n```"],
+            [102, "octo-second", "2026-12-28T10:00:00Z", "/denice challenge lamp-r2: dimming is not checked"],
+        ],
+        "decision": [103, "octo-reviewer", "2026-12-28T11:00:00Z", "/denice resolve lamp-r2\nref denice-aios/denice#7343 revision sha256:25b7239245843223791c9b3e122dc7ca2c0cfaccc3a8904aa0169cd45da6a39f objection 102"],
+        "decided": "{\"requirements\":[{\"id\":\"lamp-r1\",\"text\":\"The lamp turns on.\"},{\"id\":\"lamp-r2\",\"text\":\"The lamp dims.\"}],\"summary\":\"A desk lamp.\"}",
+        "revision": "25b7239245843223791c9b3e122dc7ca2c0cfaccc3a8904aa0169cd45da6a39f",
+        "reference": "denice-aios/denice#7342 objection 102",
+        "verdict": "refused: issue",
+    },
+    {
+        "case": "racing objection change: the challenge was replaced before the save",
+        "issue": 7342,
+        "comments": [
+            [101, "octo-second", "2026-12-28T09:00:00Z", "/denice approval-request public\n\n```json\n{\"requirements\":[{\"id\":\"lamp-r1\",\"text\":\"The lamp turns on.\"},{\"id\":\"lamp-r2\",\"text\":\"The lamp dims.\"}],\"summary\":\"A desk lamp.\"}\n```"],
+            [102, "octo-second", "2026-12-28T10:00:00Z", "/denice challenge lamp-r2: dimming is not checked"],
+            [103, "octo-second", "2026-12-28T11:00:00Z", "/denice challenge lamp-r2: the dim level drifts"],
+        ],
+        "decision": [104, "octo-reviewer", "2026-12-28T12:00:00Z", "/denice resolve lamp-r2\nref denice-aios/denice#7342 revision sha256:25b7239245843223791c9b3e122dc7ca2c0cfaccc3a8904aa0169cd45da6a39f objection 102"],
+        "decided": "{\"requirements\":[{\"id\":\"lamp-r1\",\"text\":\"The lamp turns on.\"},{\"id\":\"lamp-r2\",\"text\":\"The lamp dims.\"}],\"summary\":\"A desk lamp.\"}",
+        "revision": "f530500de74718aac404969a5592822a762882fc77a782e71b217c677d0d3822",
+        "reference": "denice-aios/denice#7342 objection 103",
+        "verdict": "refused: revision, reference",
+    },
+    {
+        "case": "bytes: CRLF between the two lines reads as one line break",
+        "issue": 7342,
+        "comments": [
+            [101, "octo-second", "2026-12-28T09:00:00Z", "/denice approval-request public\n\n```json\n{\"requirements\":[{\"id\":\"lamp-r1\",\"text\":\"The lamp turns on.\"},{\"id\":\"lamp-r2\",\"text\":\"The lamp dims.\"}],\"summary\":\"A desk lamp.\"}\n```"],
+            [102, "octo-second", "2026-12-28T10:00:00Z", "/denice challenge lamp-r2: dimming is not checked"],
+        ],
+        "decision": [103, "octo-reviewer", "2026-12-28T11:00:00Z", "/denice resolve lamp-r2\r\nref denice-aios/denice#7342 revision sha256:25b7239245843223791c9b3e122dc7ca2c0cfaccc3a8904aa0169cd45da6a39f objection 102"],
+        "decided": "{\"requirements\":[{\"id\":\"lamp-r1\",\"text\":\"The lamp turns on.\"},{\"id\":\"lamp-r2\",\"text\":\"The lamp dims.\"}],\"summary\":\"A desk lamp.\"}",
+        "revision": "25b7239245843223791c9b3e122dc7ca2c0cfaccc3a8904aa0169cd45da6a39f",
+        "reference": "denice-aios/denice#7342 objection 102",
+        "verdict": "accepted",
+    },
+    {
+        "case": "bytes: a trailing line break is not the canonical two lines",
+        "issue": 7342,
+        "comments": [
+            [101, "octo-second", "2026-12-28T09:00:00Z", "/denice approval-request public\n\n```json\n{\"requirements\":[{\"id\":\"lamp-r1\",\"text\":\"The lamp turns on.\"},{\"id\":\"lamp-r2\",\"text\":\"The lamp dims.\"}],\"summary\":\"A desk lamp.\"}\n```"],
+            [102, "octo-second", "2026-12-28T10:00:00Z", "/denice challenge lamp-r2: dimming is not checked"],
+        ],
+        "decision": [103, "octo-reviewer", "2026-12-28T11:00:00Z", "/denice resolve lamp-r2\nref denice-aios/denice#7342 revision sha256:25b7239245843223791c9b3e122dc7ca2c0cfaccc3a8904aa0169cd45da6a39f objection 102\n"],
+        "decided": "{\"requirements\":[{\"id\":\"lamp-r1\",\"text\":\"The lamp turns on.\"},{\"id\":\"lamp-r2\",\"text\":\"The lamp dims.\"}],\"summary\":\"A desk lamp.\"}",
+        "revision": "25b7239245843223791c9b3e122dc7ca2c0cfaccc3a8904aa0169cd45da6a39f",
+        "reference": "denice-aios/denice#7342 objection 102",
+        "verdict": "refused: form",
+    },
+    {
+        "case": "bytes: unicode, escapes and a number kept as written in the wording",
+        "issue": 7344,
+        "comments": [
+            [201, "octo-second", "2026-12-28T09:00:00Z", "/denice approval-request public\n\n```json\n{\"requirements\":[{\"id\":\"lampe-r1\",\"text\":\"La lampe s'allume — café + <b>\\\"vite\\\"</b> 💡\",\"level\":1.50}]}\n```"],
+        ],
+        "decision": [202, "octo-reviewer", "2026-12-28T10:00:00Z", "/denice challenge lampe-r1: the bulb icon is wrong\nref denice-aios/denice#7344 revision sha256:a024ee91112d498a1da0357db530bd8e2872d4b3092662231682e3e646c16fe8"],
+        "decided": "{\"requirements\":[{\"id\":\"lampe-r1\",\"text\":\"La lampe s'allume — café + <b>\\\"vite\\\"</b> 💡\",\"level\":1.50}]}",
+        "revision": "a024ee91112d498a1da0357db530bd8e2872d4b3092662231682e3e646c16fe8",
+        "reference": "denice-aios/denice#7344",
+        "verdict": "accepted",
+    },
+]
+
+
+class ReferencedDecisions(unittest.TestCase):
+    """#315: a decision Denice.ai records with the revision its reviewer was shown and the exact objection it decides
+    (workitem.REFERENCE) counts only when the comments posted before it give that same reference, so a decision that
+    raced a change its reviewer never saw clears nothing. Made-up issue, reviewers and wording."""
+
+    PEOPLE = frozenset({"octo-reviewer", "octo-second"})
+
+    def setUp(self):
+        self.item = issue(7342, "Feature", TABS)
+        self.item.comments = []
+        self.post(5001, workitem.approval_request(self.item, workitem.read_block(self.item)), 9, "octo-second")
+
+    def post(self, cid, text, hour, author="octo-reviewer", edited=False):
+        self.item.comments.append(Comment(cid, author, text, f"2026-12-28T{hour:02d}:00:00Z", edited))
+
+    def shown(self, first):
+        """The referenced decision `first` as Denice.ai records it from a page that shows the issue as it stands now
+        (its earlier referenced decisions read as verified)."""
+        return workitem.reference(first, workitem.verified_decisions(self.item, self.PEOPLE), self.PEOPLE)
+
+    def approval(self):
+        return f"/denice approve public sha256:{current_hash(self.item)}"
+
+    def state(self):
+        return workitem.check_approval(self.item, workitem.read_block(self.item), self.PEOPLE)
+
+    def challenged(self):
+        return [problem for problem in self.state().problems if "is challenged" in problem]
+
+    @staticmethod
+    def revision(recorded):
+        return workitem.REFERENCE.fullmatch(recorded.partition("\n")[2]).group(2)
+
+    def test_a_decision_on_the_current_revision_counts(self):
+        self.post(5002, "/denice challenge tabs-r3: two tabs could be one tab reopened twice", 10, "octo-second")
+        resolve = self.shown("/denice resolve tabs-r3")
+        self.assertTrue(resolve.startswith("/denice resolve tabs-r3\nref denice-aios/denice#7342 revision sha256:"))
+        self.assertTrue(resolve.endswith(" objection 5002"))
+        self.post(5003, resolve, 11)
+        self.assertEqual(self.challenged(), [])
+        approve = self.shown(self.approval())
+        self.assertTrue(approve.endswith(" challenges none"))
+        self.post(5004, approve, 12)
+        state = self.state()
+        self.assertTrue(state.current)
+        self.assertEqual((state.problems, state.notes), ([], []))
+
+    def test_a_decision_on_an_older_revision_is_refused_naming_both_revisions(self):
+        """The page showed no check decisions; a challenge raised and resolved while it was open changes the revision,
+        though neither shows on it."""
+        seen = self.shown(self.approval())
+        self.post(5002, "/denice challenge tabs-r1: the order is not checked", 10, "octo-second")
+        self.post(5003, "/denice resolve tabs-r1", 11, "octo-second")
+        now = self.shown(self.approval())
+        self.assertNotEqual(self.revision(seen), self.revision(now))
+        self.post(5004, seen, 12)
+        state = self.state()
+        self.assertIsNone(state.approved)
+        self.assertIn(f"#7342: ignored \"{self.approval()}\" by octo-reviewer: it was decided at revision "
+                      f"sha256:{self.revision(seen)[:12]}…, but denice-aios/denice#7342 was at revision "
+                      f"sha256:{self.revision(now)[:12]}… when it was posted.", state.notes)
+        self.post(5005, now, 13)
+        self.assertTrue(self.state().current)
+
+    def test_a_racing_approval_cannot_clear_a_challenge_its_reviewer_never_saw(self):
+        self.post(5002, "/denice challenge tabs-r3: two tabs could be one tab reopened twice", 10, "octo-second")
+        seen = self.shown(self.approval())
+        self.assertTrue(seen.endswith(" challenges 5002"))
+        self.post(5003, "/denice challenge tabs-r1: the order is not checked", 11, "octo-second")
+        self.post(5004, seen, 12)
+        state = self.state()
+        self.assertIsNone(state.approved)
+        self.assertEqual(self.challenged(), [
+            "#7342: the check for tabs-r3 is challenged. The developer answers with \"/denice resolve tabs-r3\" or "
+            "approves revised text.",
+            "#7342: the check for tabs-r1 is challenged. The developer answers with \"/denice resolve tabs-r1\" or "
+            "approves revised text."])
+        # An approval made after seeing both challenges lifts them.
+        both = self.shown(self.approval())
+        self.assertTrue(both.endswith(" challenges 5002,5003"))
+        self.post(5005, both, 13)
+        self.assertEqual(self.state().problems, [])
+
+    def test_a_racing_resolution_cannot_clear_a_challenge_that_replaced_the_one_it_saw(self):
+        self.post(5002, "/denice challenge tabs-r3: two tabs could be one tab reopened twice", 10, "octo-second")
+        seen = self.shown("/denice resolve tabs-r3")
+        self.post(5003, "/denice challenge tabs-r3: a pinned tab reopens unpinned", 11, "octo-second")
+        self.post(5004, seen, 12)
+        state = self.state()
+        self.assertEqual(len(self.challenged()), 1)
+        now = self.shown("/denice resolve tabs-r3")
+        self.assertIn(f"#7342: ignored \"/denice resolve tabs-r3\" by octo-reviewer: it was decided at revision "
+                      f"sha256:{self.revision(seen)[:12]}…, but denice-aios/denice#7342 was at revision "
+                      f"sha256:{self.revision(now)[:12]}… when it was posted; it names \"objection 5002\" where "
+                      "denice-aios/denice#7342 then held \"objection 5003\".", state.notes)
+        # Without its reference the same resolution would have lifted the challenge its reviewer never saw.
+        self.item.comments[-1].body = seen.partition("\n")[0]
+        self.assertEqual(self.challenged(), [])
+
+    def test_only_a_listed_developer_s_unedited_referenced_decision_counts(self):
+        self.post(5002, "/denice challenge tabs-r3: two tabs could be one tab reopened twice", 10, "octo-second")
+        resolve = self.shown("/denice resolve tabs-r3")
+        for author, edited, note in (("passer-by", False, "its author is not listed"),
+                                     ("octo-reviewer", True, "it was edited after it was posted")):
+            with self.subTest(note=note):
+                self.item.comments = self.item.comments[:2]
+                self.post(5003, resolve, 11, author, edited)
+                self.assertEqual(len(self.challenged()), 1)
+                self.assertTrue(any(note in n for n in self.state().notes))
+
+    def test_a_reference_line_is_never_read_as_part_of_a_challenge_s_reason(self):
+        """A challenge counts by its first line only when its reference verifies; otherwise it holds nothing, where
+        without a reference line the whole text after the name is its reason."""
+        challenge = self.shown("/denice challenge tabs-r3: two tabs could be one tab reopened twice")
+        self.assertTrue(challenge.endswith(self.revision(challenge)))
+        self.post(5002, challenge, 10)
+        self.assertEqual(len(self.challenged()), 1)
+        self.item.comments[-1].body = "/denice challenge tabs-r3: two tabs\n  ref the earlier review"
+        self.assertEqual(self.challenged(), [])
+        self.item.comments[-1].body = "/denice challenge tabs-r3: two tabs\nreferring to the earlier review"
+        self.assertEqual(len(self.challenged()), 1)
+
+    def test_the_shared_reference_cases(self):
+        for case in SHARED_REFERENCE_CASES:
+            with self.subTest(case["case"]):
+                before = [Comment(cid, author, text, at) for cid, author, at, text in case["comments"]]
+                cid, author, at, text = case["decision"]
+                item = issue(case["issue"], "Feature", TABS, comments=before + [Comment(cid, author, text, at)])
+                self.assertTrue(any(f"```json\n{case['decided']}\n```" in comment.body for comment in before))
+                first = workitem.LINE_BREAK.sub("\n", text).partition("\n")[0]
+                wanted = workitem.reference(first, issue(case["issue"], "Feature", TABS, comments=before), SHARED_PEOPLE)
+                target, _, detail = case["reference"].partition(" ")
+                self.assertEqual(wanted, f"{first}\nref {target} revision sha256:{case['revision']}"
+                                         + (f" {detail}" if detail else ""))
+                notes = []
+                read = workitem.verified_decisions(item, SHARED_PEOPLE, notes)
+                accepted = case["verdict"] == "accepted"
+                self.assertEqual(read.comments[-1].body, first if accepted else "")
+                reasons = [] if accepted else case["verdict"].removeprefix("refused: ").split(", ")
+                for reason, note in SHARED_REASONS.items():
+                    self.assertEqual(any(note in found for found in notes), reason in reasons, notes)
+
+    def test_a_demonstration_decision_with_a_reference_line_counts_as_nothing(self):
+        digest = "e" * 64
+        plain = f"/denice demonstration rejected sha256:{digest}: the second tab opens blank"
+        self.item.comments = [Comment(5002, "octo-reviewer", plain, "2026-12-28T10:00:00Z", author_id=58003)]
+        self.assertEqual(workitem.demonstration_decisions(self.item, lambda login: True)[0],
+                         {digest: workitem.Decision("rejected", "the second tab opens blank", "octo-reviewer", 5002,
+                                                    "2026-12-28T10:00:00Z", 58003)})
+        self.item.comments[0].body = f"{plain}\nref denice-aios/denice#7342 revision sha256:{'f' * 64}"
+        decisions, notes = workitem.demonstration_decisions(self.item, lambda login: True)
+        self.assertEqual(decisions, {})
+        self.assertTrue(any("has a reference line" in note for note in notes))
+
+
 class Completion(unittest.TestCase):
     """Section 6: completion records and locking."""
 
@@ -793,6 +1092,30 @@ class SeparateTaskPullRequest(unittest.TestCase):
         self.assertEqual(self.check(), ["#411: the approval of a separate pull request was posted after the pull request "
                                         "opened. The developer approves the justification before the pull request is "
                                         "opened; close this one and open a new pull request."])
+
+    def test_a_referenced_approval_counts_only_for_the_request_and_parent_it_names(self):
+        """#315: an approval Denice.ai records with its reference counts only naming the exact request and the Task's
+        parent as the comments before it give them. Made-up reviewer."""
+        people = frozenset({"octo-reviewer"})
+        text = pullrequest.task_pr_request(self.task, "The tab list format is needed by the session sync work first.")
+        digest = workitem.fingerprint(pullrequest.TASK_REQUEST.match(text).group(1))
+        request = Comment(6001, "octo-reviewer", text, "2026-12-21T08:00:00Z")
+        self.task.comments = [request]
+        first = f"/denice approve task-pr 6001 sha256:{digest}"
+        recorded = workitem.reference(first, self.task, people, pullrequest.task_pr_reference)
+        self.assertEqual(recorded, f"{first}\nref denice-aios/denice#411 revision sha256:{digest} parent #410")
+        for name, body, counts in (("as recorded", recorded, True),
+                                   ("another parent", recorded.replace("parent #410", "parent #433"), False),
+                                   ("another Task", recorded.replace("#411", "#412"), False)):
+            with self.subTest(name):
+                self.task.comments = [request, Comment(6002, "octo-reviewer", body, "2026-12-21T09:00:00Z")]
+                found = pullrequest.task_pr_approval(self.task, people, self.OPENED)
+                self.assertEqual(found == [], counts, found)
+        # The Task moved to another Feature after its reviewer saw the request: the recorded approval names nothing now.
+        self.task.parent = Relative(433, "Feature")
+        self.task.comments = [request, Comment(6002, "octo-reviewer", recorded, "2026-12-21T09:00:00Z")]
+        self.assertTrue(any("has no approval" in problem
+                            for problem in pullrequest.task_pr_approval(self.task, people, self.OPENED)))
 
     def test_an_approval_after_the_pull_request_opened(self):
         self.approve(approved="2026-12-22T10:00:00Z")

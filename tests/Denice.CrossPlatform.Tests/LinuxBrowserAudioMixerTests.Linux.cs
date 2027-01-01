@@ -105,6 +105,7 @@ public sealed class LinuxBrowserAudioMixerTests
 
         Assert.Equal(expected, recorded.ToArray());
         Assert.Equal(0, timeline.GapSamples);
+        Assert.Equal(0, core.Reanchors);
 
         void ExtendSilenceTo(long position) => recorded.AddRange(Enumerable.Repeat(0f, checked((int)position - recorded.Count)));
     }
@@ -127,6 +128,71 @@ public sealed class LinuxBrowserAudioMixerTests
         Assert.Equal(stopped, _device.Writes);
         Assert.True(_device.Closed);
         Assert.False(mixer.IsStarted);
+    }
+
+    [Theory]
+    [InlineData(240, null, null)]
+    [InlineData(100, null, "The ALSA default device took 100 of 240 frames; the rest of the cycle was not played.")]
+    [InlineData(0, null, "The ALSA default device took 0 of 240 frames; the rest of the cycle was not played.")]
+    [InlineData(-32, null, "The ALSA default device refused a write (-32).")]
+    [InlineData(-32, -32L, "The ALSA default device refused a write (-32).")]
+    public void TheDeviceOutput_CountsAShortZeroOrRefusedWriteAsAnOutputFailure_AndAFullWriteAsNone(long firstWrite, long? fourthWrite, string? failure)
+    {
+        // Full, short, zero and refused first writes: every frame the device did not take is a confirmed output loss for the
+        // mixer output check, recorded once for the outage; a full write records nothing, and only a full write's frames are
+        // the output's accepted frames. After full writes end an outage, a refused fourth write is the next outage's failure.
+        using TestLayer t = Begin().RecordsCallbackFailures();
+        _server.Installed = false;
+        _device.FirstWrite = firstWrite;
+        _device.FourthWrite = fourthWrite;
+        var mixer = new BrowserMixer();
+        IMixerOutput output = ServiceLookup.Get<IMixerOutput>();
+
+        mixer.Start(_clock);
+        Assert.True(SpinWait.SpinUntil(() => _device.Writes >= 5 && output.AcceptedFrames >= 3 * 240, TimeSpan.FromSeconds(10)), "the device took five writes and three whole cycles");
+        long accepted = output.AcceptedFrames;
+        long writes = _device.Writes;
+        mixer.Dispose();
+
+        MixerCore core = ServiceLookup.Get<MixerCore>();
+        int outages = (failure is null ? 0 : 1) + (fourthWrite is null ? 0 : 1);
+        Assert.Equal(0, accepted % 240);
+        Assert.True(accepted <= (writes - outages) * 240, "only whole writes are accepted frames");
+        Assert.Equal(outages, core.OutputFailures);
+        Assert.Equal(failure, core.OutputFailure);
+    }
+
+    [Fact]
+    public void TheServerOutput_AcceptsOnlyTheFramesTheServerTook_AndOffersTheFirstRefusedWriteOfEachOutage()
+    {
+        // The server takes the first cycle; then it refuses writes the mixer still rendered: no frames are accepted and the
+        // outage's first refusal is the output's one failure. A write it takes again adds its frames and ends the outage, so
+        // the next refusal is offered again.
+        using TestLayer t = Begin().RecordsCallbackFailures();
+        var mixer = new BrowserMixer();
+        mixer.Start(_clock);
+        IMixerOutput output = ServiceLookup.Get<IMixerOutput>();
+        MixerCore core = ServiceLookup.Get<MixerCore>();
+        long accepted = output.AcceptedFrames;
+        Assert.Equal(_server.Written / (2 * sizeof(float)), accepted);
+
+        _server.Refuses = true;
+        long cycles = core.Cycles;
+        _server.RequestPlayback(240);
+        _server.RequestPlayback(240);
+        Assert.True(core.Cycles > cycles, "the mixer rendered the refused writes");
+        Assert.Equal(accepted, output.AcceptedFrames);
+        Assert.Equal(1, core.OutputFailures);
+
+        _server.Refuses = false;
+        _server.RequestPlayback(240);
+        Assert.Equal(accepted + 240, output.AcceptedFrames);
+
+        _server.Refuses = true;
+        _server.RequestPlayback(240);
+        Assert.Equal(2, core.OutputFailures);
+        Assert.Equal("PulseAudio refused a playback write; the browser audio output could not be written.", core.OutputFailure);
+        mixer.Dispose();
     }
 
     [Fact]
@@ -199,6 +265,8 @@ public sealed class LinuxBrowserAudioMixerTests
     /// <summary>An output whose device cannot start.</summary>
     private sealed class FailingOutput : IMixerOutput
     {
+        public long AcceptedFrames => 0;
+
         internal bool Stopped { get; private set; }
 
         public void Open(IMixerRender render, TimeProvider clock) => throw new InvalidOperationException("no device");
@@ -260,6 +328,9 @@ public sealed class LinuxBrowserAudioMixerTests
         private long _written;
 
         internal bool Installed { get; set; } = true;
+
+        /// <summary>Gets or sets a value indicating whether the server refuses each write after its buffer was filled.</summary>
+        internal bool Refuses { get; set; }
 
         internal long Written => Interlocked.Read(ref _written);
 
@@ -330,6 +401,11 @@ public sealed class LinuxBrowserAudioMixerTests
         public int StreamWriteInterleaved(nint stream, int bytes, IPulseStreamWriter writer)
         {
             writer.Fill(new float[bytes / sizeof(float)]);
+            if (Refuses)
+            {
+                return -1;
+            }
+
             _ = Interlocked.Add(ref _written, bytes);
             return bytes;
         }
@@ -361,10 +437,16 @@ public sealed class LinuxBrowserAudioMixerTests
         private static NotSupportedException Unused() => new("The mixer output does not use this PulseAudio call.");
     }
 
-    /// <summary>An ALSA default device that opens, takes 48 kHz float stereo and accepts every write.</summary>
+    /// <summary>An ALSA default device that opens, takes 48 kHz float stereo and accepts every write but the first and fourth.</summary>
     private sealed class TestDevice : IAlsaPcm
     {
         private long _writes;
+
+        /// <summary>Gets or sets what the first write returns, frames taken or a negative error; null takes every frame.</summary>
+        internal long? FirstWrite { get; set; }
+
+        /// <summary>Gets or sets what the fourth write returns, frames taken or a negative error; null takes every frame.</summary>
+        internal long? FourthWrite { get; set; }
 
         internal int Opened { get; private set; }
 
@@ -381,11 +463,13 @@ public sealed class LinuxBrowserAudioMixerTests
 
         public int SetParams(Handle pcm, int format, int access, uint channels, uint rate, bool resample, uint latency) => 0;
 
-        public long WriteInterleaved(Handle pcm, ReadOnlySpan<float> interleaved, int channels)
-        {
-            _ = Interlocked.Increment(ref _writes);
-            return interleaved.Length / channels;
-        }
+        public long WriteInterleaved(Handle pcm, ReadOnlySpan<float> interleaved, int channels) =>
+            Interlocked.Increment(ref _writes) switch
+            {
+                1 when FirstWrite is { } first => first,
+                4 when FourthWrite is { } fourth => fourth,
+                _ => interleaved.Length / channels,
+            };
 
         public int Recover(Handle pcm, int failure) => 0;
 

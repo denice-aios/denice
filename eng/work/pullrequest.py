@@ -104,10 +104,12 @@ def task_pr_approval(task, people, opened_at):
     """The problems with a separate Task pull request's prior approval (requirement task-pr-exception): a request
     comment on the Task carrying the exact justification as JSON, and the developer's
     `/denice approve task-pr <request comment id> sha256:<hash>` posted before the pull request opened. An edited or
-    deleted request or approval does not count, and an approval for one Task never covers another. Every approval is
-    read: one valid approval is enough, so an older approval for a former parent never blocks a newer valid one. With
-    none valid, the most recent approval's problem is reported."""
+    deleted request or approval does not count, an approval for one Task never covers another, and an approval that
+    carries a reference counts only verified (workitem.verified_decisions). Every approval is read: one valid approval
+    is enough, so an older approval for a former parent never blocks a newer valid one. With none valid, the most
+    recent approval's problem is reported."""
     n = f"#{task.number}"
+    task = workitem.verified_decisions(task, people, also=task_pr_reference)
     requests = _task_requests(task)
     parent = task.parent.number if task.parent else None
     problems = []
@@ -128,6 +130,21 @@ def task_pr_approval(task, people, opened_at):
     return [f"{n} is a Task delivered in its own pull request, and {n} has no approval of a separate Task pull request "
             "from a human developer dated before the pull request opened. Close this pull request and deliver "
             f"{n} in its Feature's pull request, or obtain approval first and open a new pull request."]
+
+
+def task_pr_reference(first, task):
+    """What a referenced separate Task pull request approval (workitem.REFERENCE) names, as `task` (with only the
+    comments posted before it) gives it: (the request's hash, " parent #<n>") when `first` approves an unedited request
+    of the Task posted before it, by the request comment's exact id and hash, and that request names the Task's parent
+    now. None otherwise, and for a Task with no parent."""
+    match = TASK_APPROVE.match(first)
+    if not match or task.parent is None:
+        return None
+    request = _task_requests(task).get(int(match.group(1)))
+    if (request is None or str(int(match.group(1))) != match.group(1) or request[0] != match.group(2)
+            or request[2] != task.parent.number):
+        return None
+    return request[0], f" parent #{task.parent.number}"
 
 
 def _task_requests(task):
