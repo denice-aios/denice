@@ -44,8 +44,14 @@ public sealed class DesktopBrowserScript
     /// <summary>Gets or sets the orb slot the page reports, if it has reported one.</summary>
     internal SKRect? OrbSlot { get; set; }
 
+    /// <summary>Gets or sets the orb area the page reports with the slot, if it has reported one.</summary>
+    internal SKRect? OrbArea { get; set; }
+
     /// <summary>Gets or sets a value indicating whether the page the browser shows has loaded.</summary>
     internal bool Ready { get; set; }
+
+    /// <summary>Gets or sets what runs on each pump of the browser, after the browser's own work: the host's audio output.</summary>
+    internal Action? OnPump { get; set; }
 
     /// <summary>Gets or sets the failure the browser's start throws, if any.</summary>
     internal Exception? StartFailure { get; set; }
@@ -65,6 +71,8 @@ public sealed class DesktopBrowserScript
         {
             IsClosed = true;
         }
+
+        OnPump?.Invoke();
     }
 
     /// <summary>Records a start; the browser then stays open until a close is requested.</summary>

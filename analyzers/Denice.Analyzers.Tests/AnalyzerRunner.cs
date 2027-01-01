@@ -29,6 +29,17 @@ namespace Denice.Analyzers.Tests;
 /// </summary>
 internal static class AnalyzerRunner
 {
+    // The global usings the SDK writes for a project with ImplicitUsings enabled, as every Denice project has.
+    private const string ImplicitUsings = """
+        global using System;
+        global using System.Collections.Generic;
+        global using System.IO;
+        global using System.Linq;
+        global using System.Net.Http;
+        global using System.Threading;
+        global using System.Threading.Tasks;
+        """;
+
     /// <summary>
     /// Compiles <paramref name="source"/> against the net9.0 reference assemblies, runs
     /// <typeparamref name="TAnalyzer"/> over it, and returns exactly the diagnostics the analyzer produced. The
@@ -63,23 +74,13 @@ internal static class AnalyzerRunner
     /// <param name="expectedCompilerErrors">The compiler error identifiers this fixture is expected to produce, one
     /// entry per expected occurrence. Empty means the fixture must compile cleanly.</param>
     /// <returns>The diagnostics the analyzer reported.</returns>
-    internal static async Task<ImmutableArray<Diagnostic>> RunAsync(
+    internal static Task<ImmutableArray<Diagnostic>> RunAsync(
         DiagnosticAnalyzer analyzer,
         string source,
         string assemblyName,
         bool allowUnsafe,
-        params string[] expectedCompilerErrors)
-    {
-        ImmutableArray<MetadataReference> references = await ResolveReferencesAsync().ConfigureAwait(false);
-
-        CSharpCompilation compilation = CSharpCompilation.Create(
-            assemblyName: assemblyName,
-            syntaxTrees: new[] { CSharpSyntaxTree.ParseText(source) },
-            references: references,
-            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: allowUnsafe));
-
-        return await RunAnalyzerAsync(analyzer, compilation, expectedCompilerErrors).ConfigureAwait(false);
-    }
+        params string[] expectedCompilerErrors) =>
+        RunAtPathAsync(analyzer, source, string.Empty, assemblyName, allowUnsafe, expectedCompilerErrors);
 
     /// <summary>
     /// Compiles <paramref name="source"/> against the net9.0 reference assemblies, runs <typeparamref name="TAnalyzer"/>
@@ -109,6 +110,38 @@ internal static class AnalyzerRunner
             options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: allowUnsafe));
 
         return await RunAnalyzerAsync(new TAnalyzer(), compilation, Array.Empty<string>(), additionalFiles).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Compiles <paramref name="source"/> as a file at <paramref name="path"/>, runs the <paramref name="analyzer"/>
+    /// instance over it and returns exactly the diagnostics it produced, as
+    /// <see cref="RunAsync(DiagnosticAnalyzer, string, string, bool, string[])"/> does: for a rule that turns on the file's
+    /// name, such as one that reads the registrations written in a <c>Registration.cs</c>.
+    /// </summary>
+    /// <param name="analyzer">The analyzer instance to run.</param>
+    /// <param name="source">The C# source to analyze.</param>
+    /// <param name="path">The path the source file has.</param>
+    /// <param name="assemblyName">The assembly name to compile the source into.</param>
+    /// <param name="allowUnsafe">Whether unsafe code is allowed in the compilation.</param>
+    /// <param name="expectedCompilerErrors">The compiler error identifiers this fixture is expected to produce.</param>
+    /// <returns>The diagnostics the analyzer reported.</returns>
+    internal static async Task<ImmutableArray<Diagnostic>> RunAtPathAsync(
+        DiagnosticAnalyzer analyzer,
+        string source,
+        string path,
+        string assemblyName,
+        bool allowUnsafe,
+        params string[] expectedCompilerErrors)
+    {
+        ImmutableArray<MetadataReference> references = await ResolveReferencesAsync().ConfigureAwait(false);
+
+        CSharpCompilation compilation = CSharpCompilation.Create(
+            assemblyName: assemblyName,
+            syntaxTrees: new[] { CSharpSyntaxTree.ParseText(source, path: path) },
+            references: references,
+            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: allowUnsafe));
+
+        return await RunAnalyzerAsync(analyzer, compilation, expectedCompilerErrors).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -212,6 +245,37 @@ internal static class AnalyzerRunner
     }
 
     /// <summary>
+    /// Runs the analyzer over a project of several files, as the build compiles a real project: nullable on, and the
+    /// SDK's implicit usings, so a project's own source files compile here as they are. When
+    /// <paramref name="referenceSources"/> is given, it is compiled the same way into <paramref name="referenceAssemblyName"/>
+    /// and referenced, and only the project under analysis is analysed.
+    /// </summary>
+    /// <typeparam name="TAnalyzer">The analyzer to run.</typeparam>
+    /// <param name="sources">The project's source files, by path.</param>
+    /// <param name="assemblyName">The assembly the project compiles into.</param>
+    /// <param name="referenceSources">The referenced project's source files, by path; empty for none.</param>
+    /// <param name="referenceAssemblyName">The assembly the referenced project compiles into.</param>
+    /// <returns>The analyzer's diagnostics.</returns>
+    internal static async Task<ImmutableArray<Diagnostic>> RunOnProjectAsync<TAnalyzer>(
+        IReadOnlyDictionary<string, string> sources,
+        string assemblyName,
+        IReadOnlyDictionary<string, string> referenceSources,
+        string referenceAssemblyName)
+        where TAnalyzer : DiagnosticAnalyzer, new()
+    {
+        ImmutableArray<MetadataReference> references = await ResolveReferencesAsync().ConfigureAwait(false);
+        if (referenceSources.Count > 0)
+        {
+            CSharpCompilation referenceCompilation = CompileProject(referenceSources, referenceAssemblyName, references);
+            ThrowOnUnexpectedCompilerErrors(referenceCompilation, referenceAssemblyName, Array.Empty<string>());
+            references = references.Add(referenceCompilation.ToMetadataReference());
+        }
+
+        return await RunAnalyzerAsync(new TAnalyzer(), CompileProject(sources, assemblyName, references), Array.Empty<string>())
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// Compiles <paramref name="source"/> against the net9.0 reference assemblies and returns the raw
     /// <see cref="Compilation"/>, so a test can drive an internal helper (for example
     /// <c>CompositionPoint.IsContainerFactoryMethod</c>) directly rather than only through an analyzer's diagnostics.
@@ -254,6 +318,19 @@ internal static class AnalyzerRunner
     /// Resolves the net9.0 reference assemblies every compilation in this runner is built against.
     /// </summary>
     /// <returns>The resolved metadata references.</returns>
+    // A project compiled as the SDK builds one: its files at their paths, the implicit usings, nullable on.
+    private static CSharpCompilation CompileProject(
+        IReadOnlyDictionary<string, string> sources, string assemblyName, ImmutableArray<MetadataReference> references)
+    {
+        return CSharpCompilation.Create(
+            assemblyName: assemblyName,
+            syntaxTrees: sources
+                .Select(file => CSharpSyntaxTree.ParseText(file.Value, path: file.Key))
+                .Prepend(CSharpSyntaxTree.ParseText(ImplicitUsings, path: "GlobalUsings.g.cs")),
+            references: references,
+            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+    }
+
     private static async Task<ImmutableArray<MetadataReference>> ResolveReferencesAsync()
     {
         return await ReferenceAssemblies.Net.Net90.ResolveAsync(LanguageNames.CSharp, CancellationToken.None)

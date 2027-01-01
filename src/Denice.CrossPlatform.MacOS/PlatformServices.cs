@@ -37,7 +37,9 @@ public static class PlatformServices
         MacOS.Native.Registration.Register(r);
         global::Denice.Desktop.Registration.Register(r);
 
-        // The desktop's window and its H.264/AAC encoder.
+        // The desktop's window, with the check that refuses graphics Chromium's Metal renderer refuses, and its H.264/AAC
+        // encoder.
+        r.Shared<IBrowserGraphicsCheck>(_ => new BrowserGraphicsCheck());
         r.Shared<MacGpuWindow>(_ => new MacGpuWindow());
         r.Shared<IDesktopWindow>(l => l.Get<MacGpuWindow>());
         r.Shared<IWindowFrames>(l => l.Get<MacGpuWindow>());
@@ -51,6 +53,9 @@ public static class PlatformServices
         // The OS's Reduce Motion setting and its change notification, which the orb follows.
         r.Shared<IReduceMotionSetting>(_ => new MacReduceMotion());
 
+        // The frames thread's priority: the level macOS gives user-interactive work.
+        r.Shared<IDisplayThreadPriority>(_ => new MacDisplayThreadPriority());
+
         // The browser audio: Chromium's HAL output units and page speech redirected into the mixer, which plays on the
         // default output device on the Core Audio cycle every redirected stream reads. A normal run's audio diagnostics
         // probe observes nothing.
@@ -60,7 +65,6 @@ public static class PlatformServices
         r.Shared<SpeechRedirection>(_ => new SpeechRedirection());
         r.Shared<IBrowserAudioRedirection>(_ => new MacAudioRedirection());
         r.Shared<IMixerOutput>(_ => new MacMixerOutput());
-        r.Shared<IRedirectedSource>(_ => new RedirectedStreamSource());
         r.Shared<ConverterInputMaker>(_ => converter => new ConverterInput(converter));
     }
 }

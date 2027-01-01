@@ -181,7 +181,8 @@ internal sealed class FrameStatistics
     /// Keeps the interval from one rendered frame's start to the next one's on the frames thread when it is among the
     /// <see cref="LongestIntervalsKept"/> longest, with where its time went: the earlier frame's layout, present and
     /// recording, then the frames thread's posted work and the rest of its wait for the next frame. The page's frames are asked
-    /// for once per rendered frame, so an interval this long is also a pause in the page's own animation frames (#250).
+    /// for on the frame clock's own schedule, not once per rendered frame, so such an interval no longer pauses the page's
+    /// own animation frames (#250); it is a gap in the screen and the recording.
     /// </summary>
     /// <param name="from">The earlier frame's time on the run's frame clock.</param>
     /// <param name="to">The later frame's time on the run's frame clock.</param>
@@ -230,8 +231,8 @@ internal sealed class FrameStatistics
     /// <see cref="StallMilliseconds"/> or more, naming its step (a rendered frame's layout, present or recording; the frames
     /// thread's posted work or wait before a frame; no frame request sent; no browser frame imported), then each event in
     /// order: rendered frames with their frame-clock time and parts, frame requests sent to Chromium, and browser frames imported.
-    /// Times are milliseconds from the moment. Chromium is asked for a frame only once per rendered frame, so a stall of the
-    /// frames thread is a pause in the page's own animation frames.
+    /// Times are milliseconds from the moment. Chromium is asked for a frame once per slot of the frame clock, whether or not
+    /// the frames thread drew it, so a gap in the requests is the main thread's and a stall of the frames thread is not.
     /// </summary>
     /// <param name="from">The moment on the run's clock, such as a press.</param>
     /// <param name="length">How long after it to describe.</param>

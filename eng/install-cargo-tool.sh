@@ -16,11 +16,13 @@
 # has no build published by the project at that version (cargo-dylint and dylint-link publish none for
 # x86_64-apple-darwin or aarch64-pc-windows-msvc): .github/workflows/ci-mirror-tools.yml builds it once at the pinned
 # version and stores our copy, with its SHA-256 beside it, and this installs that copy, checked against that SHA-256.
+# cargo-nextest publishes one universal macOS archive for both Mac processors: each Mac triple's pin is that archive's
+# SHA-256, and our copy of it is stored once per triple, under that triple's name, as every other tool's is.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEV_TOOLS="$REPO_ROOT/eng/dev-tools.json"
-TOOLS=(cargo-llvm-cov cargo-dylint dylint-link cargo-zigbuild)
+TOOLS=(cargo-llvm-cov cargo-nextest cargo-dylint dylint-link cargo-zigbuild)
 DESKTOP_TRIPLES=(aarch64-apple-darwin x86_64-apple-darwin x86_64-pc-windows-msvc aarch64-pc-windows-msvc
   x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu)
 LINUX_TRIPLES=(x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu)
@@ -50,6 +52,10 @@ describe() {
   fi
   case "$tool" in
     cargo-llvm-cov) ORIGINAL="https://github.com/taiki-e/cargo-llvm-cov/releases/download/v$VERSION/cargo-llvm-cov-$triple.tar.gz" ;;
+    cargo-nextest)
+      local published=$triple
+      case "$triple" in *-apple-darwin) published=universal-apple-darwin ;; esac
+      ORIGINAL="https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$VERSION/cargo-nextest-$VERSION-$published.tar.gz" ;;
     cargo-dylint | dylint-link) ORIGINAL="https://github.com/trailofbits/dylint/releases/download/v$VERSION/$tool-$triple-v$VERSION.tar.gz" ;;
     cargo-zigbuild)
       EXT=tar.xz

@@ -6,44 +6,51 @@ using System.IO;
 using System.Linq;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
+using Denice.Settings;
 using Denice.TestHelpers;
+using Denice.Updates;
 using FluentAssertions;
 using Xunit;
 
 namespace Denice.Tests.Settings;
 
 /// <summary>
-/// The settings production registers (the desktop's browser.*, webengine.gpuProcess and recording.size; Updates'
-/// updates.*), found by name in the catalog and reached through <see cref="ISettings"/> over production's providers, under
-/// a home that exists only in memory: their defaults with no file, the values each accepts and refuses, a value read from
-/// the file, and a change written to it and listed. Moved from the old SettingsFileTests (Denice.Updates' SettingsFile).
+/// The settings production declares (the desktop's browser.debugPort and recording.size, the run inputs
+/// recording.outputPath and run.diagnosticsScript, and Updates' updates.enabled and updates.channel), each with exactly one
+/// storage category, found by name and reached through the real manager over the Local provider and Default, under a home
+/// that exists only in memory: their declarations, the values each accepts and refuses, a value read from the file, and a
+/// change written to it, or refused when the setting has no Local storage.
 /// </summary>
 public sealed class RegisteredSettingsTests
 {
     private static readonly SettingsProviderId Shipped = new("shipped");
     private static readonly SettingsProviderId File = new("settings.yaml");
+    private static readonly string[] RetiredNames = ["browser.profile", "browser.gpuCopyTimeoutSeconds", "webengine.gpuProcess", "updates.checkIntervalHours", "run.record", "run.duration"];
 
     [Fact]
-    public void WithNoFile_EverySettingHasItsDefault()
+    public void EveryProductionSetting_IsDeclaredOnce_WithItsStorageCliTimingAndDefault()
     {
         using var bed = SettingsTestBed.Begin();
 
         new[]
         {
-            ("browser.debugPort", "0"),
-            ("browser.gpuCopyTimeoutSeconds", "10"),
-            ("webengine.gpuProcess", "own-process"),
-            ("browser.profile", "default"),
-            ("recording.size", "window"),
-            ("updates.enabled", "true"),
-            ("updates.channel", "stable"),
-            ("updates.checkIntervalHours", "6"),
+            ("browser.debugPort", SettingStorage.Local, SettingTiming.AtStartup, (object?)0, false),
+            ("recording.size", SettingStorage.None, SettingTiming.AtStartup, null, true),
+            ("recording.outputPath", SettingStorage.None, SettingTiming.AtStartup, null, true),
+            ("run.diagnosticsScript", SettingStorage.None, SettingTiming.AtStartup, null, true),
+            ("updates.enabled", SettingStorage.None, SettingTiming.Immediate, true, false),
+            ("updates.channel", SettingStorage.Server, SettingTiming.Immediate, UpdateChannel.Stable, false),
         }.Should().AllSatisfy(expected =>
         {
-            SettingValue value = ServiceLookup.Get<ISettings>().Describe(Find(expected.Item1));
-            value.Text.Should().Be(expected.Item2, expected.Item1);
-            value.From.Should().Be(Shipped, expected.Item1);
+            Setting setting = Find(expected.Item1);
+            setting.Storage.Should().Be(expected.Item2, expected.Item1);
+            setting.Timing.Should().Be(expected.Item3, expected.Item1);
+            setting.DefaultValue.Should().Be(expected.Item4, expected.Item1);
+            setting.AllowsNull.Should().Be(expected.Item5, expected.Item1);
+            setting.AllowCLI.Should().BeTrue(expected.Item1);
+            bed.Manager.Describe(setting).Should().Be(new SettingValue(setting, expected.Item4, Shipped, setting.Storage == SettingStorage.Local ? File : null, null));
         });
+        RetiredNames.Should().AllSatisfy(retired => bed.Settings.Find(retired).Should().BeNull(retired));
         ServiceLookup.Get<IFileReader>().Exists(SettingsTestBed.FilePath).Should().BeFalse("reading never creates the file");
     }
 
@@ -53,10 +60,12 @@ public sealed class RegisteredSettingsTests
         using var bed = SettingsTestBed.Begin();
         SettingsTestBed.Write("browser.debugPort: 9223\n");
 
-        ServiceLookup.Get<ISettings>().Read(Find<int>("browser.debugPort")).Should().Be(9223);
-        Find<int>("browser.debugPort").Default.Should().Be(0);
-        Find<int>("browser.debugPort").Parse("1024").Should().Be(new Ok<int>(1024));
-        Find<int>("browser.debugPort").Parse("65535").Should().Be(new Ok<int>(65535));
+        bed.Settings.Read(Find<int>("browser.debugPort")).Should().Be(9223);
+        Find<int>("browser.debugPort").DefaultValue.Should().Be(0);
+        Find<int>("browser.debugPort").Parse("1024").Should().Be(new Ok<object?>(1024));
+        Find<int>("browser.debugPort").Parse("65535").Should().Be(new Ok<object?>(65535));
+        bed.Manager.Change(Find("browser.debugPort"), "9222").Should().BeOfType<Ok<SettingValue>>();
+        SettingsTestBed.Read().Should().EndWith("\nbrowser.debugPort: 9222\n");
     }
 
     [Theory]
@@ -73,70 +82,18 @@ public sealed class RegisteredSettingsTests
     }
 
     [Fact]
-    public void WebEngineGpuProcess_IsOwnProcessByDefaultAndControlledThroughSettings()
-    {
-        using var bed = SettingsTestBed.Begin();
-        SettingsTestBed.Write("webengine.gpuProcess: in-process\n");
-
-        ServiceLookup.Get<ISettings>().Describe(Find("webengine.gpuProcess")).Text.Should().Be("in-process");
-        Find("webengine.gpuProcess").DefaultText.Should().Be("own-process");
-        Find("webengine.gpuProcess").Problem("own-process").Should().BeNull();
-    }
-
-    [Theory]
-    [InlineData("own")]
-    [InlineData("Own-Process")]
-    [InlineData("out-of-process")]
-    [InlineData("")]
-    public void WebEngineGpuProcess_RejectsAnythingButInProcessOrOwnProcess(string placement)
-    {
-        using var bed = SettingsTestBed.Begin();
-
-        RefusesWritingNothing("webengine.gpuProcess", placement, "in-process or own-process");
-        ServiceLookup.Get<ISettings>().Describe(Find("webengine.gpuProcess")).Text.Should().Be("own-process");
-    }
-
-    [Fact]
-    public void BrowserGpuCopyTimeout_IsTenSecondsByDefaultAndControlledThroughSettings()
-    {
-        using var bed = SettingsTestBed.Begin();
-        Setting<TimeSpan> timeout = Find<TimeSpan>("browser.gpuCopyTimeoutSeconds");
-        ServiceLookup.Get<ISettings>().Read(timeout).Should().Be(TimeSpan.FromSeconds(10));
-
-        ServiceLookup.Get<ISettings>().Change(timeout, "1").Should().BeOfType<Ok<SettingValue>>();
-        ServiceLookup.Get<ISettings>().Read(timeout).Should().Be(TimeSpan.FromSeconds(1));
-        ServiceLookup.Get<ISettings>().Change(timeout, "300").Should().BeOfType<Ok<SettingValue>>();
-        ServiceLookup.Get<ISettings>().Read(timeout).Should().Be(TimeSpan.FromSeconds(300));
-        ServiceLookup.Get<ISettings>().Reset(timeout).Should().BeOfType<Ok<SettingValue>>();
-        ServiceLookup.Get<ISettings>().Read(timeout).Should().Be(TimeSpan.FromSeconds(10));
-    }
-
-    [Theory]
-    [InlineData("0")]
-    [InlineData("301")]
-    [InlineData("-1")]
-    [InlineData("1.5")]
-    [InlineData("ten")]
-    [InlineData("010")] // a leading zero: a YAML 1.1 reader takes it as octal (8)
-    public void BrowserGpuCopyTimeout_RejectsValuesOutsideOneToThreeHundredSeconds(string seconds)
-    {
-        using var bed = SettingsTestBed.Begin();
-
-        RefusesWritingNothing("browser.gpuCopyTimeoutSeconds", seconds, "a whole number of seconds from 1 to 300");
-    }
-
-    [Fact]
-    public void RecordingSize_FollowsTheWindowByDefaultAndIsFixedThroughSettings()
+    public void RecordingSize_FollowsTheWindowByDefault_AndIsFixedForARun()
     {
         using var bed = SettingsTestBed.Begin();
         Setting<Size?> size = Find<Size?>("recording.size");
-        SettingsTestBed.Write("recording.size: 1920x1080\n");
+        SettingInputs.AttachCommandLine([new SettingInput("recording.size", "1920x1080", "--recording.size")]).Should().BeEmpty();
 
-        ServiceLookup.Get<ISettings>().Read(size).Should().Be(new Size(1920, 1080));
-        size.Default.Should().BeNull("window, the default, follows the window");
-        size.Parse("320x240").Should().Be(new Ok<Size?>(new Size(320, 240)));
-        size.Parse("3840x2160").Should().Be(new Ok<Size?>(new Size(3840, 2160)));
-        size.Parse("window").Should().Be(new Ok<Size?>(null));
+        bed.Settings.Read(size).Should().Be(new Size(1920, 1080));
+        size.DefaultValue.Should().BeNull("window, the default, follows the window");
+        size.Parse("320x240").Should().Be(new Ok<object?>(new Size(320, 240)));
+        size.Parse("3840x2160").Should().Be(new Ok<object?>(new Size(3840, 2160)));
+        size.Parse("window").Should().Be(new Ok<object?>(null));
+        size.Parse(null).Should().Be(new Ok<object?>(null));
     }
 
     [Theory]
@@ -166,125 +123,53 @@ public sealed class RegisteredSettingsTests
     }
 
     [Theory]
-    [InlineData("../outside")]
-    [InlineData("profile/child")]
-    [InlineData("")]
-    [InlineData("space name")]
-    public void BrowserProfile_RejectsPathsAndInvalidNames(string profile)
+    [InlineData("updates.enabled", "false", "updates.enabled cannot be saved: it has no persistent storage")]
+    [InlineData("updates.channel", "internal", "updates.channel cannot be saved: its Server storage is not available")]
+    [InlineData("recording.size", "1920x1080", "recording.size cannot be saved: it has no persistent storage")]
+    [InlineData("recording.outputPath", "out.mp4", "recording.outputPath cannot be saved: it has no persistent storage")]
+    [InlineData("run.diagnosticsScript", "run.yaml", "run.diagnosticsScript cannot be saved: it has no persistent storage")]
+    public void ASettingWithNoLocalStorage_IsRefusedASave_AndNothingIsWritten(string name, string value, string refusal)
     {
         using var bed = SettingsTestBed.Begin();
 
-        RefusesWritingNothing("browser.profile", profile, "1 to 64 letters, digits, underscores, or hyphens");
+        bed.Manager.Change(Find(name), value).Should().Be(new Refused<SettingValue>(refusal));
+        ServiceLookup.Get<IFileReader>().Exists(SettingsTestBed.FilePath).Should().BeFalse();
     }
 
     [Theory]
-    [InlineData("browser.profile", "fresh-profile_2")]
-    [InlineData("updates.enabled", "false")]
-    [InlineData("updates.enabled", "true")]
-    [InlineData("updates.channel", "stable")]
-    [InlineData("updates.channel", "pre-release")]
-    [InlineData("updates.channel", "internal")]
-    [InlineData("updates.checkIntervalHours", "1")]
-    [InlineData("updates.checkIntervalHours", "720")]
-    [InlineData("recording.size", "1920x1080")]
-    [InlineData("recording.size", "window")]
-    public void Change_OfAValidValue_IsWrittenAndDescribed(string name, string value)
+    [InlineData("stable", UpdateChannel.Stable)]
+    [InlineData("pre-release", UpdateChannel.PreRelease)]
+    [InlineData("internal", UpdateChannel.Internal)]
+    public void UpdatesChannel_TakesEverySupportedChannel_FromTheCommandLine(string text, UpdateChannel channel)
     {
         using var bed = SettingsTestBed.Begin();
-        Setting setting = Find(name);
 
-        SettingValue changed = ServiceLookup.Get<ISettings>().Change(setting, value).Should().BeOfType<Ok<SettingValue>>().Which.Value;
+        SettingInputs.AttachCommandLine([new SettingInput("updates.channel", text, "--updates.channel")]).Should().BeEmpty();
 
-        changed.WritesTo.Should().Be(File);
-        (setting.TakesEffect == SettingTakesEffect.Immediately ? changed.Text : changed.PendingText ?? changed.Text).Should().Be(value);
-        SettingsTestBed.Read().Should().Contain($"\n{name}: {value}\n");
+        bed.Settings.Read(Find<UpdateChannel>("updates.channel")).Should().Be(channel);
     }
 
     [Fact]
-    public void AHandWrittenFile_WithCommentsAndQuoting_IsRead()
+    public void RecordingOutputPath_IsOffByDefault_AndAnEmptyPathIsOff()
     {
-        using var bed = SettingsTestBed.Begin();
-        SettingsTestBed.Write("# mine\nupdates.enabled: 'false'  # off for now\n\nupdates.checkIntervalHours: \"48\"\n");
+        Setting<string?> output = Find<string?>("recording.outputPath");
 
-        ServiceLookup.Get<ISettings>().Read(Find<bool>("updates.enabled")).Should().BeFalse();
-        ServiceLookup.Get<ISettings>().Describe(Find("updates.checkIntervalHours")).Text.Should().Be("48");
+        output.DefaultValue.Should().BeNull();
+        output.Parse(string.Empty).Should().Be(new Ok<object?>(null));
+        output.Parse("run.mp4").Should().Be(new Ok<object?>("run.mp4"));
     }
 
-    [Fact]
-    public void Reset_ReturnsOneSettingToItsDefaultAndKeepsTheOthers()
-    {
-        using var bed = SettingsTestBed.Begin();
-        ServiceLookup.Get<ISettings>().Change(Find("updates.channel"), "internal");
-        ServiceLookup.Get<ISettings>().Change(Find("updates.checkIntervalHours"), "12");
-
-        SettingValue reset = ServiceLookup.Get<ISettings>().Reset(Find("updates.channel")).Should().BeOfType<Ok<SettingValue>>().Which.Value;
-
-        reset.Text.Should().Be("stable");
-        reset.From.Should().Be(Shipped);
-        ServiceLookup.Get<ISettings>().Describe(Find("updates.checkIntervalHours")).Text.Should().Be("12");
-        SettingsTestBed.Read().Should().NotContain("updates.channel:").And.Contain("\nupdates.checkIntervalHours: 12\n");
-    }
-
-    [Fact]
-    public void Reset_OfEverySetting_LeavesOnlyComments()
-    {
-        using var bed = SettingsTestBed.Begin();
-        ServiceLookup.Get<ISettings>().Change(Find("updates.enabled"), "false");
-
-        ServiceLookup.Get<ISettings>().Reset(Find("updates.enabled"));
-
-        SettingsTestBed.Read().Split('\n', StringSplitOptions.RemoveEmptyEntries).Should().OnlyContain(line => line.StartsWith('#'));
-        ServiceLookup.Get<ISettings>().Describe(Find("updates.enabled")).From.Should().Be(Shipped);
-    }
-
-    [Fact]
-    public void Change_LeavesOnlyTheSettingsFileInItsFolder()
-    {
-        using var bed = SettingsTestBed.Begin();
-        ServiceLookup.Get<ISettings>().Change(Find("updates.channel"), "internal");
-        ServiceLookup.Get<ISettings>().Change(Find("updates.channel"), "pre-release");
-
-        ServiceLookup.Get<IDirectoryEnumerator>().EnumerateChildren(Path.GetDirectoryName(SettingsTestBed.FilePath)!)
-            .Select(child => Path.GetFileName(child.FullPath))
-            .Should().Equal("settings.yaml");
-    }
-
-    [Fact]
-    public void Change_ThatFailsBeforeTheReplace_KeepsTheOldFileAndRemovesTheTemporaryFile()
-    {
-        IRandomGenerator random = FixedGuidFactory.Create();
-        FileSystemOverlay? files = null;
-        using var bed = SettingsTestBed.Begin(prepare: t =>
-        {
-            t.Use(random);
-            files = t.SimulateFileSystem();
-        });
-        ServiceLookup.Get<ISettings>().Change(Find("updates.channel"), "internal");
-        string before = SettingsTestBed.Read();
-        string temporary = random.TemporarySiblingPath(SettingsTestBed.FilePath);
-        files!.Handle(temporary, (operation, passThrough) => operation == FileSystemOperation.ReadAllBytes
-            ? throw new IOException("The disk is full.")
-            : passThrough());
-
-        Action change = () => ServiceLookup.Get<ISettings>().Change(Find("updates.channel"), "pre-release");
-
-        change.Should().Throw<IOException>().WithMessage("The disk is full.");
-        ServiceLookup.Get<IFileReader>().Exists(temporary).Should().BeFalse();
-        SettingsTestBed.Read().Should().Be(before);
-    }
-
-    // A registered setting, found by name.
+    // A declared setting, found by name.
     private static Setting Find(string name) =>
-        ServiceLookup.Get<ISettingsCatalog>().Find(name).Should().NotBeNull($"{name} is registered").And.Subject.As<Setting>();
+        SettingsTestBed.Declarations.SingleOrDefault(setting => string.Equals(setting.Name, name, StringComparison.Ordinal)).Should().NotBeNull($"{name} is declared").And.Subject.As<Setting>();
 
-    // A registered setting of a known value type, found by name.
+    // A declared setting of a known value type, found by name.
     private static Setting<T> Find<T>(string name) => Find(name).Should().BeOfType<Setting<T>>().Subject;
 
     // A value the setting refuses: the refusal names it and what it accepts, and nothing is written.
     private static void RefusesWritingNothing(string name, string text, string allowed)
     {
-        ServiceLookup.Get<ISettings>().Change(Find(name), text)
-            .Should().Be(new Refused<SettingValue>($"'{text}' is not a valid value for {name}; use {allowed}"));
+        Find(name).Parse(text).Should().Be(new Refused<object?>($"'{text}' is not a valid value for {name}; use {allowed}"));
         ServiceLookup.Get<IFileReader>().Exists(SettingsTestBed.FilePath).Should().BeFalse();
     }
 }

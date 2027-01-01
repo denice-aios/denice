@@ -34,7 +34,11 @@ internal sealed partial class MetalWindow : IMetalWindow
 
     // MTLGPUFamilyMac2 in Metal's MTLGPUFamily enumeration.
     private const nint GpuFamilyMac2 = 2002;
+
     private const string QuartzCore = "/System/Library/Frameworks/QuartzCore.framework/QuartzCore";
+
+    // Kept for the process (NativeOwnerTable.KeepsForProcess): loaded on first use and never unloaded.
+    private static readonly Lazy<nint> QuartzCoreLibrary = new(() => NativeLibrary.Load(QuartzCore));
 
     /// <summary>
     /// Initializes a new instance of the <see cref="MetalWindow"/> class. Made only in the assembly's Register
@@ -58,7 +62,7 @@ internal sealed partial class MetalWindow : IMetalWindow
         nint queue = runtime.Call(device, "newCommandQueue");
         RetainedObject ownedQueue = runtime.Own(queue);
         GRContext context = CreateContext(created, queue);
-        _ = NativeLibrary.Load(QuartzCore);
+        _ = QuartzCoreLibrary.Value;
         RetainedObject window = runtime.OwnOnMainThread(runtime.Send(runtime.Call(runtime.Class("NSWindow"), "alloc"), runtime.Selector("initWithContentRect:styleMask:backing:defer:"), new CocoaRect(new CocoaPoint(120, 100), new CocoaSize(width, height)), 15, 2, 0));
         runtime.Call(window, "setReleasedWhenClosed:", 0);
         runtime.Call(window, "setTitle:", runtime.NewString(title));

@@ -44,6 +44,9 @@ internal static partial class NativeOwners
     /// <summary>The AudioToolbox framework.</summary>
     internal const string AudioToolbox = Frameworks + "AudioToolbox.framework/AudioToolbox";
 
+    /// <summary>The Core Audio framework (the HAL's audio objects: devices and their properties).</summary>
+    internal const string CoreAudio = Frameworks + "CoreAudio.framework/CoreAudio";
+
     /// <summary>The AVFAudio framework (the audio half of AVFoundation, home of the <c>AVSpeech*</c> classes).</summary>
     internal const string AVFAudio = Frameworks + "AVFAudio.framework/AVFAudio";
 
@@ -72,7 +75,7 @@ internal static partial class NativeOwners
 
     // Denice.CrossPlatform.MacOS.Native: the non-GPU owners the per-OS assembly and the hardware owners reach the operating
     // system through (AppKit's NSWorkspace family, the Reduce Motion setting and its change notification, is
-    // IAccessibilityDisplay's).
+    // IAccessibilityDisplay's), and the calling thread's pthread scheduling (IThreadScheduling).
     private static ImmutableArray<NativeOwnerEntry> MacOsNativeEntries(Func<Compilation, bool> inMacOsNative)
     {
         OwnerRow objectiveCRuntime = OwnerRow.Of(NativeNamespace, "IObjectiveCRuntime", inMacOsNative);
@@ -90,10 +93,15 @@ internal static partial class NativeOwners
                 "_dyld_get_image_header",
                 "_dyld_get_image_vmaddr_slide",
                 "vm_protect",
-                "mach_task_self_"),
+                "mach_task_self"),
             NativeOwnerEntry.Family(Foundation, objectiveCRuntime, "NSLog"),
             NativeOwnerEntry.WholeLibrary(CoreMedia, OwnerRow.Of(NativeNamespace, "ICoreMedia", inMacOsNative)),
             NativeOwnerEntry.WholeLibrary(AudioToolbox, OwnerRow.Of(NativeNamespace, "IAudioToolbox", inMacOsNative)),
+            NativeOwnerEntry.Family(
+                CoreAudio,
+                OwnerRow.Of(NativeNamespace, "IAudioToolbox", inMacOsNative),
+                "AudioObjectGetPropertyData",
+                "AudioObjectGetPropertyDataSize"),
             NativeOwnerEntry.WholeLibrary(AVFAudio, OwnerRow.Of(NativeNamespace, "ISpeechSynthesizerHook", inMacOsNative)),
             NativeOwnerEntry.Family(AppKit, OwnerRow.Of(NativeNamespace, "IAppKitApplication", inMacOsNative), "NSApplication"),
             NativeOwnerEntry.Family(
@@ -109,7 +117,14 @@ internal static partial class NativeOwners
                 OwnerRow.Of(DesktopBrowserNamespace, ProcessExitsName, inMacOsNative),
                 "kqueue",
                 "kevent",
-                "close"));
+                "close"),
+            NativeOwnerEntry.Family(
+                LibSystem,
+                OwnerRow.Of(NativeNamespace, "IThreadScheduling", inMacOsNative),
+                "pthread_self",
+                "pthread_getschedparam",
+                "pthread_setschedparam",
+                "sched_get_priority_max"));
     }
 
     // Denice.CrossPlatform.MacOS.Native's hardware owners: the GPU window and the video writer (DN0104's macOS libraries).

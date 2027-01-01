@@ -1,0 +1,91 @@
+{
+  "run": {
+    "attempt": 1,
+    "id": 400,
+    "job": "rust-gate"
+  },
+  "schema": 1,
+  "target": "linux-x64",
+  "tests": [
+    {
+      "method": "version::tests::higher_height_wins",
+      "monikers": [],
+      "outcome": "passed",
+      "project": "denice-core",
+      "runs": {
+        "coverage": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "passed"
+            }
+          ],
+          "cases": [],
+          "origin": null,
+          "outcome": "passed",
+          "skip-reason": null
+        }
+      }
+    },
+    {
+      "method": "version::tests::nested::deep",
+      "monikers": [],
+      "outcome": "passed",
+      "project": "denice-core",
+      "runs": {
+        "coverage": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "passed"
+            }
+          ],
+          "cases": [],
+          "origin": null,
+          "outcome": "passed",
+          "skip-reason": null
+        }
+      }
+    },
+    {
+      "method": "version::tests::release_outranks_its_own_pre_release",
+      "monikers": [],
+      "outcome": "passed",
+      "project": "denice-core",
+      "runs": {
+        "coverage": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "passed"
+            }
+          ],
+          "cases": [],
+          "origin": null,
+          "outcome": "passed",
+          "skip-reason": null
+        }
+      }
+    },
+    {
+      "method": "hosting::tests::nul_in_an_argument_is_refused",
+      "monikers": [],
+      "outcome": "passed",
+      "project": "denice-entry::bin/denice-entry",
+      "runs": {
+        "coverage": {
+          "attempts": [
+            {
+              "attempt": 1,
+              "outcome": "passed"
+            }
+          ],
+          "cases": [],
+          "origin": null,
+          "outcome": "passed",
+          "skip-reason": null
+        }
+      }
+    }
+  ]
+}

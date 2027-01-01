@@ -33,18 +33,18 @@ internal sealed class WaveOutRedirection : IWaveOutTarget
     /// <inheritdoc />
     public uint DeviceCount()
     {
-        AudioTrace.Count("waveOutGetNumDevs");
+        ServiceLookup.Get<IAudioTrace>().Count("waveOutGetNumDevs");
         return 1;
     }
 
     /// <inheritdoc />
     public uint Open(Handle stream, uint device, WaveFormat format, uint flags)
     {
-        AudioTrace.Note($"waveOutOpen device {device} flags 0x{flags:x}: {format.Describe()}");
+        ServiceLookup.Get<IAudioTrace>().Note($"waveOutOpen device {device} flags 0x{flags:x}: {format.Describe()}");
         if (!format.IsMixable(IMixer.SampleRate))
         {
             // Mixing another rate or layout unconverted would play it wrongly, so the stream is refused and reported.
-            RedirectionFailures.Refuse($"Chromium opened a wave-out stream DENICE cannot mix ({format.Describe()}); it was refused.");
+            ServiceLookup.Get<IRedirectionFailures>().Report($"Chromium opened a wave-out stream DENICE cannot mix ({format.Describe()}); it was refused.");
             return BadFormat;
         }
 
@@ -53,14 +53,14 @@ internal sealed class WaveOutRedirection : IWaveOutTarget
             return Ok;
         }
 
-        AudioTrace.Count("waveOutOpen (redirected)");
+        ServiceLookup.Get<IAudioTrace>().Count("waveOutOpen (redirected)");
         WaveOutSource source = ServiceLookup.Get<WaveOutSourceMaker>()(format.Channels, format.Bits);
         lock (_gate)
         {
             _sources[stream] = source;
         }
 
-        _ = ServiceLookup.Get<IMixer>().Register(source.MixerHandle);
+        source.Join();
         return Ok;
     }
 
@@ -92,16 +92,28 @@ internal sealed class WaveOutRedirection : IWaveOutTarget
     /// <inheritdoc />
     public uint Close(Handle stream)
     {
-        WaveOutSource? source;
-        lock (_gate)
+        try
         {
-            _ = _sources.Remove(stream, out source);
-        }
+            WaveOutSource? removed;
+            lock (_gate)
+            {
+                _ = _sources.Remove(stream, out removed);
+            }
 
-        if (source is not null)
+            // Disposed inside the guard, so a failure leaving the mixer is recorded, never thrown into Chromium's close.
+            using (removed)
+            {
+                if (removed is not null)
+                {
+                    // Out of the mix first, so the count noted is final.
+                    removed.Leave();
+                    ServiceLookup.Get<IAudioTrace>().Note($"waveOutClose: frames mixed {removed.Ring.Mixed}");
+                }
+            }
+        }
+        catch (Exception error) when (ServiceLookup.Get<IRedirectionFailures>().Record(error))
         {
-            ServiceLookup.Get<IMixer>().Unregister(source.MixerHandle);
-            AudioTrace.Note($"waveOutClose: frames mixed {source.Ring.Mixed}");
+            // Recorded for the main thread: a managed exception must not cross into Chromium.
         }
 
         return Ok;

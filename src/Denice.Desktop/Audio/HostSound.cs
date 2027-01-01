@@ -12,7 +12,6 @@ namespace Denice.Desktop.Audio;
 /// </summary>
 internal sealed class HostSound
 {
-    private static readonly Lazy<HostSound> EmbeddedInviting = new(() => Read(BootAssets.Read(BootAssets.InvitingSound)));
     private readonly float[] _left;
     private readonly float[] _right;
 
@@ -23,8 +22,11 @@ internal sealed class HostSound
         CueFrame = cueFrame;
     }
 
-    /// <summary>Gets the boot show's Inviting sound: the jitter and the opening.</summary>
-    internal static HostSound Inviting => EmbeddedInviting.Value;
+    /// <summary>
+    /// Gets the boot show's Inviting sound: the jitter and the opening, read once. It is kept apart from this type
+    /// (<see cref="EmbeddedSounds"/>), so the mixer's real-time render, which reads sounds, runs no static initialization.
+    /// </summary>
+    internal static HostSound Inviting => EmbeddedSounds.InvitingSound.Value;
 
     /// <summary>Gets the sound's length in frames at the mixer's rate.</summary>
     internal int Frames => _left.Length;
@@ -37,6 +39,12 @@ internal sealed class HostSound
 
     /// <summary>Gets the left channel.</summary>
     internal ReadOnlySpan<float> Left => _left;
+
+    /// <summary>Gets the left channel before the cue: the lead, which the page plays.</summary>
+    internal ReadOnlySpan<float> LeadLeft => _left.AsSpan(0, CueFrame);
+
+    /// <summary>Gets the right channel before the cue.</summary>
+    internal ReadOnlySpan<float> LeadRight => _right.AsSpan(0, CueFrame);
 
     /// <summary>Gets the right channel.</summary>
     internal ReadOnlySpan<float> Right => _right;
@@ -109,6 +117,10 @@ internal sealed class HostSound
         return new HostSound(left, right, cue);
     }
 
+    /// <summary>Gets the sound from its cue on, lining up on its first frame: the hit, the only part the host plays.</summary>
+    /// <returns>The hit.</returns>
+    internal HostSound FromCue() => new(_left[CueFrame..], _right[CueFrame..], 0);
+
     private static bool Tag(ReadOnlySpan<byte> bytes, int offset, ReadOnlySpan<byte> tag) =>
         offset + 4 <= bytes.Length && bytes.Slice(offset, 4).SequenceEqual(tag);
 
@@ -128,5 +140,11 @@ internal sealed class HostSound
         }
 
         return checked((int)BinaryPrimitives.ReadUInt32LittleEndian(cue[(4 + 20)..]));
+    }
+
+    // The embedded sounds, read once on first use.
+    private static class EmbeddedSounds
+    {
+        internal static readonly Lazy<HostSound> InvitingSound = new(() => Read(BootAssets.Read(BootAssets.InvitingSound)));
     }
 }

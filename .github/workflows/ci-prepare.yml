@@ -1,0 +1,84 @@
+# Prepare (docs/feature-release-tracking-spec.html, "Prepare and Archive"): "Prepare retrieves the previous test history
+# before the build needs it. It can read the Azure archive. It passes only the history needed for this run to the build
+# and test jobs. Those jobs receive no Azure credentials."
+#
+# ci.yml calls this file by its remote reference, denice-aios/denice/.github/workflows/ci-prepare.yml@working, on every
+# event, so the job below always runs working's copy of this file and checks out working's scripts, never the code of
+# the run that calls it (a pull request's own ci.yml and scripts never run here). Its read-only archive identity
+# (vars.DENICE_ARCHIVE_READ_CLIENT_ID, to be provisioned) must trust exactly this file on working: GitHub's token for
+# this job names job_workflow_ref denice-aios/denice/.github/workflows/ci-prepare.yml@refs/heads/working, which no other
+# job, and no job of a pull request's own, can present. Until that identity exists, a run that needs the archive fails
+# here rather than dating tests without their history. A fork's pull request gets no OIDC token, so it never reaches
+# the archive.
+#
+# It takes no inputs: the base branch, the commit and the run come from GitHub's own context for the calling run. It
+# fetches the run's commit as git data only, to decide ancestry; nothing from that commit is executed. It lists the
+# base branch's push-run ledgers through GitHub (eng/ledger-history.py history), and only when an attempt's ledger is
+# lost does it sign in and fetch exactly the attempts the gaps name (runs/<run>/<attempt>/attempt.json and
+# test-ledger.json; eng/ledger-history.py fetch). It uploads the ledger-history artifact for the ledger job, which has
+# no Azure identity and checks every candidate again.
+name: CI prepare
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read             # working's scripts and the run's commit, as git data
+      actions: read              # the base branch's push runs and their ci-record artifacts
+      id-token: write            # the archive's read-only OIDC sign-in, used only when an attempt's ledger is lost
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out working's scripts with the branch history (never the calling run's code)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: denice-aios/denice
+          ref: working
+          fetch-depth: 0
+          filter: blob:none
+          # The token stays in this job's git configuration so the fetch below is authenticated whatever the
+          # repository's visibility; actions/checkout removes it when the job ends, it is never printed, and only
+          # working's own scripts run in this job. Ancestry and the ledger tool's presence are read from commits and
+          # trees only, so no file contents are ever fetched lazily.
+          persist-credentials: true
+      - name: Fetch the run's commit and its base branch as git data only
+        run: |
+          set -euo pipefail
+          base=$(python3 -IB eng/ledger-history.py base-branch)
+          git fetch --no-tags --filter=blob:none origin "+refs/heads/$base:refs/remotes/origin/$base" "$GITHUB_SHA"
+          git cat-file -e "$GITHUB_SHA^{commit}"
+      - name: Work out this run's test history from GitHub
+        run: |
+          history="$RUNNER_TEMP/ledger-history"
+          python3 -IB eng/ledger-history.py history --repository "$GITHUB_REPOSITORY" --head "$GITHUB_SHA" \
+            --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --out "$history" --git .
+          echo "attempts=$(python3 -IB eng/ledger-history.py count-gaps --kind attempt "$history/gaps.json")" >> "$GITHUB_OUTPUT"
+        id: history
+      - name: Sign in to the archive read-only (OIDC), only to recover lost ledgers
+        if: steps.history.outputs.attempts != '0'
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.DENICE_ARCHIVE_READ_CLIENT_ID }}
+          tenant-id: ${{ vars.DENICE_ARCHIVE_TENANT_ID }}
+          allow-no-subscriptions: true
+      - name: Recover exactly the lost ledgers the history names
+        if: steps.history.outputs.attempts != '0'
+        run: |
+          history="$RUNNER_TEMP/ledger-history"
+          python3 -IB eng/ledger-history.py fetch --gaps "$history/gaps.json" --out "$history/archive-candidates.json" \
+            --repository "$GITHUB_REPOSITORY" --account "${{ vars.DENICE_ARCHIVE_STORAGE_ACCOUNT }}" \
+            --container "${{ vars.DENICE_ARCHIVE_CONTAINER }}" --git .
+      - name: Pass this run's history to the ledger job
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ledger-history
+          path: ${{ runner.temp }}/ledger-history
+          if-no-files-found: error
+          retention-days: 90

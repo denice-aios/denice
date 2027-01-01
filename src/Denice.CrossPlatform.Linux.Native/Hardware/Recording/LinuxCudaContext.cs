@@ -561,7 +561,6 @@ internal sealed class LinuxCudaContext : ICudaRecordingContext
             : base(0, 0, 0)
         {
             _owner = owner;
-            Handle = new CudaRecordingFrame(this);
         }
 
         /// <inheritdoc />
@@ -570,8 +569,11 @@ internal sealed class LinuxCudaContext : ICudaRecordingContext
         /// <summary>Gets the context that owns the frame.</summary>
         internal LinuxCudaContext Owner => _owner;
 
-        /// <summary>Gets the handle <see cref="ICudaCapture"/> hands out for this frame, made once.</summary>
-        internal CudaRecordingFrame Handle { get; }
+        /// <summary>
+        /// Gets the handle <see cref="ICudaCapture"/> hands out for this frame: made when it is asked for, so the frame keeps
+        /// no handle to itself, and equal to every other handle to this frame (a record compares the frame it holds).
+        /// </summary>
+        internal CudaRecordingFrame Handle => new(this);
 
         /// <summary>Gets the size of the frame's tightly packed RGBA storage.</summary>
         internal nuint Bytes => checked((nuint)Width * 4 * (nuint)Height);

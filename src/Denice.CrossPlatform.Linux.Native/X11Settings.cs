@@ -42,6 +42,13 @@ internal sealed class X11Settings : IX11Settings
     }
 
     /// <inheritdoc />
+    public void CloseWatch(Handle watch)
+    {
+        X11SettingsState state = OwnHandles.Value<X11SettingsWatch, X11SettingsState>(watch);
+        _ = ServiceLookup.Get<IX11Display>().CloseDisplay(state.Display);
+    }
+
+    /// <inheritdoc />
     public byte[]? Read(Handle watch)
     {
         X11SettingsState state = OwnHandles.Value<X11SettingsWatch, X11SettingsState>(watch);

@@ -109,12 +109,12 @@ public class NativeCodeOnlyInNativeAssemblyAnalyzerTests
     }
 
     [Fact]
-    public async Task TheRule_IsReportOnly()
+    public async Task TheRule_FailsTheBuild()
     {
         ImmutableArray<Diagnostic> diagnostics = await RunAsync(EveryKind, Production);
 
         Assert.NotEmpty(diagnostics);
-        Assert.All(diagnostics, diagnostic => Assert.Equal(DiagnosticSeverity.Info, diagnostic.Severity));
+        Assert.All(diagnostics, diagnostic => Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity));
     }
 
     [Fact]

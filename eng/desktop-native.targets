@@ -28,7 +28,8 @@
 
   <ItemGroup>
     <PackageReference Include="CefGlue.Next.Core" />
-    <PackageReference Include="cef.runtime.$(DeniceDesktopRid)" ExcludeAssets="build;buildTransitive" />
+    <!-- The native payload; a source-only load (DeniceSourceOnlyLoad) reads source only and restores without it. -->
+    <PackageReference Include="cef.runtime.$(DeniceDesktopRid)" ExcludeAssets="build;buildTransitive" Condition="'$(DeniceSourceOnlyLoad)' != 'true'" />
     <!-- Skia already brings the Windows and macOS native packages transitively. -->
     <PackageReference Include="SkiaSharp" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux" Condition="'$(DeniceDesktopPlatform)' == 'linux'" />
@@ -51,6 +52,12 @@
     <Content Include="$(MSBuildThisFileDirectory)cefglue/LICENSE.txt">
       <!-- The MIT notice of the CefGlue binding (patched build, eng/cefglue/README.md), on every platform. -->
       <Link>licenses/CefGlue-LICENSE.txt</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="$(MSBuildThisFileDirectory)../src/Denice.Desktop/Fonts/*-OFL.txt">
+      <!-- The SIL Open Font Licence of each built-in font the orb writes a text in (Denice.Desktop Fonts/), on every platform. -->
+      <Link>licenses/%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
@@ -83,8 +90,9 @@
 
   <!-- Builds the browser helper, then adds it as content under CEF/ (its place in eng/loader-protocol.json). Added inside
        the target because the files exist only once the helper is built; AssignTargetPaths gives them their output and
-       publish places, also when a referencing project (tests, Denice Runtime) collects this project's content. -->
-  <Target Name="DeniceBuildBrowserHelper" BeforeTargets="AssignTargetPaths" Condition="'$(_DeniceBrowserHelperBuildable)' == 'true'">
+       publish places, also when a referencing project (tests, Denice Runtime) collects this project's content. Not in a
+       design-time build, which only reads the project's sources and references and copies nothing. -->
+  <Target Name="DeniceBuildBrowserHelper" BeforeTargets="AssignTargetPaths" Condition="'$(_DeniceBrowserHelperBuildable)' == 'true' and '$(DesignTimeBuild)' != 'true'">
     <Exec Command="&quot;$(DeniceCefGlueBash)&quot; &quot;$(MSBuildThisFileDirectory)build-browser-helper.sh&quot; $(DeniceDesktopRid) &quot;$(_DeniceBrowserHelperRoot.TrimEnd('/').TrimEnd('\'))&quot;" />
     <ItemGroup>
       <_DeniceBrowserHelperFile Include="$(_DeniceBrowserHelperRoot)**/*" />
@@ -96,12 +104,17 @@
     </ItemGroup>
   </Target>
 
+  <!-- The RID must be one of this platform's, always. Its error ends with (DeniceNotThisOs), the mark the located-types pass
+       takes as "this project is not for this OS" (eng/located-types/ProjectScan.cs, NotThisOs), the one load failure it
+       expects. The native payloads must be on the machine, except for a
+       source-only load (DeniceSourceOnlyLoad=true, set by the located-types pass, eng/located-types/ProjectScan.cs), which
+       only reads source and so loads a per-OS project on a machine that restored only its own OS's payloads. -->
   <Target Name="DeniceValidateDesktopNativeAssets" BeforeTargets="PrepareForBuild">
     <Error Condition="'$(DeniceDesktopRid)' != '$(DeniceDesktopPlatform)-x64' and '$(DeniceDesktopRid)' != '$(DeniceDesktopPlatform)-arm64'"
-           Text="Desktop RID $(DeniceDesktopRid) does not match the $(DeniceDesktopPlatform) platform assembly or its supported x64/arm64 architectures." />
-    <Error Condition="!Exists('$(_DeniceCefContentRoot)')"
+           Text="Desktop RID $(DeniceDesktopRid) does not match the $(DeniceDesktopPlatform) platform assembly or its supported x64/arm64 architectures. (DeniceNotThisOs)" />
+    <Error Condition="'$(DeniceSourceOnlyLoad)' != 'true' and !Exists('$(_DeniceCefContentRoot)')"
            Text="The pinned CEF native payload for $(DeniceDesktopRid) is missing at $(_DeniceCefContentRoot). Restore the target RID before building." />
-    <Error Condition="'$(DeniceDesktopPlatform)' == 'linux' and '$(DeniceLinuxMediaRoot)' != '' and !Exists('$(DeniceLinuxMediaRoot)/build-manifest.json')"
+    <Error Condition="'$(DeniceSourceOnlyLoad)' != 'true' and '$(DeniceDesktopPlatform)' == 'linux' and '$(DeniceLinuxMediaRoot)' != '' and !Exists('$(DeniceLinuxMediaRoot)/build-manifest.json')"
            Text="The Linux media dependency build is incomplete at $(DeniceLinuxMediaRoot). Run eng/build-linux-media.sh for $(DeniceDesktopRid)." />
   </Target>
 

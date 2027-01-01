@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="nextest-run" tests="3" failures="1" errors="0" uuid="5a2d9e47-8b1c-4f36-b0e2-7c4f1a9d3b58" timestamp="2026-12-24T18:09:02.640+00:00" time="19.072">
+    <testsuite name="denice-core" tests="2" disabled="0" errors="0" failures="1">
+        <testcase name="version::tests::higher_height_wins" classname="denice-core" timestamp="2026-12-24T18:09:02.866+00:00" time="0.007">
+        </testcase>
+        <testcase name="platform::tests::this_platform_is_one_of_the_six_released" classname="denice-core" timestamp="2026-12-24T18:09:02.866+00:00" time="0.009">
+            <failure message="thread &apos;platform::tests::this_platform_is_one_of_the_six_released&apos; panicked at crates\denice-core\src\platform_tests.rs:13:9" type="test failure with exit code 101">thread &apos;platform::tests::this_platform_is_one_of_the_six_released&apos; panicked at crates\denice-core\src\platform_tests.rs:13:9:
+assertion `left == right` failed: Rust tests ran on the wrong target
+  left: &quot;win-arm64&quot;
+ right: &quot;win-x64&quot;
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</failure>
+            <system-out>
+running 1 test
+test platform::tests::this_platform_is_one_of_the_six_released ... FAILED
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 41 filtered out; finished in 0.01s
+
+</system-out>
+            <system-err>thread &apos;platform::tests::this_platform_is_one_of_the_six_released&apos; panicked at crates\denice-core\src\platform_tests.rs:13:9:
+assertion `left == right` failed: Rust tests ran on the wrong target
+</system-err>
+        </testcase>
+    </testsuite>
+    <testsuite name="denice-loader::real_processes" tests="1" disabled="0" errors="0" failures="0">
+        <testcase name="runs the highest version with the arguments and returns its code" classname="denice-loader::real_processes" timestamp="2026-12-24T18:09:03.104+00:00" time="2.915">
+        </testcase>
+    </testsuite>
+</testsuites>

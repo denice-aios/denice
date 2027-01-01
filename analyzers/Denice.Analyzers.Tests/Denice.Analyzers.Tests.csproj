@@ -28,6 +28,26 @@
 
   <ItemGroup>
     <ProjectReference Include="../Denice.Analyzers/Denice.Analyzers.csproj" />
+    <ProjectReference Include="../../tests/Denice.TestHelpers/Denice.TestHelpers.csproj" />
+  </ItemGroup>
+
+  <!-- The entry point is the shared UnstableTestsProgram, as in every test project: it writes this project's unstable-test
+       listing and its test catalog (docs/feature-release-tracking-spec.html, "Denice.Analyzers.Tests gets the same entry
+       point"). -->
+  <ItemGroup>
+    <Compile Include="../../tests/Shared/UnstableTestsProgram.cs" Link="Shared/UnstableTestsProgram.cs" />
+  </ItemGroup>
+  <PropertyGroup>
+    <GenerateProgramFile>false</GenerateProgramFile>
+  </PropertyGroup>
+
+  <!-- The build slots' logic (eng/build-slots/BuildSlots.cs), the one source MSBuild compiles into the inline task, here
+       without its MSBuild task class, which needs MSBuild's assemblies (BuildSlotsTests). -->
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);DENICE_BUILD_SLOT_LOGIC_ONLY</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../eng/build-slots/BuildSlots.cs" Link="BuildSlots/BuildSlots.cs" />
   </ItemGroup>
 
 </Project>

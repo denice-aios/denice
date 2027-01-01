@@ -33,7 +33,7 @@ public sealed class OrbTakeTests
         shellRing.Should().NotBe(coreRing, "the two rings are their own lengths, so together they repeat far less often");
 
         BootShow show = BootShow.Create();
-        show.Ready(0);
+        show.Ready(0, static () => true);
         var pairs = new HashSet<(int Core, int Shell)>();
         for (int frame = 0; frame < 3600; frame += OrbGraph.KeyFrames)
         {
@@ -63,7 +63,8 @@ public sealed class OrbTakeTests
     {
         // Tim: "we need the logo really split up into it's parts to provide a 3D (think coin) shape.  That way it can
         // rotate."
-        IReadOnlyList<ShapeObject> parts = OrbCoin.Aaie.Parts;
+        using OrbCoin coin = OrbCoin.Load();
+        IReadOnlyList<ShapeObject> parts = coin.Parts;
         parts.Should().HaveCountGreaterThanOrEqualTo(12, "the body, the spine, the crown, the five leaves and the five icons");
         parts.Should().AllSatisfy(part => part.Depth.Kind.Should().Be(ShapeDepthKind.Extrude));
         parts.Where(part => !string.Equals(part.Name, "coin-body", StringComparison.Ordinal)).Should().AllSatisfy(part => part.Base.Kind.Should().Be(ShapeKind.Symbol, "each part is its curve outlines, with their holes"));
@@ -80,7 +81,7 @@ public sealed class OrbTakeTests
         using var nothing = new SKNoDrawCanvas(Size, Size);
         BootShow show = BootShow.Create();
         show.FollowMotion(reduced: false);
-        show.Ready(0.3);
+        show.Ready(0.3, static () => true);
         double thump = show.JitterAt;
         double turnsFrom = thump - BootShow.CoinStillSeconds - BootShow.CoinTurnSeconds;
         var angles = new List<(double Seconds, double Angle)>();
@@ -105,10 +106,11 @@ public sealed class OrbTakeTests
         // The mark's points are placed in the coin's own frame: turned by the coin's turn alone, as the coin is.
         using OrbScene scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul)));
         using var nothing = new SKNoDrawCanvas(Size, Size);
-        OrbBody unturned = OrbBody.Create(OrbParticles.Create(), OrbMark.Aaie, OrbMotion.Stored);
+        OrbBody unturned = OrbBody.Create(OrbParticles.Create(), OrbMotion.Stored);
+        using OrbFigure aaie = OrbFigure.CreateAaie();
         BootShow show = BootShow.Create();
         show.FollowMotion(reduced: false);
-        show.Ready(0.3);
+        show.Ready(0.3, static () => true);
         var checkedAngles = new List<double>();
         for (int frame = 0; frame * Frame < show.JitterAt; frame++)
         {
@@ -121,7 +123,7 @@ public sealed class OrbTakeTests
 
             Matrix4x4.Decompose(scene.CoinPlaced, out _, out Quaternion coinTurn, out _).Should().BeTrue();
             unturned.Move(pose);
-            unturned.Place(1, Matrix4x4.Identity, Matrix4x4.Identity);
+            unturned.Place(1, Matrix4x4.Identity, new FigurePlace(aaie, 0, 0));
             ReadOnlySpan<double> rest = unturned.Core;
             ReadOnlySpan<double> placed = scene.CorePoints;
             for (int at = 0; at < placed.Length; at += 3)
@@ -258,7 +260,7 @@ public sealed class OrbTakeTests
     private static IEnumerable<OrbPose> Walk()
     {
         BootShow show = BootShow.Create();
-        show.Ready(1);
+        show.Ready(1, static () => true);
         for (int frame = 0; frame < 900; frame++)
         {
             yield return show.Advance(frame * Frame, anyDown: frame is > 400 and < 500);

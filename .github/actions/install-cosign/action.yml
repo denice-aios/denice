@@ -13,6 +13,7 @@ runs:
         case "$RUNNER_OS-$RUNNER_ARCH" in
           macOS-ARM64) file=cosign-darwin-arm64 program=cosign ;;
           Linux-ARM64) file=cosign-linux-arm64 program=cosign ;;
+          Linux-X64) file=cosign-linux-amd64 program=cosign ;;
           Windows-X64) file=cosign-windows-amd64.exe program=cosign.exe ;;
           *) echo "::error::eng/dev-tools.json pins no cosign for $RUNNER_OS $RUNNER_ARCH"; exit 1 ;;
         esac

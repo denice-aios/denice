@@ -17,7 +17,7 @@ namespace Denice.Desktop.Frames;
 /// <param name="SceneSize">The scene's size in points: the page's viewport.</param>
 /// <param name="SceneDestination">The scene's rectangle in the composition's pixels: the whole composition.</param>
 /// <param name="WindowSize">The window's drawable size in pixels, which the composition is fitted into.</param>
-/// <param name="OrbSlot">The orb's slot in the scene, or <see langword="null"/> when the scene has no room for one.</param>
+/// <param name="OrbSlot">Where the orb is drawn in the scene: the layout's slot as the main camera shows it, grown about its centre by the camera's zoom (<see cref="MainCamera"/>), or <see langword="null"/> when the scene has no room for one.</param>
 /// <param name="PageSource">The page picture on screen and its visible rectangle, or <see langword="null"/> before the first.</param>
 /// <param name="PopupSource">The popup picture on screen and its visible rectangle while the popup is shown, otherwise <see langword="null"/>.</param>
 /// <param name="PopupDestination">The popup's rectangle in scene coordinates.</param>
@@ -29,7 +29,7 @@ public readonly record struct SceneLayout(SKSizeI SceneSize, SKRect SceneDestina
     /// <param name="sceneSize">The scene's size in points: the page's viewport.</param>
     /// <param name="sceneDestination">The scene's rectangle in the composition's pixels: the whole composition.</param>
     /// <param name="windowSize">The window's drawable size in pixels, which the composition is fitted into.</param>
-    /// <param name="orbSlot">The orb's slot in the scene, or <see langword="null"/> when the scene has no room for one.</param>
+    /// <param name="orbSlot">Where the orb is drawn in the scene: the layout's slot as the main camera shows it, or <see langword="null"/> when the scene has no room for one.</param>
     /// <param name="pageSource">The page picture on screen and its visible rectangle, or <see langword="null"/> before the first.</param>
     /// <param name="popupSource">The popup picture on screen and its visible rectangle while the popup is shown, otherwise <see langword="null"/>.</param>
     /// <param name="popupDestination">The popup's rectangle in scene coordinates.</param>
@@ -62,6 +62,12 @@ public readonly record struct SceneLayout(SKSizeI SceneSize, SKRect SceneDestina
     /// <summary>Gets how the orb looks in this frame.</summary>
     internal OrbLook Look => Pose.Look;
 
+    /// <summary>
+    /// Gets the specific cause of a mandatory startup failure, shown in the scene's lower left under its heading
+    /// (<see cref="SceneDrawing.DrawStartupFailure"/>), or <see langword="null"/> for none.
+    /// </summary>
+    internal string? StartupFailure { get; init; }
+
     /// <summary>Maps the canvas's following drawing from the scene's coordinates onto <see cref="SceneDestination"/>.</summary>
     /// <param name="canvas">The window-sized canvas.</param>
     public void MapScene(SKCanvas canvas)
@@ -87,7 +93,8 @@ public readonly record struct SceneLayout(SKSizeI SceneSize, SKRect SceneDestina
 
     /// <summary>
     /// Composes the frame onto a canvas at the composition's pixel size: clears it to the ground, maps the scene, draws the
-    /// orb in its slot, then the page over the scene and a shown popup, each through the window's own pictures.
+    /// orb in its slot, then the page over the scene and a shown popup, each through the window's own pictures, and last a
+    /// mandatory startup failure's message, which needs no page frame.
     /// </summary>
     /// <param name="canvas">The composition's canvas, which this leaves mapped to the scene.</param>
     /// <param name="seconds">The frame's time, which animates the orb.</param>
@@ -107,6 +114,11 @@ public readonly record struct SceneLayout(SKSizeI SceneSize, SKRect SceneDestina
         if (PopupSource is { } popup)
         {
             painter.DrawLayer(canvas, SceneLayer.Popup, popup, PopupDestination);
+        }
+
+        if (StartupFailure is { } cause)
+        {
+            SceneDrawing.DrawStartupFailure(canvas, SceneBounds, cause);
         }
     }
 }

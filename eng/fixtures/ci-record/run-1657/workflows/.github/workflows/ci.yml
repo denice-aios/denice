@@ -1,0 +1,2748 @@
+name: CI
+
+# The full pipeline: the quality gate (build + test all six RIDs' code, run a test leg per RID, gate coverage per RID,
+# one gate job PRs must pass) PLUS, on a push to dev/main only, signing and a release.
+#
+# Version id: one leading `version` job computes it once (compute-version-once) and passes it to every OS job
+# and the release job as -p:Denice* args / outputs, so all jobs stamp the identical id. dev => -pre-release,
+# main => none. The number (MAJOR.MINOR, the git height, hash) is made once per commit and kept as its version file
+# (version-<commit SHA>), carried through merges and promotions; every later run of the commit reads it and adds only its
+# own channel (Tim: "WE MAKE THE VErsion FILE ONCE!  ITS LIVES THE LIFE OF THE COMMIT -> TROUGH JOINS UP TO FINAL BRANCH
+# -> THAT file is used to compute any BUILDS... BUT THE channel indicator CAN GET CHANGED on later builds.";
+# .github/actions/ci-version-file).
+#
+# Strong-name identity on every build (#87): every .NET build is public-signed with the strong-name public key (the
+# DENICE_STRONGNAME_PUBLICKEY secret; DENICE_REQUIRE_PUBLIC_KEY makes a missing key a hard fail), so a tested build
+# has the shipped build's assembly identity (Tim: "Make the fix, as part of 87."). The private key reaches push builds
+# only (each job's "Restore the strong-name keys" step, eng/ci-restore-signing-key.sh public|private).
+#
+# Signing (push only, decision signing-mechanisms): each OS job strong-name-signs its build (from the
+# DENICE_STRONGNAME_SNK secret; DENICE_REQUIRE_SIGNED makes a missing key a hard fail so CI never ships
+# unsigned — no-committed-keys), then codesign (mac) / the Windows signing hand-off (.github/actions/windows-sign:
+# today signtool+timestamp with the test certificate, later SignPath) / cosign-keyless (all six) its two install
+# layouts, checksum and cosign them, and upload them. The release job gathers all six and publishes one
+# release: pre-release from dev, full release from main (channel-by-prerelease-id).
+#
+# What ships (Tim, 14-16 November 2026; rust/REQUIREMENTS.md): per platform one install layout, built by
+# eng/build-install-layout.sh from ONE build id for both halves: the Rust loader `denice`, and versions/<version>/ with
+# the versioned Rust entry `denice-v<version>-<rid>` (named by the build itself), Denice Runtime (.NET, a DLL) with its
+# self-contained runtime, and the loader that version carries. Each OS job also runs the end-to-end loader test
+# (eng/loader-e2e-test.sh) on its native platform; the Rust gate (eng/rust-checks.sh) runs per OS in rust-gate.
+#
+# A single runner cannot host both `codesign` (macOS-only) and `signtool` (Windows-only), so each OS job
+# verifies its own native signature right after signing (a hard `needs:` dependency of the release), and the
+# release job — on macOS — re-verifies the mac codesign seals plus every cosign signature (the one cross-platform
+# check). Nothing publishes if any of these fail (verify-sigs-before-publish).
+#
+# The .NET SDK version is read straight from global.json (dotnet-install --jsonfile) so the pin has ONE source (pin-sdk-10.0.100-ga, moved to the current patch after the macOS 26 upgrade); installed with Microsoft's official dotnet-install script
+# through eng/devsetup (.github/actions/install-pinned-dotnet), the same install a developer runs. The Rust toolchains,
+# cargo tools and Zig are installed the same way, from rust-toolchain.toml and eng/dev-tools.json. Every third-party action is pinned by immutable commit id (pin-actions-by-commit-id).
+#
+# Build proof reuse (Tim, 2026-11-30: "WE need to capture the passing build and have the build step CHECK and rerun if
+# needed"; "have that applied for EVERY stage/job"). Every job unit (a job, or one matrix leg) has a proof key: the source
+# without .github/, docs/, design/ and *.md, the unit's own job definition with the local actions and workflows it uses, its matrix
+# values and the keys of the units whose outputs it consumes (.github/actions/ci-proof-plan). The plan job looks up a
+# passing proof for each; a unit with one does not start, a restore leg republishes its artifacts for the jobs that read
+# them, and the gate takes its recorded result. A unit without one runs and its last step saves proof-<key> if it passed
+# (.github/actions/ci-proof-save). Signing, publishing and release-proof are never reused: a push builds and signs in its
+# own run (the version, channel and strong-name key are baked in at build time), with its tests skipped when proven.
+
+on:
+  # Pull requests into every policy branch get CI (each stage's default units, .github/ci-units.yml). Pushes to
+  # fast, dev and main release (Tim, 2026-11-29: "All above fast does a release"): fast internal builds, dev
+  # pre-releases, main releases; working pushes run CI but never release. A pull request adds systems to its own run
+  # with a `CI: +name ...` line in its description (Tim, 2026-12-09: "I want the PRs to specify this without A physical
+  # cange to the CI.yaml script becuase that needs to be conssitent all the time."). The line is read when the run
+  # starts. Editing a pull request (its description, title or base) starts no run, so a changed CI line takes effect
+  # with the next push.
+  pull_request:
+    branches: [working, fast, dev, main]
+    types: [opened, synchronize, reopened]
+  # working pushes build and upload the normal artifacts with releases suppressed (ship=false below);
+  # dev publishes pre-releases and main public releases.
+  push:
+    branches: [working, fast, dev, main]
+  # GitHub's merge queue (Tim, 2026-11-30: batch merges so CI is not one PR at a time): each queued group of PRs is
+  # built on top of the latest target branch and must pass `gate` before the whole group merges; a failing group is
+  # split by GitHub until the breaking PR is found. A merge group never signs or releases (those run on the push the
+  # merge makes).
+  merge_group:
+    types: [checks_requested]
+  # No inputs retains the Windows GPU fixture-only dispatch.
+  workflow_dispatch:
+    inputs:
+      probe_request:
+        description: Probe request YAML (normally supplied by eng/probe.sh or eng/probe.ps1)
+        required: false
+        type: string
+      probe_sha:
+        description: Exact SHA checked out by the workflow and every build
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+# One run at a time per branch for pushes, queued (never cancelled), so releases publish in order; a newer push to a
+# PR cancels that PR's older run.
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && 'ci-probe' || 'ci' }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Which keys sign each OS (docs/signing-switchover.md). Each is a repository variable (Settings > Secrets and variables >
+# Actions > Variables); unset means `test`, the self-signed CI certificates. Moving to the real keys is a change of
+# settings, not of this file: set the new secrets, then flip the variable.
+#   DENICE_MACOS_SIGNING    test | developer-id  (developer-id: codesign --timestamp, notarize + staple the app and DMG)
+#   DENICE_WINDOWS_SIGNING  test | signpath      (signpath: the signing hand-off goes to SignPath instead of signtool)
+env:
+  CI_PROBE: ${{ github.event_name == 'workflow_dispatch' && inputs.probe_request != '' }}
+  DENICE_MACOS_SIGNING: ${{ vars.DENICE_MACOS_SIGNING || 'test' }}
+  DENICE_WINDOWS_SIGNING: ${{ vars.DENICE_WINDOWS_SIGNING || 'test' }}
+  # Issue #30: coverlet's in-process collector drops any failure to flush a module's hits at session end unless this is
+  # 1; with it, the failure (and any module it could not find) is written to the test host's VSTest diagnostic log, which
+  # every CI test run keeps (Directory.Build.props, VSTestDiag). A module it skips is flushed at process exit instead,
+  # racing the collector's read of the same file.
+  COVERLET_DATACOLLECTOR_INPROC_EXCEPTIONLOG_ENABLED: 1
+
+jobs:
+  # The run plan (see "Build proof reuse" above): which units run here and which reuse a passing proof.
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read              # proof lookup and download across runs
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      tasks: ${{ steps.plan.outputs.tasks }}
+      version: ${{ steps.plan.outputs.version }}
+      version_tests: ${{ steps.plan.outputs.version_tests }}
+      gpu_proof_save: ${{ steps.plan.outputs.gpu_proof_save }}
+      stage: ${{ steps.plan.outputs.stage }}
+      run: ${{ steps.plan.outputs.run }}
+      matrices: ${{ steps.plan.outputs.matrices }}
+      mac_matrix: ${{ steps.plan.outputs.mac_matrix }}
+      proven: ${{ steps.plan.outputs.proven }}
+      restore: ${{ steps.plan.outputs.restore }}
+      units: ${{ steps.plan.outputs.units }}
+      keys: ${{ steps.plan.outputs.keys }}
+      test_inputs: ${{ steps.plan.outputs.test_inputs }}
+      need_version: ${{ steps.plan.outputs.need_version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # A pinned probe's version is the commit's git height (.github/actions/ci-proof-plan), counted over the history.
+          fetch-depth: 0
+      - id: plan
+        uses: ./.github/actions/ci-proof-plan
+        with:
+          github-token: ${{ github.token }}
+          probe-request: ${{ inputs.probe_request }}
+          probe-sha: ${{ inputs.probe_sha }}
+          probe-public-key: ${{ inputs.probe_request != '' && secrets.DENICE_STRONGNAME_PUBLICKEY || '' }}
+          linux-gpu-runner: ${{ inputs.probe_request != '' && vars.DENICE_LINUX_GPU_PROBE_RUNNER || vars.DENICE_LINUX_GPU_RUNNER }}
+          windows-gpu-runner: ${{ vars.DENICE_WINDOWS_GPU_RUNNER }}
+
+  # Republishes the artifacts of reused units that a job running here reads (the plan's restore list).
+  restore:
+    needs: plan
+    if: needs.plan.outputs.restore != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.restore) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions/ci-proof-restore
+      - uses: ./.github/actions/ci-proof-restore
+        with:
+          name: ${{ matrix.name }}
+          run-id: ${{ matrix.run_id }}
+          github-token: ${{ github.token }}
+
+  version:
+    needs: plan
+    # Every run (not only one that builds), so each run's commit has its version file and a later run of the commit, or
+    # the merge that carries it, finds it (.github/actions/ci-version-file).
+    if: needs.plan.outputs.mode != 'legacy'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read              # version file lookup and download across runs
+    outputs:
+      height: ${{ needs.plan.outputs.mode == 'probe' && fromJSON(needs.plan.outputs.version).height || steps.id.outputs.height }}
+      patch: ${{ needs.plan.outputs.mode == 'probe' && fromJSON(needs.plan.outputs.version).patch || steps.id.outputs.patch }}
+      hash: ${{ needs.plan.outputs.mode == 'probe' && fromJSON(needs.plan.outputs.version).hash || steps.id.outputs.hash }}
+      channel: ${{ needs.plan.outputs.mode == 'probe' && fromJSON(needs.plan.outputs.version).channel || steps.id.outputs.channel }}
+      # The single assembled version string (compute-build-id.sh is its sole owner): `tag` = MSBuild Version /
+      # release tag (no +hash), `version` = SemVer / InformationalVersion (with +hash). Every downstream job
+      # consumes these — no job re-reads version.props or re-applies -pre-release (compute-version-once).
+      tag: ${{ needs.plan.outputs.mode == 'probe' && fromJSON(needs.plan.outputs.version).tag || steps.id.outputs.tag }}
+      version: ${{ needs.plan.outputs.mode == 'probe' && fromJSON(needs.plan.outputs.version).version || steps.id.outputs.version }}
+      # 'true' when this push changed something Denice ships (anything but Markdown and docs/); only then is a release
+      # published and proven.
+      ship: ${{ steps.ship.outputs.ship }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: ship
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          ship=true
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then ship=false; fi
+          # working is the default branch for quick merges: its pushes build and upload artifacts but never release.
+          if [ "${{ github.ref }}" = refs/heads/working ]; then ship=false; fi
+          if [ "$ship" = true ] && [ "${{ github.event_name }}" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            changed="$(git diff --name-only "$BEFORE" "$GITHUB_SHA")"
+            if [ -n "$changed" ] && ! grep -vE '(^docs/|^design/|\.md$)' <<< "$changed" > /dev/null; then ship=false; fi
+          fi
+          echo "ship=$ship" >> "$GITHUB_OUTPUT"
+          echo "ships a release: $ship"
+      - name: Test the version (the height; a second run of a commit keeps its number and changes only the channel)
+        if: needs.plan.outputs.mode != 'probe' || needs.plan.outputs.version_tests == 'true'
+        run: eng/test-compute-build-id.sh
+      - id: id
+        if: needs.plan.outputs.mode != 'probe'
+        # The number comes from the commit's version file, made once by the commit's first run (Tim: "WE MAKE THE VErsion
+        # FILE ONCE!"); the channel is this run's own. pull_request => channel 'pr-<number>' (pr-build-version-channel: a
+        # PR build is not a pre-release, and the number makes each build's evidence identifiable). push to fast => 'fast'
+        # (-internal); push to dev => 'dev'; push to main => '' (no prerelease).
+        uses: ./.github/actions/ci-version-file
+        with:
+          github-token: ${{ github.token }}
+          channel: ${{ github.event_name == 'merge_group' && 'merge-queue' || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.ref == 'refs/heads/dev' && 'dev' || (github.ref == 'refs/heads/fast' && 'fast' || (github.ref == 'refs/heads/working' && 'working' || ''))) }}
+      - name: Test the checkout's base (read from the merge commit, not the pull request event)
+        run: eng/test-checkout-base.sh
+      - name: Capture immutable ordinary CI checkout provenance
+        env:
+          SOURCE_REPOSITORY: ${{ github.repository }}
+          SOURCE_RUN_ID: ${{ github.run_id }}
+          SOURCE_PR: ${{ github.event.pull_request.number || 0 }}
+          SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          # The base is the one the checkout was made on, a commit of the pull request's base branch: the event's base.sha is
+          # the base GitHub recorded for the pull request and is not updated when the branch moves, and the GPU jobs check
+          # the checkout's parents against the base written here.
+          branch=""
+          if [ -n "${GITHUB_BASE_REF:-}" ]; then
+            git fetch --no-tags --quiet origin "+refs/heads/$GITHUB_BASE_REF:refs/remotes/origin/$GITHUB_BASE_REF"
+            branch="origin/$GITHUB_BASE_REF"
+          fi
+          SOURCE_BASE="$(eng/checkout-base.sh "$SOURCE_HEAD" HEAD "$branch")"
+          mkdir -p "$RUNNER_TEMP/denice-media-source"
+          jq -n --arg repository "$SOURCE_REPOSITORY" --arg run "$SOURCE_RUN_ID" --arg pr "$SOURCE_PR" --arg head "$SOURCE_HEAD" --arg base "$SOURCE_BASE" --arg checkout "$(git rev-parse HEAD)" '{repository:$repository,run_id:$run,pr:$pr,head_sha:$head,base_sha:$base,checkout_sha:$checkout}' > "$RUNNER_TEMP/denice-media-source/source.json"
+      - name: Retain immutable ordinary CI source provenance
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-source
+          path: ${{ runner.temp }}/denice-media-source/source.json
+          if-no-files-found: error
+          overwrite: ${{ env.CI_PROBE == 'true' }}
+          retention-days: 30   # a few hundred bytes; a GPU run for this head may be approved days later
+
+  macos:
+    needs: [version, plan]
+    if: contains(needs.plan.outputs.run, '"macos"')
+    # One shared job, native on each Mac CPU (75% per OS and CPU target, no pooling): osx-arm64 on Apple Silicon,
+    # osx-x64 on Intel. Steps that cross-build, sign or ship both RIDs run once, on the osx-arm64 leg.
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrices).macos }}
+    runs-on: ${{ fromJSON(matrix.runner) }}
+    outputs:
+      # Only the osx-arm64 leg sets it; a leg whose value is empty does not overwrite another leg's (matrix job outputs).
+      gpu_tests_osx_arm64: ${{ steps.gpu.outputs.osx_arm64 }}
+    permissions:
+      contents: read
+      id-token: write            # cosign keyless (ambient GitHub OIDC) on a push
+      actions: read              # the build fingerprint reads the comparison run's manifest
+    env:
+      # 'true' when this unit's tests are proven by a reused proof, so it runs only to build and sign (a push).
+      TESTS_PROVEN: ${{ (needs.plan.outputs.mode == 'probe' && !fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].tests.run) || contains(fromJSON(needs.plan.outputs.proven), format('macos/{0}', matrix.rid)) }}
+      PROBE_BUILD_RUN: ${{ fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].build.run }}
+      PROBE_BUILD_RIDS: ${{ join(fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].build.scope.rids, ' ') }}
+      PROBE_FILTERED: ${{ fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].tests.scope.filtered }}
+      TEST_FILTER: ${{ fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].tests.scope.filter || matrix.filter }}
+      AG: -p:DeniceHeight=${{ needs.version.outputs.height }} -p:DenicePatch=${{ needs.version.outputs.patch }} -p:DeniceHash=${{ needs.version.outputs.hash }} -p:DeniceChannel=${{ needs.version.outputs.channel }} -p:DeniceTag=${{ needs.version.outputs.tag }} -p:DeniceVersion=${{ needs.version.outputs.version }}
+      # Release file names carry the full build version (Tim, pkg-fcfb11e1ba8c semver-form b): denice-v<version>-<rid>.
+      DENICE_ASSET_VERSION: ${{ needs.version.outputs.version }}
+      # The same build id for eng/build-install-layout.sh, which stamps .NET (-p:Denice*) and Rust (DENICE_VERSION) alike.
+      DENICE_HEIGHT: ${{ needs.version.outputs.height }}
+      DENICE_PATCH: ${{ needs.version.outputs.patch }}
+      DENICE_HASH: ${{ needs.version.outputs.hash }}
+      DENICE_CHANNEL: ${{ needs.version.outputs.channel }}
+      DENICE_TAG: ${{ needs.version.outputs.tag }}
+      DENICE_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Restore the selected build
+        id: probe-build
+        if: env.CI_PROBE == 'true' && env.PROBE_BUILD_RUN != 'true'
+        uses: ./.github/actions/ci-probe-build
+        with:
+          name: ${{ fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].build.artifacts[0] }}
+          unit: ${{ fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].build.unit }}
+          keys: ${{ needs.plan.outputs.keys }}
+          artifacts: ${{ join(fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].build.artifacts, ' ') }}
+          restore-run: ${{ fromJSON(needs.plan.outputs.units)[fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].build.unit].hit.run_id }}
+          github-token: ${{ github.token }}
+      # The runner image turns on Reduce Motion (actions/runner-images configure-system.sh). Denice follows it and plays
+      # the reduced boot show (no jitter, no thump, no slides), which the recording GPU fixtures and the diagnostics
+      # video must not show, so it is off before anything runs; it is read back and required.
+      - name: Turn off Reduce Motion
+        run: |
+          defaults write com.apple.universalaccess reduceMotion -bool false
+          [ "$(defaults read com.apple.universalaccess reduceMotion)" = 0 ]
+      - uses: ./.github/actions/install-pinned-dotnet
+      - uses: ./.github/actions/build-patched-cefglue
+      - name: Restore the strong-name keys (public key on every build; private key on push only)
+        shell: bash
+        env:
+          DENICE_STRONGNAME_PUBLICKEY: ${{ secrets.DENICE_STRONGNAME_PUBLICKEY }}
+          DENICE_STRONGNAME_SNK: ${{ github.event_name == 'push' && secrets.DENICE_STRONGNAME_SNK || '' }}
+        run: eng/ci-restore-signing-key.sh ${{ github.event_name == 'push' && 'private' || 'public' }}
+      # Only the osx-arm64 leg runs the install; the Intel leg builds with the runner's rustup, which fetches the
+      # pinned toolchain (rust/rust-toolchain.toml) the first time cargo runs, as its layout build always has.
+      - uses: ./.github/actions/install-pinned-rust
+        if: matrix.rid == 'osx-arm64'
+      - name: Build (the lint/analyzer gate too)
+        if: env.CI_PROBE != 'true' || env.PROBE_BUILD_RUN == 'true'
+        run: |
+          mkdir -p evidence
+          dotnet build -c Release $AG -bl:evidence/macos-build.binlog
+      # The report (eng/fingerprint/fingerprint.cs) decides nothing; its manifest keys the test results (ci-test-reuse).
+      - id: fingerprint
+        uses: ./.github/actions/build-fingerprint
+        with:
+          rid: ${{ matrix.rid }}
+          version: ${{ needs.version.outputs.version }}
+      - name: Build both mac install layouts (loader + versioned entry + Denice Runtime)
+        if: env.CI_PROBE != 'true' || env.PROBE_BUILD_RUN == 'true'
+        id: layouts
+        run: |
+          # The osx-arm64 leg builds both layouts (it signs, stages and ships both); the Intel leg builds the one its own
+          # checks use.
+          if [ "$CI_PROBE" = true ]; then
+            for rid in $PROBE_BUILD_RIDS; do eng/build-install-layout.sh "$rid" "layouts/$rid"; done
+          else
+            if [ "${{ matrix.rid }}" = osx-arm64 ]; then eng/build-install-layout.sh osx-arm64 layouts/osx-arm64; fi
+            eng/build-install-layout.sh osx-x64 layouts/osx-x64
+          fi
+      - name: Retain the exact selected build
+        if: env.CI_PROBE == 'true' && env.PROBE_BUILD_RUN == 'true'
+        uses: ./.github/actions/ci-probe-build
+        with:
+          name: ${{ fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].build.artifacts[0] }}
+          unit: ${{ fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].build.unit }}
+          keys: ${{ needs.plan.outputs.keys }}
+          artifacts: ${{ join(fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].build.artifacts, ' ') }}
+          github-token: ${{ github.token }}
+      - name: Cross-RID selects exactly one platform library (host != target)
+        if: (matrix.rid == 'osx-arm64') && env.TESTS_PROVEN != 'true'
+        # Regression guard for scan-resolutions #1: a self-contained cross-RID publish must reference and bundle
+        # exactly ONE Denice.CrossPlatform.<OS> library. The per-OS legs can never catch a mis-selection
+        # because each job's host matches its RID; this runs a TRUE cross-build (macOS host -> linux-x64 target).
+        #
+        # -m:1 (single MSBuild node) is load-bearing, not a preference. A self-contained cross-RID publish evaluates
+        # the same projects twice — once with the RuntimeIdentifier set and once with the SDK's RID stripped for the
+        # app's library references — and both instances write the SAME bin/Release/net10.0 output, because that path
+        # does not vary by RID. Reproduced locally: a plain `dotnet build` builds every project once, while this
+        # publish builds 5 of 7 twice. On parallel nodes the two writers can hit one generated file in the same
+        # instant, which fails the step with "GenerateDepsFile ... deps.json ... used by another process" (seen on
+        # the dev merge of PR #52, run 33440630677). Serializing removes the race; the underlying double-build is
+        # issue #56, and this flag comes out when that is fixed.
+        run: eng/check-single-platform-lib.sh linux-x64 -m:1 $AG
+      # Per-target coverage (75% independently per OS and CPU): DENICE_COVERAGE_TARGET puts each run's reports under
+      # TestResults/<rid>/ (Directory.Build.props), each target's reports are retained on their own, and the `coverage`
+      # job gates each target separately — the Rosetta (osx-x64) run never pools with the native (osx-arm64) run.
+      - name: Record this Mac's graphics hardware (evidence for the native CEF fixtures)
+        if: env.TESTS_PROVEN != 'true'
+        # CI 46187663175: on macos-15-intel every CEF fixture child exited 133 after "GLDisplayEGL::Initialize failed";
+        # this records which GPU, Metal support and displays each hosted leg actually has. A command that fails is recorded
+        # in the evidence and as a warning, by name and exit code; the evidence file itself must be written.
+        run: |
+          mkdir -p evidence
+          out="evidence/graphics-${{ matrix.rid }}.txt"
+          : > "$out"
+          record() {
+            if "$@" >> "$out" 2>&1; then :; else
+              rc=$?
+              echo "$* exited $rc" >> "$out"
+              echo "::warning title=Graphics evidence incomplete::$* exited $rc on ${{ matrix.rid }}"
+            fi
+          }
+          record uname -m
+          record sysctl -n machdep.cpu.brand_string hw.model
+          record system_profiler SPDisplaysDataType
+          cat "$out"
+      - name: Reuse the test projects whose build output has a passing proof (layer 4 of #83)
+        id: tests
+        if: env.TESTS_PROVEN != 'true'
+        uses: ./.github/actions/ci-test-reuse
+        with:
+          unit: macos/${{ matrix.rid }}
+          job: macos
+          rid: ${{ matrix.rid }}
+          matrix: ${{ toJSON(matrix) }}
+          filter: ${{ env.TEST_FILTER }}
+          manifest: ${{ steps.fingerprint.outputs.manifest }}
+          test-inputs: ${{ needs.plan.outputs.test_inputs }}
+          github-token: ${{ github.token }}
+      - name: Test ${{ matrix.rid }} (native, must run as ${{ matrix.arch }})
+        if: env.TESTS_PROVEN != 'true' && steps.tests.outputs.run == 'true'
+        env:
+          DENICE_COVERAGE_TARGET: ${{ matrix.rid }}
+          DENICE_EXPECT_ARCH: ${{ matrix.arch }}
+          SOLUTION: ${{ steps.tests.outputs.solution }}
+          # Every test runs in the first pass, with coverage, which the per-target gate reads. The tests that measure real time
+          # (the desktop scenarios' sound-and-picture sync, the orb's cost) run again in a second pass without coverage
+          # collection, which slows the code many times over: their real-time limits are enforced there only, and the
+          # coverage pass checks everything else (CoverageRun in the tests; Tim, 2026-12-10).
+          REAL_TIME_TESTS: >-
+            Denice.CrossPlatform.Tests.DesktopExecutionTests.NativeDesktopCompletesWithRenderedContent
+            Denice.CrossPlatform.Tests.OrbCostTests.
+        # At a user-launched app's priority, not the runner's QoS clamp (eng/macos/run-unclamped.sh, issue #195).
+        run: |
+          set -euo pipefail
+          real=""
+          for name in $REAL_TIME_TESTS; do
+            real+="${real:+|}FullyQualifiedName~$name"
+          done
+          scope="${TEST_FILTER:+($TEST_FILTER)&}"
+          # Each pass runs through eng/rerun-unstable-tests.py, which reruns once, alone, a failed test whose failure's
+          # message carries the signature of one of its Unstable causes, and passes it only when every failure was one and
+          # passed again.
+          python3 -IB eng/rerun-unstable-tests.py dotnet-test --label macos-${{ matrix.rid }} --trx-name macos-${{ matrix.rid }}.trx -- \
+            eng/macos/run-unclamped.sh dotnet test "$SOLUTION" -c Release $AG ${TEST_FILTER:+--filter "$TEST_FILTER"} -l "console;verbosity=detailed"
+          # An empty RunSettingsFilePath drops the shared .runsettings (Directory.Build.props), whose collector is coverage.
+          python3 -IB eng/rerun-unstable-tests.py dotnet-test --label macos-${{ matrix.rid }}.real-time --trx-name macos-${{ matrix.rid }}.real-time.trx -- \
+            eng/macos/run-unclamped.sh dotnet test "$SOLUTION" -c Release $AG --no-build -p:RunSettingsFilePath= --filter "$scope($real)" -l "console;verbosity=detailed"
+      - name: Require results for the selected tests
+        if: env.CI_PROBE == 'true' && env.TESTS_PROVEN != 'true'
+        shell: bash
+        env:
+          PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
+        run: |
+          "$PYTHON" -IB eng/ci-check-test-results.py "${{ matrix.rid }}" "$TEST_FILTER" "TestResults/${{ matrix.rid }}"
+      - name: Save a proof for each test project that ran here
+        if: env.TESTS_PROVEN != 'true' && steps.tests.outputs.run == 'true'
+        uses: ./.github/actions/ci-test-reuse/save
+        with:
+          keys: ${{ steps.tests.outputs.keys }}
+          save: ${{ steps.tests.outputs.save }}
+      - name: Count the GpuHardware tests this leg executed (the gate requires more than 0 on the main stage)
+        # osx-arm64 is the only Mac leg that runs Category=GpuHardware (the Intel leg filters it out, see the `mac` step).
+        # TRX carries no xUnit traits, so the GpuHardware test names come from discovery with the same filter the GPU
+        # fixture checks use, and each TRX result of one of those tests with outcome Passed counts as executed. A filter
+        # that discovery ignored (every test listed) fails here instead of counting every test as a GPU test.
+        id: gpu
+        if: (matrix.rid == 'osx-arm64') && env.TESTS_PROVEN != 'true' && env.PROBE_FILTERED != 'true'
+        run: |
+          set -euo pipefail
+          listing="evidence/gpu-tests-discovered-${{ matrix.rid }}.txt"
+          dotnet test tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release $AG --no-build --list-tests \
+            --filter Category=GpuHardware 2>&1 | tee "$listing"
+          results="TestResults/${{ matrix.rid }}/Denice.CrossPlatform.Tests/macos-${{ matrix.rid }}"
+          count="$(python3 - "$listing" "$results.trx" "$results.real-time.trx" <<'PY'
+          import re, sys, xml.etree.ElementTree as ET
+          listing, trxs = sys.argv[1], sys.argv[2:]
+          def base(name): return name.split("(", 1)[0].strip()
+          discovered = {base(line) for line in open(listing) if re.match(r"^\s+Denice\.", line)}
+          # Both passes of the test step: with coverage, and the real-time tests without it.
+          results = [r for trx in trxs for r in ET.parse(trx).getroot().iter() if r.tag.endswith("UnitTestResult")]
+          if not discovered:
+              sys.exit("::error::discovery listed no Category=GpuHardware tests")
+          if len(discovered) >= len({base(r.get("testName")) for r in results}):
+              sys.exit("::error::discovery listed every test: the Category=GpuHardware filter was not applied")
+          print(sum(1 for r in results if base(r.get("testName")) in discovered and r.get("outcome") == "Passed"))
+          PY
+          )"
+          echo "GpuHardware tests executed on ${{ matrix.rid }}: $count" | tee -a "$listing"
+          echo "osx_arm64=$count" >> "$GITHUB_OUTPUT"
+          # The start's timeline the screen fixture logged (main, first frame, ready), into the summary and the evidence.
+          bash eng/startup-times.sh ${{ matrix.rid }} "$results.real-time.trx" \
+            | tee "evidence/startup-times-${{ matrix.rid }}.txt" >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain ${{ matrix.rid }} coverage for the per-target gate
+        if: env.TESTS_PROVEN != 'true' && env.PROBE_FILTERED != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-${{ matrix.rid }}
+          path: |
+            TestResults/${{ matrix.rid }}/**/coverage.cobertura.xml
+            !TestResults/${{ matrix.rid }}/**/In/**
+          if-no-files-found: error
+          overwrite: ${{ env.CI_PROBE == 'true' }}
+          retention-days: 90  # as long as a proof that records it (ci-proof-save)
+      - name: End-to-end loader test on ${{ matrix.rid }} (install, update, loader replacement, fallback; rust/REQUIREMENTS.md E1)
+        if: env.TESTS_PROVEN != 'true'
+        # A normal pass takes 1 to 5 min; the script's own limits (8 min a build, 60 s a run) end a stuck part first and
+        # record its processes into the evidence (evidence/loader-e2e); this limit is the backstop.
+        timeout-minutes: 15
+        run: eng/loader-e2e-test.sh ${{ matrix.rid }} "$RUNNER_TEMP/e2e" evidence/loader-e2e
+      - name: Development-Mac runner scripts (tool cache verify/refill, owned-folder removal; temporary folders, local stand-ins, no network)
+        if: (matrix.rid == 'osx-arm64') && env.TESTS_PROVEN != 'true'
+        run: |
+          bash eng/mac-runner/test-cache.sh
+          bash eng/mac-runner/test-remove.sh
+      - name: Install script tests (macOS and the Linux branch; temporary HOME, no network; download verification with a fake cosign; rust/REQUIREMENTS.md I3 I4 I6 I11)
+        if: (matrix.rid == 'osx-arm64') && env.TESTS_PROVEN != 'true'
+        run: eng/install/test-install.sh
+      - name: Build the install-test layout on a release channel (install.sh installs only internal, pre-release and stable builds)
+        if: env.TESTS_PROVEN != 'true'
+        # A pull-request (-pr-<n>) or working (-working) build is on no release channel, so install.sh correctly refuses
+        # it. The install tests then use a local -internal copy built from the same commit, never published; a push to
+        # fast, dev or main already builds on its release channel and is tested as built. The copy keeps the version job's
+        # number (DENICE_HEIGHT, DENICE_HASH) and only its channel is -internal (eng/compute-build-id.sh).
+        shell: bash
+        run: |
+          case "${DENICE_CHANNEL:-}" in
+            fast|dev|"") echo "INSTALL_TEST_LAYOUT=layouts/${{ matrix.rid }}" >> "$GITHUB_ENV" ;;
+            *) env -u DENICE_PATCH -u DENICE_CHANNEL -u DENICE_TAG -u DENICE_VERSION \
+                 eng/build-install-layout.sh ${{ matrix.rid }} "$RUNNER_TEMP/install-test-layout" fast
+               echo "INSTALL_TEST_LAYOUT=$RUNNER_TEMP/install-test-layout" >> "$GITHUB_ENV" ;;
+          esac
+      - name: Install the real ${{ matrix.rid }} layout with the install script, run it, find it from a new login shell's PATH, uninstall (pkg-d4e90c3ce176; rust/REQUIREMENTS.md I3 I5)
+        if: env.TESTS_PROVEN != 'true'
+        run: eng/install/test-real-install.sh ${{ matrix.rid }} "$INSTALL_TEST_LAYOUT" "$RUNNER_TEMP/real-install"
+      - name: Upload build evidence (coverage + test results + binlog)
+        # ci-uploads-build-evidence / evidence-on-pr-builds: runs on pull_request AND push, success AND failure
+        # (if: always(), never push-gated) so a failing leg's diagnostics are downloadable. Evidence carries no
+        # binaries or signing material — a different risk class than the push-only signed artifacts below.
+        if: (always()) && env.TESTS_PROVEN != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evidence-macos-${{ matrix.rid }}
+          if-no-files-found: warn
+          overwrite: ${{ env.CI_PROBE == 'true' }}
+          retention-days: 90  # as long as a proof that records it (ci-proof-save)
+          path: |
+            # Each test run's unstable-test reruns (eng/rerun-unstable-tests.py): its JSON report and each rerun's own results.
+            evidence/unstable-reruns/**
+            # The loader end-to-end test's build logs, its runs' errors and any hang records (eng/loader-e2e-test.sh).
+            evidence/loader-e2e/**
+            evidence/*.binlog
+            evidence/*.lcov
+            evidence/graphics-*.txt
+            evidence/gpu-tests-discovered-*.txt
+            evidence/startup-times-*.txt
+            **/TestResults/**/coverage.cobertura.xml
+            **/TestResults/**/*.trx
+            **/TestResults/**/diag/*
+            **/TestResults/**/*.dmp
+            **/TestResults/**/Sequence_*.xml
+            tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/*/execution.log
+            tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/*/audio-*
+            tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/*/hang-sample.txt
+            tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/*/hang-sample-status.txt
+            tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/desktop-recovery-audio/*.mp4
+      - name: Upload the screen recordings (None, Diagnostics into Golden Right and back; Diagnostics driven by the core)
+        # The screen fixtures' MP4s on the Mac GPU leg, on their own so they can be watched without the evidence bundle.
+        if: (always()) && env.TESTS_PROVEN != 'true' && matrix.rid == 'osx-arm64'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screen-recording-macos-${{ matrix.rid }}
+          if-no-files-found: warn
+          overwrite: ${{ env.CI_PROBE == 'true' }}
+          retention-days: 90
+          path: |
+            tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/desktop-screen/*.mp4
+            tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/desktop-diagnostics/*.mp4
+      - name: Retain the selected test results
+        if: env.CI_PROBE == 'true' && env.TESTS_PROVEN != 'true'
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: ${{ fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].tests.unit }}
+          keys: ${{ needs.plan.outputs.keys }}
+          artifacts: ${{ join(fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].tests.artifacts, ' ') }}
+
+      # The one diagnostics test step (Tim, 2026-12-04: "we need a final test that will run the given "diagnostics test
+      # script" for that build and output the result"): Denice launched through its real loader from this run's
+      # osx-arm64 layout, recording, running the script diagnostics/this-build names. It runs on every run of this leg,
+      # proven or not, so a release always has this build's recording and result. It needs only the layouts, so it runs
+      # after a failed test step too: the recording never depends on the tests, and the job still fails on them.
+      # First the rules its log is held to (eng/check-diagnostics-log.sh) are tested on logs written for the purpose.
+      # Whether this leg records this build's diagnostics run, decided once for the steps that test and make it: the
+      # osx-arm64 leg, with its layouts built (or, in a probe, with the diagnostics asked for and the layouts or the probe's
+      # build ready).
+      - name: Decide whether this leg records the diagnostics run
+        id: diagnostics-plan
+        if: ${{ !cancelled() && matrix.rid == 'osx-arm64' &&
+          ((needs.plan.outputs.mode != 'probe' && steps.layouts.outcome == 'success') ||
+          (fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].diagnostics.run &&
+          (steps.layouts.outcome == 'success' || steps.probe-build.outcome == 'success'))) }}
+        run: echo "run=true" >> "$GITHUB_OUTPUT"
+      - name: The diagnostics log rules fail a wrong run and pass a right one
+        id: diagnostics-log-rules
+        if: ${{ !cancelled() && steps.diagnostics-plan.outputs.run == 'true' }}
+        run: bash eng/test-check-diagnostics-log.sh
+      # Then the step's own teardown evidence, on a fake loader: a hung teardown's stacks are kept at each mark, every file
+      # the result names is complete, and the log says how long teardown took.
+      - name: The diagnostics run keeps a hung teardown's stacks
+        id: diagnostics-teardown-evidence
+        if: ${{ !cancelled() && steps.diagnostics-plan.outputs.run == 'true' }}
+        run: bash eng/test-run-diagnostics.sh
+      - name: Diagnostics run through the real loader (this build's script, recorded)
+        id: diagnostics
+        if: ${{ !cancelled() && steps.diagnostics-plan.outputs.run == 'true' }}
+        env:
+          DIAGNOSTICS_SCRIPTS: ${{ fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].diagnostics.script_paths }}
+        run: bash eng/run-diagnostics.sh layouts/osx-arm64 osx-arm64 diagnostics-out
+      - name: Upload the diagnostics recording and result
+        if: always() && matrix.rid == 'osx-arm64' && (env.CI_PROBE != 'true' || steps.diagnostics.outcome != 'skipped')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diagnostics-macos
+          if-no-files-found: ${{ env.CI_PROBE == 'true' && 'error' || 'warn' }}
+          overwrite: ${{ env.CI_PROBE == 'true' }}
+          retention-days: 90
+          path: diagnostics-out/
+      - name: Retain the selected diagnostics results
+        if: always() && env.CI_PROBE == 'true' && steps.diagnostics.outcome == 'success'
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: diagnostics/macos/osx-arm64
+          keys: ${{ needs.plan.outputs.keys }}
+          artifacts: diagnostics-macos
+      - name: Install cosign (keyless signing)
+        if: matrix.rid == 'osx-arm64' && (github.event_name == 'push')
+        uses: ./.github/actions/install-cosign
+      - name: Sign mac binaries (codesign, hardened runtime + entitlements)
+        # DENICE_MACOS_CERT_P12 holds the test certificate today and the Developer ID Application certificate after the
+        # switch (docs/signing-switchover.md); the steps are the same, except that a Developer ID signature also gets
+        # Apple's secure timestamp (--timestamp), which notarization requires and which a self-signed cert cannot get.
+        if: matrix.rid == 'osx-arm64' && (github.event_name == 'push')
+        env:
+          P12_B64: ${{ secrets.DENICE_MACOS_CERT_P12 }}
+          P12_PW: ${{ secrets.DENICE_MACOS_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          case "$DENICE_MACOS_SIGNING" in
+            test) TS=""; echo "::notice::macOS signing: TEST certificate (self-signed, untrusted; no timestamp, not notarized). Set the repository variable DENICE_MACOS_SIGNING=developer-id to sign with the Developer ID." ;;
+            developer-id) TS="--timestamp" ;;
+            *) echo "::error::DENICE_MACOS_SIGNING is '$DENICE_MACOS_SIGNING'; it must be 'test' or 'developer-id' (docs/signing-switchover.md)."; exit 1 ;;
+          esac
+          WORK="$RUNNER_TEMP/macsign"; mkdir -p "$WORK"
+          printf '%s' "$P12_B64" | openssl base64 -d -A > "$WORK/cert.p12"
+          # ci-cert-expiry-check: fail the build if the CI signing cert is already expired. The p12->PEM
+          # modern-then-legacy fallback lives in one place (eng/p12-to-pem.sh) shared with the release export.
+          eng/p12-to-pem.sh "$WORK/cert.p12" "$P12_PW" "$WORK/cert.pem"
+          if ! openssl x509 -in "$WORK/cert.pem" -checkend 0 -noout; then
+            echo "::error::DENICE_MACOS_CERT_P12 is expired — regenerate the CI signing cert (decision ci-cert-expiry-check)."
+            exit 1
+          fi
+          KC="$WORK/build.keychain-db"; KP="$(openssl rand -base64 24)"
+          security create-keychain -p "$KP" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KP" "$KC"
+          security import "$WORK/cert.p12" -k "$KC" -P "$P12_PW" -T /usr/bin/codesign -A
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | sed s/\"//g)
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KP" "$KC" >/dev/null
+          # The CI cert is a self-signed, UNTRUSTED code-signing cert, so `find-identity -v` (valid-only) returns
+          # "0 valid identities found" (CSSMERR_TP_NOT_TRUSTED) and the old awk picked the word "valid", making
+          # `codesign --sign valid` fail with "valid: no identity found". codesign does NOT need the cert trusted,
+          # only present, so select the imported identity by its SHA-1 (list WITHOUT -v). codesign --verify --strict
+          # (the verify step) is a structural seal check and likewise needs no trust.
+          IDENTITY="$(security find-identity -p codesigning "$KC" | grep -oE '[0-9A-F]{40}' | head -1)"
+          if [ -z "$IDENTITY" ]; then echo "::error::No code-signing identity found in the build keychain after import."; exit 1; fi
+          # The DMG step signs with the same identity, keychain and timestamp choice (none of these is secret).
+          { echo "DENICE_MAC_IDENTITY=$IDENTITY"; echo "DENICE_MAC_KEYCHAIN=$KC"; echo "DENICE_MAC_TIMESTAMP=$TS"; } >> "$GITHUB_ENV"
+          # Denice's own executables in each layout: the loader app Denice.app (root + the copy the version carries;
+          # signing the app seals its program and Info.plist) and the versioned entry, which hosts .NET and so carries
+          # the JIT entitlements (decision mac-hardened-runtime). The .NET runtime's own .dylib files keep Microsoft's
+          # signatures.
+          for rid in osx-arm64 osx-x64; do
+            L="layouts/$rid"; V="$L/versions/$DENICE_ASSET_VERSION"
+            # Seal CEF from the inside out before the release manifest is generated.
+            # Keep the existing .NET and Skia vendor signatures and entry entitlements.
+            CEF="$V/CEF/Chromium Embedded Framework.framework"
+            while IFS= read -r -d '' native; do
+              if file -b "$native" | grep -q 'Mach-O'; then
+                codesign --force --options runtime $TS --keychain "$KC" --sign "$IDENTITY" "$native"
+              fi
+            done < <(find "$CEF/Libraries" -type f -print0)
+            codesign --force --options runtime $TS --keychain "$KC" --sign "$IDENTITY" "$CEF"
+            codesign --verify --deep --strict "$CEF"
+            # The browser helper apps (the standard set, eng/macos/helpers): each with only Chromium's entitlements for
+            # its variant, none for the base and Alerts apps. $sign_entitlements is empty or one --entitlements pair.
+            while IFS='|' read -r name _id entitlements; do
+              sign_entitlements=(); [ -z "$entitlements" ] || sign_entitlements=(--entitlements "$entitlements")
+              codesign --force --options runtime $TS ${sign_entitlements[@]+"${sign_entitlements[@]}"} --keychain "$KC" --sign "$IDENTITY" "$V/CEF/$name.app"
+              codesign --verify --strict "$V/CEF/$name.app"
+            done < <(source eng/macos/helpers/helper-apps.sh && helper_apps)
+            # Sign the root app once and copy it into the version: two separate signatures differ (each carries its
+            # own signing time), and ci-stage-layout.sh requires the carried loader to equal the root one.
+            # $TS is empty (test) or --timestamp (developer-id), so it is left unquoted on purpose.
+            codesign --force --options runtime $TS --keychain "$KC" --sign "$IDENTITY" "$L/Denice.app"
+            rm -rf "$V/Denice.app"; ditto "$L/Denice.app" "$V/Denice.app"
+            codesign --force --options runtime $TS --entitlements eng/signing/denice.entitlements --keychain "$KC" --sign "$IDENTITY" "$V/denice-v$DENICE_ASSET_VERSION-$rid"
+          done
+      - name: Notarize and staple Denice.app (developer-id only; skipped with a notice on the test certificate)
+        # Apple notarizes only Developer ID signatures. The root app is notarized and stapled, then copied over the
+        # carried copy again, because ci-stage-layout.sh requires the carried loader to equal the root one.
+        if: matrix.rid == 'osx-arm64' && (github.event_name == 'push')
+        env:
+          APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
+        run: |
+          set -euo pipefail
+          if [ "$DENICE_MACOS_SIGNING" != developer-id ]; then
+            echo "::notice::macOS notarization skipped: DENICE_MACOS_SIGNING is '$DENICE_MACOS_SIGNING' (only a Developer ID signature can be notarized)."
+            exit 0
+          fi
+          for rid in osx-arm64 osx-x64; do
+            L="layouts/$rid"; V="$L/versions/$DENICE_ASSET_VERSION"
+            eng/macos/notarize.sh "$L/Denice.app"
+            rm -rf "$V/Denice.app"; ditto "$L/Denice.app" "$V/Denice.app"
+          done
+      - name: Build and sign the drag-to-Applications DMGs; notarize and staple them (developer-id only)
+        # Built on the test certificate too, so the DMG build is proven before the switch; only a Developer ID DMG is
+        # notarized and uploaded. The release does not publish the DMGs yet (docs/signing-switchover.md).
+        if: matrix.rid == 'osx-arm64' && (github.event_name == 'push')
+        env:
+          APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
+        run: |
+          set -euo pipefail
+          for rid in osx-arm64 osx-x64; do
+            DMG="dmg/denice-v$DENICE_ASSET_VERSION-$rid.dmg"
+            # $DENICE_MAC_TIMESTAMP is empty or --timestamp (set by the signing step), so it is left unquoted.
+            eng/macos/build-dmg.sh "layouts/$rid/Denice.app" "$DMG" --sign "$DENICE_MAC_IDENTITY" --keychain "$DENICE_MAC_KEYCHAIN" $DENICE_MAC_TIMESTAMP
+            if [ "$DENICE_MACOS_SIGNING" = developer-id ]; then
+              eng/macos/notarize.sh "$DMG"
+            else
+              echo "::notice::$DMG not notarized: DENICE_MACOS_SIGNING is '$DENICE_MACOS_SIGNING'."
+            fi
+          done
+      - name: Upload the notarized DMGs (developer-id only)
+        if: matrix.rid == 'osx-arm64' && (github.event_name == 'push' && env.DENICE_MACOS_SIGNING == 'developer-id')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dmg-macos
+          path: dmg/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Launch the codesigned mac layout (proves hardened runtime lets the loader, entry and .NET run)
+        # success definition + Acceptance 5: run the codesigned, hardened-runtime osx-arm64 layout through its loader and
+        # require exit 0 — the entry's entitlements (allow-jit / allow-unsigned-executable-memory) let it host .NET under
+        # `codesign --options runtime` (decision mac-hardened-runtime).
+        if: matrix.rid == 'osx-arm64' && (github.event_name == 'push')
+        run: |
+          set -euo pipefail
+          # The loader finds versions in ~/Library/Application Support/Denice/versions (pkg-494745156d56
+          # macos-versions), so run it with a throwaway HOME holding a copy of the signed version.
+          LAUNCH_HOME="$RUNNER_TEMP/launch-home"; VERSIONS="$LAUNCH_HOME/Library/Application Support/Denice/versions"
+          mkdir -p "$VERSIONS"
+          ditto "layouts/osx-arm64/versions/$DENICE_ASSET_VERSION" "$VERSIONS/$DENICE_ASSET_VERSION"
+          HOME="$LAUNCH_HOME" layouts/osx-arm64/Denice.app/Contents/MacOS/denice version
+      - name: Install a quarantined download as a new standard (non-administrator) user, run it, Gatekeeper's verdict, uninstall (rust/REQUIREMENTS.md I10; on push the signed layout)
+        if: (matrix.rid == 'osx-arm64') && env.TESTS_PROVEN != 'true'
+        run: eng/install/test-standard-user.sh osx-arm64 "$INSTALL_TEST_LAYOUT"
+      - name: Stage, checksum, and cosign the mac layouts
+        if: matrix.rid == 'osx-arm64' && (github.event_name == 'push')
+        run: |
+          eng/ci-stage-layout.sh layouts/osx-arm64 dist osx-arm64
+          eng/ci-stage-layout.sh layouts/osx-x64 dist osx-x64
+      - name: Verify mac signatures + record result artifact (verify-sigs-before-publish)
+        if: matrix.rid == 'osx-arm64' && (github.event_name == 'push')
+        run: eng/ci-verify-layout.sh verify/verify-macos.txt codesign "https://github.com/${{ github.repository }}/.github/workflows/ci.yml@${{ github.ref }}" dist osx-arm64 osx-x64
+      - name: Upload signed mac binaries
+        if: matrix.rid == 'osx-arm64' && (github.event_name == 'push')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-macos
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload mac verify result
+        if: matrix.rid == 'osx-arm64' && (github.event_name == 'push')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verify-macos
+          path: verify/verify-macos.txt
+          if-no-files-found: error
+          retention-days: 7
+      - name: Save this leg's proof (it passed; signing is never reused)
+        if: env.CI_PROBE != 'true' && env.TESTS_PROVEN != 'true'
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: macos/${{ matrix.rid }}
+          keys: ${{ needs.plan.outputs.keys }}
+          artifacts: coverage-${{ matrix.rid }} evidence-macos-${{ matrix.rid }}
+          outputs: '{"gpu_tests_osx_arm64": "${{ steps.gpu.outputs.osx_arm64 }}"}'
+
+  windows:
+    needs: [version, plan]
+    if: contains(needs.plan.outputs.run, '"windows"')
+    runs-on: windows-latest
+    outputs:
+      probe_build_ready: ${{ steps.probe-build-retain.outcome == 'success' || steps.probe-build-restore.outcome == 'success' }}
+    permissions:
+      contents: read
+      id-token: write            # cosign keyless (ambient GitHub OIDC) on a push
+      actions: read              # SignPath reads the handed-off artifact with this job's token (DENICE_WINDOWS_SIGNING=signpath)
+    env:
+      # 'true' when this unit's tests are proven by a reused proof, so it runs only to build and sign (a push).
+      TESTS_PROVEN: ${{ (needs.plan.outputs.mode == 'probe' && !fromJSON(needs.plan.outputs.tasks)['windows'].tests.run) || contains(fromJSON(needs.plan.outputs.proven), 'windows') }}
+      PROBE_BUILD_RUN: ${{ fromJSON(needs.plan.outputs.tasks)['windows'].build.run }}
+      PROBE_BUILD_RIDS: ${{ join(fromJSON(needs.plan.outputs.tasks)['windows'].build.scope.rids, ' ') }}
+      PROBE_FILTERED: ${{ fromJSON(needs.plan.outputs.tasks)['windows'].tests.scope.filtered }}
+      TEST_FILTER: ${{ fromJSON(needs.plan.outputs.tasks)['windows'].tests.scope.filter || 'Category!=GpuHardware&Category!=Proof' }}
+      AG: -p:DeniceHeight=${{ needs.version.outputs.height }} -p:DenicePatch=${{ needs.version.outputs.patch }} -p:DeniceHash=${{ needs.version.outputs.hash }} -p:DeniceChannel=${{ needs.version.outputs.channel }} -p:DeniceTag=${{ needs.version.outputs.tag }} -p:DeniceVersion=${{ needs.version.outputs.version }}
+      # Release file names carry the full build version (Tim, pkg-fcfb11e1ba8c semver-form b): denice-v<version>-<rid>.
+      DENICE_ASSET_VERSION: ${{ needs.version.outputs.version }}
+      # The same build id for eng/build-install-layout.sh, which stamps .NET (-p:Denice*) and Rust (DENICE_VERSION) alike.
+      DENICE_HEIGHT: ${{ needs.version.outputs.height }}
+      DENICE_PATCH: ${{ needs.version.outputs.patch }}
+      DENICE_HASH: ${{ needs.version.outputs.hash }}
+      DENICE_CHANNEL: ${{ needs.version.outputs.channel }}
+      DENICE_TAG: ${{ needs.version.outputs.tag }}
+      DENICE_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Restore the selected build
+        id: probe-build-restore
+        if: env.CI_PROBE == 'true' && env.PROBE_BUILD_RUN != 'true'
+        uses: ./.github/actions/ci-probe-build
+        with:
+          name: ${{ fromJSON(needs.plan.outputs.tasks)['windows'].build.artifacts[0] }}
+          unit: ${{ fromJSON(needs.plan.outputs.tasks)['windows'].build.unit }}
+          keys: ${{ needs.plan.outputs.keys }}
+          artifacts: ${{ join(fromJSON(needs.plan.outputs.tasks)['windows'].build.artifacts, ' ') }}
+          restore-run: ${{ fromJSON(needs.plan.outputs.units)[fromJSON(needs.plan.outputs.tasks)['windows'].build.unit].hit.run_id }}
+          github-token: ${{ github.token }}
+      - uses: ./.github/actions/install-pinned-dotnet
+      - uses: ./.github/actions/build-patched-cefglue
+      - name: Patched CefGlue restore prerequisite on Windows (clean built, stale and tampered rebuilt, valid kept)
+        if: env.TESTS_PROVEN != 'true'
+        shell: bash
+        run: bash eng/cefglue/test-ensure.sh
+      - name: Restore the strong-name keys (public key on every build; private key on push only)
+        shell: bash
+        env:
+          DENICE_STRONGNAME_PUBLICKEY: ${{ secrets.DENICE_STRONGNAME_PUBLICKEY }}
+          DENICE_STRONGNAME_SNK: ${{ github.event_name == 'push' && secrets.DENICE_STRONGNAME_SNK || '' }}
+        run: eng/ci-restore-signing-key.sh ${{ github.event_name == 'push' && 'private' || 'public' }}
+      - uses: ./.github/actions/install-pinned-rust
+      - name: Build (the lint/analyzer gate too)
+        if: env.CI_PROBE != 'true' || env.PROBE_BUILD_RUN == 'true'
+        # bash (not the default pwsh) so $AG word-splits into separate -p args, matching the mac/linux jobs;
+        # under pwsh "$env:AG" is passed as ONE malformed argument and DeniceStampVersion fails the build.
+        shell: bash
+        run: |
+          mkdir -p evidence
+          dotnet build -c Release $AG -bl:evidence/windows-build.binlog
+      # The report (eng/fingerprint/fingerprint.cs) decides nothing; its manifest keys the test results (ci-test-reuse).
+      - id: fingerprint
+        uses: ./.github/actions/build-fingerprint
+        with:
+          rid: win-x64
+          version: ${{ needs.version.outputs.version }}
+      - name: Build both windows install layouts (loader + versioned entry + Denice Runtime)
+        if: env.CI_PROBE != 'true' || env.PROBE_BUILD_RUN == 'true'
+        shell: bash
+        run: |
+          rids="win-x64 win-arm64"
+          if [ "$CI_PROBE" = true ]; then rids="$PROBE_BUILD_RIDS"; fi
+          for rid in $rids; do eng/build-install-layout.sh "$rid" "layouts/$rid"; done
+      # The win-x64 layout, unsigned, for the diagnostics run on the Windows GPU runner (desktop-capability.yml), which
+      # launches it through its real loader. Tarred, so the layout reaches the runner exactly as built.
+      - name: Pack the win-x64 layout for the diagnostics run
+        if: (env.CI_PROBE != 'true' || (env.PROBE_BUILD_RUN == 'true' && contains(env.PROBE_BUILD_RIDS, 'win-x64')))
+        shell: bash
+        run: tar -cf diagnostics-layout-win-x64.tar -C layouts/win-x64 .
+      - name: Upload the win-x64 layout for the diagnostics run
+        if: (env.CI_PROBE != 'true' || (env.PROBE_BUILD_RUN == 'true' && contains(env.PROBE_BUILD_RIDS, 'win-x64')))
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diagnostics-layout-win-x64
+          path: diagnostics-layout-win-x64.tar
+          if-no-files-found: error
+          overwrite: ${{ env.CI_PROBE == 'true' }}
+          retention-days: 90  # as long as a proof that records it (ci-proof-save)
+      - name: Retain the exact selected build
+        id: probe-build-retain
+        if: env.CI_PROBE == 'true' && env.PROBE_BUILD_RUN == 'true'
+        uses: ./.github/actions/ci-probe-build
+        with:
+          name: ${{ fromJSON(needs.plan.outputs.tasks)['windows'].build.artifacts[0] }}
+          unit: ${{ fromJSON(needs.plan.outputs.tasks)['windows'].build.unit }}
+          keys: ${{ needs.plan.outputs.keys }}
+          artifacts: ${{ join(fromJSON(needs.plan.outputs.tasks)['windows'].build.artifacts, ' ') }}
+          github-token: ${{ github.token }}
+      - name: Reuse the test projects whose build output has a passing proof (layer 4 of #83)
+        id: tests
+        if: env.TESTS_PROVEN != 'true'
+        uses: ./.github/actions/ci-test-reuse
+        with:
+          unit: windows
+          job: windows
+          rid: win-x64
+          matrix: ${{ toJSON(matrix) }}
+          filter: ${{ env.TEST_FILTER }}
+          manifest: ${{ steps.fingerprint.outputs.manifest }}
+          test-inputs: ${{ needs.plan.outputs.test_inputs }}
+          github-token: ${{ github.token }}
+      - name: Test win-x64 (win-arm64 runs in the target-tests job)
+        # No GPU here: the CEF fixture runs with software graphics (Category=SoftwareGraphics); GpuHardware runs on the T4 VM.
+        if: env.TESTS_PROVEN != 'true' && steps.tests.outputs.run == 'true'
+        shell: bash
+        env:
+          DENICE_EXPECT_ARCH: ${{ env.CI_PROBE == 'true' && 'X64' || '' }}
+          DENICE_COVERAGE_TARGET: win-x64
+          SOLUTION: ${{ steps.tests.outputs.solution }}
+        # Through eng/rerun-unstable-tests.py, which reruns once, alone, a failed test whose failure's message carries the
+        # signature of one of its Unstable causes, and passes the step only when every failure was one and passed again.
+        run: python -IB eng/rerun-unstable-tests.py dotnet-test --label win-x64 --trx-name windows.trx -- dotnet test "$SOLUTION" -c Release $AG --filter "$TEST_FILTER"
+      - name: Require results for the selected tests
+        if: env.CI_PROBE == 'true' && env.TESTS_PROVEN != 'true'
+        shell: bash
+        env:
+          PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
+        run: |
+          "$PYTHON" -IB eng/ci-check-test-results.py "win-x64" "$TEST_FILTER" "TestResults/win-x64"
+      - name: Save a proof for each test project that ran here
+        if: env.TESTS_PROVEN != 'true' && steps.tests.outputs.run == 'true'
+        uses: ./.github/actions/ci-test-reuse/save
+        with:
+          keys: ${{ steps.tests.outputs.keys }}
+          save: ${{ steps.tests.outputs.save }}
+      - name: Retain win-x64 coverage for the per-target gate
+        if: env.TESTS_PROVEN != 'true' && env.PROBE_FILTERED != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-win-x64
+          path: |
+            TestResults/win-x64/**/coverage.cobertura.xml
+            !TestResults/win-x64/**/In/**
+          if-no-files-found: error
+          overwrite: ${{ env.CI_PROBE == 'true' }}
+          retention-days: 90  # as long as a proof that records it (ci-proof-save)
+      - name: End-to-end loader test on win-x64 (install, update, loader replacement, fallback; rust/REQUIREMENTS.md E1)
+        if: env.TESTS_PROVEN != 'true'
+        shell: bash
+        # A normal pass takes 1 to 5 min; the script's own limits (8 min a build, 60 s a run) end a stuck part first and
+        # record its processes into the evidence (evidence/loader-e2e); this limit is the backstop.
+        timeout-minutes: 15
+        run: eng/loader-e2e-test.sh win-x64 "$RUNNER_TEMP/e2e" evidence/loader-e2e
+      # Windows signing is one bounded hand-off (.github/actions/windows-sign), run twice: unsigned files go out as an
+      # artifact, come back signed, and are checked and copied into place. Only the signer inside it changes with
+      # DENICE_WINDOWS_SIGNING: `test` (unset) signs with the self-signed DENICE_WINDOWS_PFX and signtool, `signpath`
+      # sends the artifact to SignPath (docs/signing-switchover.md). Round 1 is Denice's own files in the layouts;
+      # round 2 is the setup programs, built from the signed layouts. On a push both rounds run before the installer
+      # tests, so the setup programs are built once (from the signed layouts), signed, and the tests below install the
+      # signed setup that ships; a pull request (no signing) builds and tests the unsigned setup, as before.
+      - name: Signing hand-off 1 of 2 — collect Denice's unsigned files from both layouts
+        # Denice's own files in each layout: the root loader, the versioned entry, the browser helper (its place in
+        # eng/loader-protocol.json, browser.helper.win) and the Denice.*.dll assemblies. The
+        # carried loader is not handed off: it is copied from the signed root one afterwards, because two separate
+        # signatures differ (each has its own timestamp) and ci-stage-layout.sh requires the two to be equal. The .NET
+        # runtime's own files keep Microsoft's signatures.
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:RUNNER_TEMP 'winsign\layouts-unsigned'
+          $helper = (Get-Content eng/loader-protocol.json -Raw | ConvertFrom-Json).browser.helper.win -replace '/', '\'
+          foreach ($rid in 'win-x64','win-arm64') {
+            $layout = "layouts\$rid"; $versionRel = "versions\$env:DENICE_ASSET_VERSION"
+            $rels = @('denice.exe', "$versionRel\denice-v$env:DENICE_ASSET_VERSION-$rid.exe", "$versionRel\$helper") +
+                    @(Get-ChildItem -Path (Join-Path $layout $versionRel) -Filter 'Denice.*.dll' | ForEach-Object { "$versionRel\$($_.Name)" })
+            foreach ($rel in $rels) {
+              $dest = Join-Path $out "$rid\$rel"
+              New-Item -ItemType Directory -Force -Path (Split-Path $dest) | Out-Null
+              Copy-Item -LiteralPath (Join-Path $layout $rel) -Destination $dest
+            }
+          }
+          Get-ChildItem -Path $out -Recurse -File | ForEach-Object { Write-Host "hand off: $($_.FullName.Substring($out.Length + 1))" }
+      - name: Signing hand-off 1 of 2 — sign Denice's files and put them back into the layouts
+        if: github.event_name == 'push'
+        uses: ./.github/actions/windows-sign
+        with:
+          artifact-name: windows-sign-layouts
+          unsigned-dir: ${{ runner.temp }}/winsign/layouts-unsigned
+          signed-dir: ${{ runner.temp }}/winsign/layouts-signed
+          restore-to: ${{ github.workspace }}/layouts
+          mode: ${{ env.DENICE_WINDOWS_SIGNING }}
+          pfx-base64: ${{ secrets.DENICE_WINDOWS_PFX }}
+          pfx-password: ${{ secrets.DENICE_WINDOWS_PFX_PASSWORD }}
+          signpath-api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          signpath-organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          signpath-project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'denice' }}
+          signpath-signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          signpath-artifact-configuration-slug: ${{ vars.SIGNPATH_FILES_CONFIGURATION_SLUG || 'denice-files' }}
+      - name: Carry the signed root loader into each version folder (ci-stage-layout.sh requires them equal)
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($rid in 'win-x64','win-arm64') {
+            $layout = "layouts\$rid"
+            Copy-Item -Force (Join-Path $layout 'denice.exe') (Join-Path $layout "versions\$env:DENICE_ASSET_VERSION\denice.exe")
+          }
+      - name: Build both per-user Inno Setup installers (pkg-494745156d56 windows-install; rust/REQUIREMENTS.md I2)
+        # A push always builds them: they ship, signed, even when this job's tests are proven.
+        if: env.TESTS_PROVEN != 'true' || github.event_name == 'push'
+        shell: pwsh
+        run: |
+          $rids = if ($env:CI_PROBE -eq 'true') { $env:PROBE_BUILD_RIDS -split ' ' } else { @('win-x64', 'win-arm64') }
+          foreach ($rid in $rids) {
+            ./eng/windows/build-installer.ps1 -Rid $rid -Version $env:DENICE_VERSION -Layout "layouts/$rid" -Out installers
+          }
+      - name: Signing hand-off 2 of 2 — collect the setup programs (built above from the signed layouts)
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:RUNNER_TEMP 'winsign\setup-unsigned'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          Copy-Item -Path 'installers\denice-setup-*.exe' -Destination $out
+          Get-ChildItem -Path $out -File | ForEach-Object { Write-Host "hand off: $($_.Name)" }
+      - name: Signing hand-off 2 of 2 — sign the setup programs and put them back
+        if: github.event_name == 'push'
+        uses: ./.github/actions/windows-sign
+        with:
+          artifact-name: windows-sign-setup
+          unsigned-dir: ${{ runner.temp }}/winsign/setup-unsigned
+          signed-dir: ${{ runner.temp }}/winsign/setup-signed
+          restore-to: ${{ github.workspace }}/installers
+          mode: ${{ env.DENICE_WINDOWS_SIGNING }}
+          pfx-base64: ${{ secrets.DENICE_WINDOWS_PFX }}
+          pfx-password: ${{ secrets.DENICE_WINDOWS_PFX_PASSWORD }}
+          signpath-api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          signpath-organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          signpath-project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'denice' }}
+          signpath-signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          signpath-artifact-configuration-slug: ${{ vars.SIGNPATH_SETUP_CONFIGURATION_SLUG || 'denice-setup' }}
+      - name: Install, run and uninstall the win-x64 setup silently as this user (no admin; user PATH per pkg-d4e90c3ce176; rust/REQUIREMENTS.md I1 I2)
+        if: env.TESTS_PROVEN != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # The user's PATH exactly as stored (unexpanded), to compare after uninstall.
+          function Get-UserPath { (Get-Item 'HKCU:\Environment').GetValue('Path', $null, 'DoNotExpandEnvironmentNames') }
+          $pathBefore = Get-UserPath
+          $setup = Get-ChildItem installers -Filter "denice-setup-v*-win-x64.exe" | Select-Object -First 1 -ExpandProperty FullName
+          $p = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CURRENTUSER' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "setup exited with $($p.ExitCode)" }
+          $app = Join-Path $env:LOCALAPPDATA 'Programs\Denice'
+          $exe = Join-Path $app 'denice.exe'
+          if (-not (Test-Path $exe)) { throw "denice.exe is not in $app" }
+          $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Denice.lnk'
+          if (-not (Test-Path $shortcut)) { throw "no Start Menu shortcut at $shortcut" }
+          # Installed apps entry: per user (HKCU), never machine-wide (HKLM).
+          $key = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{7CE66CF4-3F91-454E-8A78-85E7192786D9}_is1'
+          if (-not (Test-Path "HKCU:\$key")) { throw "no per-user Installed apps entry at HKCU:\$key" }
+          if (Test-Path "HKLM:\$key") { throw "the Installed apps entry is machine-wide" }
+          & $exe settings set updates.enabled false
+          $out = & $exe version
+          if ($LASTEXITCODE -ne 0 -or -not ($out -match [regex]::Escape("SemVer: $env:DENICE_VERSION"))) { throw "denice version failed: $out" }
+          # pkg-d4e90c3ce176 install-path: the install folder is on the user's PATH (HKCU, REG_EXPAND_SZ), once.
+          $entries = @((Get-UserPath) -split ';' | Where-Object { $_ -eq $app })
+          if ($entries.Count -ne 1) { throw "HKCU\Environment Path holds $app $($entries.Count) times: $(Get-UserPath)" }
+          $kind = (Get-Item 'HKCU:\Environment').GetValueKind('Path')
+          if ($kind -ne 'ExpandString') { throw "HKCU\Environment Path is $kind, not REG_EXPAND_SZ" }
+          # A new process with the PATH a new terminal gets (machine + user, from the registry) finds and runs denice.
+          $psi = [Diagnostics.ProcessStartInfo]::new('cmd.exe', '/d /c where denice && denice version')
+          $psi.UseShellExecute = $false
+          $psi.RedirectStandardOutput = $true
+          $psi.Environment['Path'] = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+          $proc = [Diagnostics.Process]::Start($psi)
+          $viaPath = $proc.StandardOutput.ReadToEnd()
+          $proc.WaitForExit()
+          if ($proc.ExitCode -ne 0 -or -not ($viaPath -match [regex]::Escape($exe)) -or -not ($viaPath -match [regex]::Escape("SemVer: $env:DENICE_VERSION"))) { throw "a new process with the user PATH did not run denice: $viaPath" }
+          # A version Denice downloaded after setup must go too (pkg-494745156d56 option text).
+          $later = Join-Path $app 'versions\0.9.9-pre-release+downloaded'
+          New-Item -ItemType Directory -Force -Path $later | Out-Null
+          Set-Content -Path (Join-Path $later 'Denice.Runtime.dll') -Value 'downloaded later'
+          $uninstaller = Get-ChildItem $app -Filter 'unins*.exe' | Select-Object -First 1 -ExpandProperty FullName
+          $u = Start-Process -FilePath $uninstaller -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw "uninstall exited with $($u.ExitCode)" }
+          Start-Sleep -Seconds 3
+          if (Test-Path $exe) { throw "uninstall left $exe" }
+          if (Test-Path $shortcut) { throw "uninstall left the Start Menu shortcut" }
+          if (Test-Path $app) { throw "uninstall left $app (including versions downloaded after setup)" }
+          if (Test-Path "HKCU:\$key") { throw "uninstall left the Installed apps entry" }
+          $pathAfter = Get-UserPath
+          if ((@($pathAfter -split ';') | Where-Object { $_ -eq $app }).Count -ne 0) { throw "uninstall left $app on the user's PATH: $pathAfter" }
+          if ($pathAfter -cne $pathBefore) { throw "uninstall changed the rest of the user's PATH: before '$pathBefore', after '$pathAfter'" }
+          Write-Host "installed, ran ($out), uninstalled"
+      - name: Install and run the win-x64 setup as a standard (non-administrator) user (rust/REQUIREMENTS.md I1 I10)
+        if: env.TESTS_PROVEN != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem installers -Filter "denice-setup-v*-win-x64.exe" | Select-Object -First 1 -ExpandProperty FullName
+          $copy = Join-Path $env:PUBLIC 'denice-setup.exe'
+          Copy-Item $setup $copy
+          # As a browser download: the Mark of the Web (Internet zone), what SmartScreen and Smart App Control look at.
+          Set-Content -LiteralPath $copy -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3"
+          if (-not ((Get-Content -LiteralPath $copy -Stream Zone.Identifier) -match 'ZoneId=3')) { throw 'the setup copy carries no Mark of the Web' }
+          $plain = 'Dn-' + [guid]::NewGuid().ToString('N').Substring(0, 16) + '!a1'
+          $password = ConvertTo-SecureString $plain -AsPlainText -Force
+          New-LocalUser -Name 'denicestd' -Password $password -AccountNeverExpires | Out-Null
+          if ((Get-LocalGroupMember -Group 'Administrators' | Where-Object Name -like '*\denicestd')) { throw 'the test user is an administrator' }
+          # Run as that user through a scheduled task (its own logon session); processes started from the runner's
+          # service session with other credentials cannot initialise a window station.
+          $log = Join-Path $env:PUBLIC 'denice-setup-std.log'
+          $out = Join-Path $env:PUBLIC 'denice-std-version.txt'
+          $exe = 'C:\Users\denicestd\AppData\Local\Programs\Denice\denice.exe'
+          $script = Join-Path $env:PUBLIC 'denice-std.cmd'
+          Set-Content -Path $script -Encoding ascii -Value @(
+            "`"$copy`" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /LOG=`"$log`"",
+            "`"$exe`" settings set updates.enabled false",
+            "`"$exe`" version > `"$out`" 2>&1")
+          # Windows Server grants "log on as a batch job" to no new standard user; give exactly that right, nothing else.
+          $sid = (Get-LocalUser -Name 'denicestd').SID.Value
+          $cfg = Join-Path $env:RUNNER_TEMP 'secpol.inf'
+          secedit /export /cfg $cfg /areas USER_RIGHTS | Out-Null
+          $lines = Get-Content $cfg
+          if ($lines -match '^SeBatchLogonRight') {
+            $lines = $lines -replace '^(SeBatchLogonRight\s*=\s*.*)$', "`$1,*$sid"
+          } else {
+            $lines = $lines -replace '^\[Privilege Rights\]$', "[Privilege Rights]`r`nSeBatchLogonRight = *$sid"
+          }
+          Set-Content -Path $cfg -Value $lines -Encoding Unicode
+          secedit /configure /db (Join-Path $env:RUNNER_TEMP 'secpol.sdb') /cfg $cfg /areas USER_RIGHTS | Out-Null
+          schtasks /Create /TN DeniceStdInstall /TR "cmd.exe /c `"$script`"" /SC ONCE /ST 23:59 /RU denicestd /RP $plain /RL LIMITED /F | Out-Null
+          schtasks /Run /TN DeniceStdInstall | Out-Null
+          $deadline = (Get-Date).AddMinutes(5)
+          do { Start-Sleep -Seconds 5; $state = (Get-ScheduledTask -TaskName DeniceStdInstall).State } while ($state -eq 'Running' -and (Get-Date) -lt $deadline)
+          $result = (Get-ScheduledTaskInfo -TaskName DeniceStdInstall).LastTaskResult
+          if (Test-Path $log) { Get-Content $log | Select-Object -Last 15 | ForEach-Object { Write-Host $_ } }
+          if (-not (Test-Path $exe)) { throw "no denice.exe for the standard user at $exe (task result $result)" }
+          $text = if (Test-Path $out) { Get-Content $out -Raw } else { '' }
+          if (-not ($text -match [regex]::Escape("SemVer: $env:DENICE_VERSION"))) { throw "denice version as a standard user failed (task result $result): $text" }
+          Write-Host "installed and ran as a standard user: $text"
+          # Nothing setup installed carries the Mark of the Web, so only the downloaded setup itself meets SmartScreen.
+          $marked = @(Get-ChildItem (Split-Path $exe) -Recurse -File | Where-Object { Get-Item -LiteralPath $_.FullName -Stream Zone.Identifier -ErrorAction SilentlyContinue })
+          if ($marked.Count -ne 0) { throw "installed files carry the Mark of the Web: $($marked.FullName -join ', ')" }
+          Write-Host 'no installed file carries the Mark of the Web'
+          # What SmartScreen and Smart App Control will weigh (docs/release-checks.md: a person checks the prompts).
+          foreach ($file in @($copy, $exe)) { $sig = Get-AuthenticodeSignature -LiteralPath $file; Write-Host "Authenticode $($sig.Status) on $file ($($sig.SignerCertificate.Subject))" }
+      - name: Upload build evidence (coverage + test results + binlog)
+        # ci-uploads-build-evidence / evidence-on-pr-builds: runs on pull_request AND push, success AND failure
+        # (if: always(), never push-gated) so a failing leg's diagnostics are downloadable. Evidence carries no
+        # binaries or signing material — a different risk class than the push-only signed artifacts below.
+        if: (always()) && env.TESTS_PROVEN != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evidence-windows
+          if-no-files-found: warn
+          overwrite: ${{ env.CI_PROBE == 'true' }}
+          retention-days: 90  # as long as a proof that records it (ci-proof-save)
+          # A fixture's chromium.log is in its home's user data folder, which on Linux is under a dot-folder (.config).
+          include-hidden-files: true
+          path: |
+            # Each test run's unstable-test reruns (eng/rerun-unstable-tests.py): its JSON report and each rerun's own results.
+            evidence/unstable-reruns/**
+            # The loader end-to-end test's build logs, its runs' errors and any hang records (eng/loader-e2e-test.sh).
+            evidence/loader-e2e/**
+            evidence/*.binlog
+            evidence/*.lcov
+            **/TestResults/**/coverage.cobertura.xml
+            **/TestResults/**/*.trx
+            **/TestResults/**/diag/*
+            tests/Denice.CrossPlatform.Tests/bin/**/software-fixture-output/**/execution.log
+            tests/Denice.CrossPlatform.Tests/bin/**/software-fixture-output/**/chromium.log
+            **/TestResults/**/*.dmp
+            **/TestResults/**/Sequence_*.xml
+      - name: Install cosign (keyless signing)
+        if: github.event_name == 'push'
+        uses: ./.github/actions/install-cosign
+      - name: TEST CERTIFICATE ONLY — trust the self-signed cert on this runner so `signtool verify /pa` chains
+        # Only for DENICE_WINDOWS_SIGNING=test: SignPath's certificate chains to a public root, so this step is skipped
+        # after the switch and goes away with the test certificate. This is the RUNNER, not a tester's machine — the
+        # tester 'never Root' rule (tester-trust-public-cer) governs end users, who use eng/signing/trust-cert.ps1
+        # (Trusted Publishers only).
+        if: github.event_name == 'push' && env.DENICE_WINDOWS_SIGNING == 'test'
+        shell: pwsh
+        env:
+          PFX_B64: ${{ secrets.DENICE_WINDOWS_PFX }}
+          PFX_PW: ${{ secrets.DENICE_WINDOWS_PFX_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'wintrust'
+          New-Item -ItemType Directory -Force -Path $work | Out-Null
+          $pfx = Join-Path $work 'cert.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_B64))
+          $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 @($pfx, $env:PFX_PW)
+          Remove-Item -Force $pfx
+          $der = Join-Path $work 'public.cer'
+          [IO.File]::WriteAllBytes($der, $cert.Export('Cert'))
+          Import-Certificate -FilePath $der -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          Import-Certificate -FilePath $der -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+      - name: Checksum, cosign and verify the installers (push only)
+        if: github.event_name == 'push'
+        shell: bash
+        run: |
+          set -euo pipefail
+          IDENTITY="https://github.com/${{ github.repository }}/.github/workflows/ci.yml@${{ github.ref }}"
+          mkdir -p dist
+          for setup in installers/denice-setup-*.exe; do
+            name="$(basename "$setup")"
+            cp "$setup" "dist/$name"
+            ( cd dist && sha256sum "$name" > "$name.sha256" && sha256sum -c "$name.sha256" )
+            cosign sign-blob --yes --bundle "dist/$name.cosign.bundle" "dist/$name"
+            cosign verify-blob --certificate-identity "$IDENTITY" --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              --bundle "dist/$name.cosign.bundle" "dist/$name"
+          done
+      - name: Stage, checksum, and cosign the windows layouts
+        if: github.event_name == 'push'
+        shell: bash
+        run: |
+          eng/ci-stage-layout.sh layouts/win-x64 dist win-x64
+          eng/ci-stage-layout.sh layouts/win-arm64 dist win-arm64
+      - name: Verify windows signatures + record result artifact (verify-sigs-before-publish)
+        if: github.event_name == 'push'
+        shell: bash
+        run: eng/ci-verify-layout.sh verify/verify-windows.txt signtool "https://github.com/${{ github.repository }}/.github/workflows/ci.yml@${{ github.ref }}" dist win-x64 win-arm64
+      - name: Upload signed windows binaries
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-windows
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload windows verify result
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verify-windows
+          path: verify/verify-windows.txt
+          if-no-files-found: error
+          retention-days: 7
+      - name: Retain the selected test results
+        if: env.CI_PROBE == 'true' && env.TESTS_PROVEN != 'true'
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: ${{ fromJSON(needs.plan.outputs.tasks)['windows'].tests.unit }}
+          keys: ${{ needs.plan.outputs.keys }}
+          artifacts: ${{ join(fromJSON(needs.plan.outputs.tasks)['windows'].tests.artifacts, ' ') }}
+
+      - name: Save this job's proof (it passed; signing is never reused)
+        if: env.CI_PROBE != 'true' && env.TESTS_PROVEN != 'true'
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: windows
+          keys: ${{ needs.plan.outputs.keys }}
+          artifacts: coverage-win-x64 evidence-windows
+
+  linux-media:
+    needs: [version, plan]
+    if: contains(needs.plan.outputs.run, '"linux-media"')
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrices)['linux-media'] }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    permissions:
+      # Writes a newly built bundle to the ci-mirror release (eng/linux-media-store.sh store), never from a fork's
+      # pull request (its token cannot write, and the step is skipped).
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Obtain ordinary CI source provenance
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ci-source
+          path: ${{ runner.temp }}/denice-media-source
+      - name: Bind media bytes to the captured checkout
+        run: jq -e --arg sha "$(git rev-parse HEAD)" '.checkout_sha == $sha' "$RUNNER_TEMP/denice-media-source/source.json" >/dev/null
+      # Built once per eng/build-linux-media.sh (Tim, Dec 17): every run takes the bundle stored in the ci-mirror release
+      # under that script's SHA-256 and this CPU, checked (eng/linux-media-store.sh); only a script no bundle is stored
+      # for builds, and that build is stored for every later run. A stored bundle is never replaced.
+      - name: Take the stored media bundle for this script
+        id: media-store
+        run: |
+          status=0
+          bash eng/linux-media-store.sh fetch --rid '${{ matrix.rid }}' --output "$GITHUB_WORKSPACE/eng/obj/native-media/${{ matrix.rid }}" || status=$?
+          case $status in
+            0) echo "stored=true" >> "$GITHUB_OUTPUT" ;;
+            3) echo "stored=false" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$status" ;;
+          esac
+      - name: Build selected stock media dependencies on their native architecture (no bundle stored for this script)
+        if: steps.media-store.outputs.stored != 'true'
+        run: bash eng/build-linux-media.sh --rid '${{ matrix.rid }}' --output "$GITHUB_WORKSPACE/eng/obj/native-media/${{ matrix.rid }}"
+      - name: Store the built bundle for every later run (not from a fork's pull request)
+        if: >-
+          steps.media-store.outputs.stored != 'true' &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash eng/linux-media-store.sh store --rid '${{ matrix.rid }}' --output "$GITHUB_WORKSPACE/eng/obj/native-media/${{ matrix.rid }}"
+      - name: Verify the stored or built media bundle
+        run: bash eng/build-linux-media.sh --rid '${{ matrix.rid }}' --output "$GITHUB_WORKSPACE/eng/obj/native-media/${{ matrix.rid }}" --verify-output
+      - name: Pass native dependencies to the existing Linux packaging job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-media-${{ matrix.rid }}
+          path: eng/obj/native-media/${{ matrix.rid }}/
+          if-no-files-found: error
+          overwrite: ${{ env.CI_PROBE == 'true' }}
+          retention-days: 90  # as long as a proof that records it (ci-proof-save)
+
+      - name: Retain exact native-media source provenance
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-media-source-${{ matrix.rid }}
+          path: ${{ runner.temp }}/denice-media-source/source.json
+          if-no-files-found: error
+          overwrite: ${{ env.CI_PROBE == 'true' }}
+          retention-days: 90  # as long as a proof that records it (ci-proof-save); a few hundred bytes
+      - name: Save this leg's proof
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: linux-media/${{ matrix.rid }}
+          keys: ${{ needs.plan.outputs.keys }}
+          artifacts: linux-media-${{ matrix.rid }} linux-media-source-${{ matrix.rid }}
+
+  linux:
+    needs: [version, linux-media, plan, restore]
+    # The media of a reused linux-media leg comes from the restore job.
+    if: ${{ !cancelled() && contains(needs.plan.outputs.run, '"linux"') && needs.version.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.linux-media.result) && contains(fromJSON('["success","skipped"]'), needs.restore.result) }}
+    runs-on: ubuntu-24.04-arm
+    outputs:
+      probe_build_ready: ${{ steps.probe-build-retain.outcome == 'success' || steps.probe-build-restore.outcome == 'success' }}
+    permissions:
+      contents: read
+      id-token: write            # cosign keyless (ambient GitHub OIDC) on a push
+      actions: read              # the build fingerprint reads the comparison run's manifest
+    env:
+      # 'true' when this unit's tests are proven by a reused proof, so it runs only to build and sign (a push).
+      TESTS_PROVEN: ${{ (needs.plan.outputs.mode == 'probe' && !fromJSON(needs.plan.outputs.tasks)['linux'].tests.run) || contains(fromJSON(needs.plan.outputs.proven), 'linux') }}
+      PROBE_BUILD_RUN: ${{ fromJSON(needs.plan.outputs.tasks)['linux'].build.run }}
+      PROBE_BUILD_RIDS: ${{ join(fromJSON(needs.plan.outputs.tasks)['linux'].build.scope.rids, ' ') }}
+      PROBE_FILTERED: ${{ fromJSON(needs.plan.outputs.tasks)['linux'].tests.scope.filtered }}
+      TEST_FILTER: ${{ fromJSON(needs.plan.outputs.tasks)['linux'].tests.scope.filter || 'Category!=GpuHardware&Category!=Proof' }}
+      AG: -p:DeniceHeight=${{ needs.version.outputs.height }} -p:DenicePatch=${{ needs.version.outputs.patch }} -p:DeniceHash=${{ needs.version.outputs.hash }} -p:DeniceChannel=${{ needs.version.outputs.channel }} -p:DeniceTag=${{ needs.version.outputs.tag }} -p:DeniceVersion=${{ needs.version.outputs.version }}
+      # Release file names carry the full build version (Tim, pkg-fcfb11e1ba8c semver-form b): denice-v<version>-<rid>.
+      DENICE_ASSET_VERSION: ${{ needs.version.outputs.version }}
+      # The same build id for eng/build-install-layout.sh, which stamps .NET (-p:Denice*) and Rust (DENICE_VERSION) alike.
+      DENICE_HEIGHT: ${{ needs.version.outputs.height }}
+      DENICE_PATCH: ${{ needs.version.outputs.patch }}
+      DENICE_HASH: ${{ needs.version.outputs.hash }}
+      DENICE_CHANNEL: ${{ needs.version.outputs.channel }}
+      DENICE_TAG: ${{ needs.version.outputs.tag }}
+      DENICE_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Restore the selected build
+        id: probe-build-restore
+        if: env.CI_PROBE == 'true' && env.PROBE_BUILD_RUN != 'true'
+        uses: ./.github/actions/ci-probe-build
+        with:
+          name: ${{ fromJSON(needs.plan.outputs.tasks)['linux'].build.artifacts[0] }}
+          unit: ${{ fromJSON(needs.plan.outputs.tasks)['linux'].build.unit }}
+          keys: ${{ needs.plan.outputs.keys }}
+          artifacts: ${{ join(fromJSON(needs.plan.outputs.tasks)['linux'].build.artifacts, ' ') }}
+          restore-run: ${{ fromJSON(needs.plan.outputs.units)[fromJSON(needs.plan.outputs.tasks)['linux'].build.unit].hit.run_id }}
+          github-token: ${{ github.token }}
+      - name: Obtain native x64 media dependencies
+        if: (env.CI_PROBE != 'true' || (env.PROBE_BUILD_RUN == 'true' && contains(env.PROBE_BUILD_RIDS, 'linux-x64')))
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-media-linux-x64
+          path: eng/obj/native-media/linux-x64
+      - name: Obtain native ARM64 media dependencies
+        if: (env.CI_PROBE != 'true' || (env.PROBE_BUILD_RUN == 'true' && contains(env.PROBE_BUILD_RIDS, 'linux-arm64')))
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-media-linux-arm64
+          path: eng/obj/native-media/linux-arm64
+      - uses: ./.github/actions/install-pinned-dotnet
+      - uses: ./.github/actions/build-patched-cefglue
+      - name: Restore the strong-name keys (public key on every build; private key on push only)
+        shell: bash
+        env:
+          DENICE_STRONGNAME_PUBLICKEY: ${{ secrets.DENICE_STRONGNAME_PUBLICKEY }}
+          DENICE_STRONGNAME_SNK: ${{ github.event_name == 'push' && secrets.DENICE_STRONGNAME_SNK || '' }}
+        run: eng/ci-restore-signing-key.sh ${{ github.event_name == 'push' && 'private' || 'public' }}
+      - uses: ./.github/actions/install-pinned-rust
+      - name: Build (the lint/analyzer gate too)
+        if: env.CI_PROBE != 'true' || env.PROBE_BUILD_RUN == 'true'
+        run: |
+          mkdir -p evidence
+          dotnet build -c Release $AG -bl:evidence/linux-build.binlog
+      # The report (eng/fingerprint/fingerprint.cs) decides nothing; its manifest keys the test results (ci-test-reuse).
+      - id: fingerprint
+        uses: ./.github/actions/build-fingerprint
+        with:
+          rid: linux-arm64
+          version: ${{ needs.version.outputs.version }}
+      # Issue #90: the dev-key generator is run only by developers (eng/generate-dev-keys.sh/.ps1), never by CI, so it
+      # is compiled here with its own gate (warnings are errors, the latest analyzers) to keep it from silently breaking.
+      # Build only: nothing runs it and no key is minted. A check, like the job's tests: a reused proof (same source,
+      # eng/dev-keys included) already compiled it.
+      - name: Compile the dev-key generator (build only)
+        if: env.TESTS_PROVEN != 'true'
+        run: dotnet build eng/dev-keys/generate-dev-keys.cs
+      - name: Build both linux install layouts (loader + versioned entry + Denice Runtime)
+        if: env.CI_PROBE != 'true' || env.PROBE_BUILD_RUN == 'true'
+        # cargo-zigbuild links both architectures from this arm64 runner, against glibc 2.17.
+        run: |
+          rids="linux-arm64 linux-x64"
+          if [ "$CI_PROBE" = true ]; then rids="$PROBE_BUILD_RIDS"; fi
+          for rid in $rids; do eng/build-install-layout.sh "$rid" "layouts/$rid"; done
+      # The linux-x64 layout, unsigned, for the diagnostics run on the Linux GPU runner (desktop-capability.yml), which
+      # launches it through its real loader. Tarred, so its file modes reach the runner exactly as built.
+      - name: Pack the linux-x64 layout for the diagnostics run
+        if: (env.CI_PROBE != 'true' || (env.PROBE_BUILD_RUN == 'true' && contains(env.PROBE_BUILD_RIDS, 'linux-x64')))
+        run: tar -cf diagnostics-layout-linux-x64.tar -C layouts/linux-x64 .
+      - name: Upload the linux-x64 layout for the diagnostics run
+        if: (env.CI_PROBE != 'true' || (env.PROBE_BUILD_RUN == 'true' && contains(env.PROBE_BUILD_RIDS, 'linux-x64')))
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diagnostics-layout-linux-x64
+          path: diagnostics-layout-linux-x64.tar
+          if-no-files-found: error
+          overwrite: ${{ env.CI_PROBE == 'true' }}
+          retention-days: 90  # as long as a proof that records it (ci-proof-save)
+      - name: Retain the exact selected build
+        id: probe-build-retain
+        if: env.CI_PROBE == 'true' && env.PROBE_BUILD_RUN == 'true'
+        uses: ./.github/actions/ci-probe-build
+        with:
+          name: ${{ fromJSON(needs.plan.outputs.tasks)['linux'].build.artifacts[0] }}
+          unit: ${{ fromJSON(needs.plan.outputs.tasks)['linux'].build.unit }}
+          keys: ${{ needs.plan.outputs.keys }}
+          artifacts: ${{ join(fromJSON(needs.plan.outputs.tasks)['linux'].build.artifacts, ' ') }}
+          github-token: ${{ github.token }}
+      - name: The Linux Rust programs need no newer glibc than Denice Runtime's .NET (rust/REQUIREMENTS.md F12)
+        if: env.TESTS_PROVEN != 'true'
+        run: |
+          # The runner image's package index can name a binutils build the archive has removed (404); refresh it first.
+          eng/apt-get.sh update -q
+          eng/apt-get.sh install -y -q binutils-x86-64-linux-gnu
+          eng/check-glibc.sh layouts/linux-arm64 linux-arm64
+          if [ -d layouts/linux-x64 ]; then
+            OBJDUMP=x86_64-linux-gnu-objdump eng/check-glibc.sh layouts/linux-x64 linux-x64
+          fi
+      - name: Prepare the browser fixtures with software graphics (CEF libraries, Mesa, Xvfb, PulseAudio null sink)
+        if: env.TESTS_PROVEN != 'true'
+        run: bash eng/start-linux-browser-test-host.sh evidence
+      - name: Reuse the test projects whose build output has a passing proof (layer 4 of #83)
+        id: tests
+        if: env.TESTS_PROVEN != 'true'
+        uses: ./.github/actions/ci-test-reuse
+        with:
+          unit: linux
+          job: linux
+          rid: linux-arm64
+          matrix: ${{ toJSON(matrix) }}
+          filter: ${{ env.TEST_FILTER }}
+          manifest: ${{ steps.fingerprint.outputs.manifest }}
+          test-inputs: ${{ needs.plan.outputs.test_inputs }}
+          github-token: ${{ github.token }}
+      - name: Test linux-arm64 (linux-x64 runs in the target-tests job)
+        # No GPU here: the CEF fixtures run with software graphics (Category=SoftwareGraphics); GpuHardware runs on the T4.
+        if: env.TESTS_PROVEN != 'true' && steps.tests.outputs.run == 'true'
+        env:
+          DENICE_EXPECT_ARCH: ${{ env.CI_PROBE == 'true' && 'Arm64' || '' }}
+          DENICE_COVERAGE_TARGET: linux-arm64
+          SOLUTION: ${{ steps.tests.outputs.solution }}
+        # Through eng/rerun-unstable-tests.py, which reruns once, alone, a failed test whose failure's message carries the
+        # signature of one of its Unstable causes, and passes the step only when every failure was one and passed again.
+        run: python3 -IB eng/rerun-unstable-tests.py dotnet-test --label linux-arm64 --trx-name linux.trx -- dotnet test "$SOLUTION" -c Release $AG --filter "$TEST_FILTER"
+      - name: Require results for the selected tests
+        if: env.CI_PROBE == 'true' && env.TESTS_PROVEN != 'true'
+        shell: bash
+        env:
+          PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
+        run: |
+          "$PYTHON" -IB eng/ci-check-test-results.py "linux-arm64" "$TEST_FILTER" "TestResults/linux-arm64"
+      - name: Save a proof for each test project that ran here
+        if: env.TESTS_PROVEN != 'true' && steps.tests.outputs.run == 'true'
+        uses: ./.github/actions/ci-test-reuse/save
+        with:
+          keys: ${{ steps.tests.outputs.keys }}
+          save: ${{ steps.tests.outputs.save }}
+      - name: Retain linux-arm64 coverage for the per-target gate
+        if: env.TESTS_PROVEN != 'true' && env.PROBE_FILTERED != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-linux-arm64
+          path: |
+            TestResults/linux-arm64/**/coverage.cobertura.xml
+            !TestResults/linux-arm64/**/In/**
+          if-no-files-found: error
+          overwrite: ${{ env.CI_PROBE == 'true' }}
+          retention-days: 90  # as long as a proof that records it (ci-proof-save)
+      - name: End-to-end loader test on linux-arm64 (install, update, loader replacement, fallback; rust/REQUIREMENTS.md E1)
+        if: env.TESTS_PROVEN != 'true'
+        # A normal pass takes 1 to 5 min; the script's own limits (8 min a build, 60 s a run) end a stuck part first and
+        # record its processes into the evidence (evidence/loader-e2e); this limit is the backstop.
+        timeout-minutes: 15
+        run: eng/loader-e2e-test.sh linux-arm64 "$RUNNER_TEMP/e2e" evidence/loader-e2e
+      - name: Install script tests on Linux (temporary HOME, no network; rust/REQUIREMENTS.md I4 I6)
+        if: env.TESTS_PROVEN != 'true'
+        run: eng/install/test-install.sh
+      - name: Build the install-test layout on a release channel (install.sh installs only internal, pre-release and stable builds)
+        if: env.TESTS_PROVEN != 'true'
+        # A pull-request (-pr-<n>) or working (-working) build is on no release channel, so install.sh correctly refuses
+        # it. The install tests then use a local -internal copy built from the same commit, never published; a push to
+        # fast, dev or main already builds on its release channel and is tested as built. The copy keeps the version job's
+        # number (DENICE_HEIGHT, DENICE_HASH) and only its channel is -internal (eng/compute-build-id.sh).
+        shell: bash
+        run: |
+          case "${DENICE_CHANNEL:-}" in
+            fast|dev|"") echo "INSTALL_TEST_LAYOUT=layouts/linux-arm64" >> "$GITHUB_ENV" ;;
+            *) env -u DENICE_PATCH -u DENICE_CHANNEL -u DENICE_TAG -u DENICE_VERSION \
+                 eng/build-install-layout.sh linux-arm64 "$RUNNER_TEMP/install-test-layout" fast
+               echo "INSTALL_TEST_LAYOUT=$RUNNER_TEMP/install-test-layout" >> "$GITHUB_ENV" ;;
+          esac
+      - name: Install the real linux-arm64 layout with the install script, run it, find it from a new login shell's PATH, uninstall (pkg-d4e90c3ce176; rust/REQUIREMENTS.md I4 I5)
+        if: env.TESTS_PROVEN != 'true'
+        run: eng/install/test-real-install.sh linux-arm64 "$INSTALL_TEST_LAYOUT" "$RUNNER_TEMP/real-install"
+      - name: Install as a new standard (non-administrator) user, check the menu entry and PATH from a new login shell, uninstall (rust/REQUIREMENTS.md I10)
+        if: env.TESTS_PROVEN != 'true'
+        run: eng/install/test-standard-user.sh linux-arm64 "$INSTALL_TEST_LAYOUT"
+      - name: Upload build evidence (coverage + test results + binlog)
+        # ci-uploads-build-evidence / evidence-on-pr-builds: runs on pull_request AND push, success AND failure
+        # (if: always(), never push-gated) so a failing leg's diagnostics are downloadable. Evidence carries no
+        # binaries or signing material — a different risk class than the push-only signed artifacts below.
+        if: (always()) && env.TESTS_PROVEN != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evidence-linux
+          if-no-files-found: warn
+          overwrite: ${{ env.CI_PROBE == 'true' }}
+          retention-days: 90  # as long as a proof that records it (ci-proof-save)
+          # A fixture's chromium.log is in its home's user data folder, which on Linux is under a dot-folder (.config).
+          include-hidden-files: true
+          path: |
+            # Each test run's unstable-test reruns (eng/rerun-unstable-tests.py): its JSON report and each rerun's own results.
+            evidence/unstable-reruns/**
+            # The loader end-to-end test's build logs, its runs' errors and any hang records (eng/loader-e2e-test.sh).
+            evidence/loader-e2e/**
+            evidence/*.binlog
+            evidence/*.lcov
+            evidence/*.txt
+            evidence/*.log
+            **/TestResults/**/coverage.cobertura.xml
+            **/TestResults/**/*.trx
+            **/TestResults/**/diag/*
+            tests/Denice.CrossPlatform.Tests/bin/**/software-fixture-output/**/execution.log
+            tests/Denice.CrossPlatform.Tests/bin/**/software-fixture-output/**/chromium.log
+            tests/Denice.CrossPlatform.Tests/bin/**/software-fixture-output/**/*.json
+            **/TestResults/**/*.dmp
+            **/TestResults/**/Sequence_*.xml
+      - name: Install cosign (keyless signing)
+        if: github.event_name == 'push'
+        uses: ./.github/actions/install-cosign
+      - name: Stage, checksum, and cosign the linux layouts (no native code-signing on Linux)
+        if: github.event_name == 'push'
+        run: |
+          eng/ci-stage-layout.sh layouts/linux-arm64 dist linux-arm64
+          eng/ci-stage-layout.sh layouts/linux-x64 dist linux-x64
+      - name: Verify linux signatures + record result artifact (verify-sigs-before-publish)
+        if: github.event_name == 'push'
+        run: eng/ci-verify-layout.sh verify/verify-linux.txt none "https://github.com/${{ github.repository }}/.github/workflows/ci.yml@${{ github.ref }}" dist linux-arm64 linux-x64
+      - name: Upload signed linux binaries
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-linux
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload linux verify result
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verify-linux
+          path: verify/verify-linux.txt
+          if-no-files-found: error
+          retention-days: 7
+      - name: Retain the selected test results
+        if: env.CI_PROBE == 'true' && env.TESTS_PROVEN != 'true'
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: ${{ fromJSON(needs.plan.outputs.tasks)['linux'].tests.unit }}
+          keys: ${{ needs.plan.outputs.keys }}
+          artifacts: ${{ join(fromJSON(needs.plan.outputs.tasks)['linux'].tests.artifacts, ' ') }}
+
+      - name: Save this job's proof (it passed; signing is never reused)
+        if: env.CI_PROBE != 'true' && env.TESTS_PROVEN != 'true'
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: linux
+          keys: ${{ needs.plan.outputs.keys }}
+          artifacts: coverage-linux-arm64 evidence-linux
+
+  # The two targets the OS jobs build but do not test — win-arm64 and linux-x64 — run the same test projects here, each on
+  # a free standard hosted runner of its own architecture (bringing baseline/tests/coverage to completion). Building,
+  # signing, install layouts and the release stay in the OS jobs; DENICE_EXPECT_ARCH makes ProcessArchitectureTests fail
+  # unless the run truly executed on the target's CPU.
+  target-tests:
+    needs: [version, plan]
+    if: contains(needs.plan.outputs.run, '"target-tests"')
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrices)['target-tests'] }}
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      actions: read              # the build fingerprint reads the comparison run's manifest
+    env:
+      TESTS_PROVEN: 'false'
+      PROBE_FILTERED: ${{ fromJSON(needs.plan.outputs.tasks)[format('target-tests/{0}', matrix.rid)]['target-tests'].scope.filtered }}
+      TEST_FILTER: ${{ fromJSON(needs.plan.outputs.tasks)[format('target-tests/{0}', matrix.rid)]['target-tests'].scope.filter || matrix.filter }}
+      AG: -p:DeniceHeight=${{ needs.version.outputs.height }} -p:DenicePatch=${{ needs.version.outputs.patch }} -p:DeniceHash=${{ needs.version.outputs.hash }} -p:DeniceChannel=${{ needs.version.outputs.channel }} -p:DeniceTag=${{ needs.version.outputs.tag }} -p:DeniceVersion=${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/install-pinned-dotnet
+      - uses: ./.github/actions/build-patched-cefglue
+      # The public key on every build; this job never signs or ships, so it never gets the private key.
+      - name: Restore the strong-name public key
+        shell: bash
+        env:
+          DENICE_STRONGNAME_PUBLICKEY: ${{ secrets.DENICE_STRONGNAME_PUBLICKEY }}
+        run: eng/ci-restore-signing-key.sh public
+      - uses: ./.github/actions/install-pinned-rust
+      - name: Build (fingerprinted before the tests write into bin/)
+        shell: bash
+        run: dotnet build -c Release $AG
+      # The report (eng/fingerprint/fingerprint.cs) decides nothing; its manifest keys the test results (ci-test-reuse).
+      - id: fingerprint
+        uses: ./.github/actions/build-fingerprint
+        with:
+          rid: ${{ matrix.rid }}
+          version: ${{ needs.version.outputs.version }}
+      - name: Prepare the browser fixtures with software graphics (CEF libraries, Mesa, Xvfb, PulseAudio null sink)
+        if: startsWith(matrix.rid, 'linux')
+        run: bash eng/start-linux-browser-test-host.sh evidence
+      - name: Reuse the test projects whose build output has a passing proof (layer 4 of #83)
+        id: tests
+        uses: ./.github/actions/ci-test-reuse
+        with:
+          unit: target-tests/${{ matrix.rid }}
+          job: target-tests
+          rid: ${{ matrix.rid }}
+          matrix: ${{ toJSON(matrix) }}
+          filter: ${{ env.TEST_FILTER }}
+          manifest: ${{ steps.fingerprint.outputs.manifest }}
+          test-inputs: ${{ needs.plan.outputs.test_inputs }}
+          github-token: ${{ github.token }}
+      - name: Test ${{ matrix.rid }} (must run as ${{ matrix.arch }})
+        if: steps.tests.outputs.run == 'true'
+        # bash on both hosts so $AG word-splits into separate -p args, as in the OS jobs.
+        shell: bash
+        env:
+          DENICE_COVERAGE_TARGET: ${{ matrix.rid }}
+          DENICE_EXPECT_ARCH: ${{ matrix.arch }}
+          SOLUTION: ${{ steps.tests.outputs.solution }}
+          PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
+        # Through eng/rerun-unstable-tests.py, which reruns once, alone, a failed test whose failure's message carries the
+        # signature of one of its Unstable causes, and passes the step only when every failure was one and passed again.
+        run: |
+          "$PYTHON" -IB eng/rerun-unstable-tests.py dotnet-test --label ${{ matrix.rid }} --trx-name ${{ matrix.rid }}.trx -- \
+            dotnet test "$SOLUTION" -c Release $AG --filter "$TEST_FILTER"
+      - name: Require results for the selected tests
+        if: env.CI_PROBE == 'true' && env.TESTS_PROVEN != 'true'
+        shell: bash
+        env:
+          PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
+        run: |
+          "$PYTHON" -IB eng/ci-check-test-results.py "${{ matrix.rid }}" "$TEST_FILTER" "TestResults/${{ matrix.rid }}"
+      - name: Save a proof for each test project that ran here
+        if: steps.tests.outputs.run == 'true'
+        uses: ./.github/actions/ci-test-reuse/save
+        with:
+          keys: ${{ steps.tests.outputs.keys }}
+          save: ${{ steps.tests.outputs.save }}
+      - name: Retain ${{ matrix.rid }} coverage for the per-target gate
+        if: env.PROBE_FILTERED != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-${{ matrix.rid }}
+          path: |
+            TestResults/${{ matrix.rid }}/**/coverage.cobertura.xml
+            !TestResults/${{ matrix.rid }}/**/In/**
+          if-no-files-found: error
+          overwrite: ${{ env.CI_PROBE == 'true' }}
+          retention-days: 90  # as long as a proof that records it (ci-proof-save)
+      - name: Upload test evidence (coverage + test results + VSTest diagnostic logs)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evidence-${{ matrix.rid }}
+          if-no-files-found: warn
+          overwrite: ${{ env.CI_PROBE == 'true' }}
+          retention-days: 90  # as long as a proof that records it (ci-proof-save)
+          # A fixture's chromium.log is in its home's user data folder, which on Linux is under a dot-folder (.config).
+          include-hidden-files: true
+          path: |
+            # Each test run's unstable-test reruns (eng/rerun-unstable-tests.py): its JSON report and each rerun's own results.
+            evidence/unstable-reruns/**
+            TestResults/${{ matrix.rid }}/**/coverage.cobertura.xml
+            TestResults/${{ matrix.rid }}/**/*.trx
+            TestResults/${{ matrix.rid }}/**/diag/*
+            evidence/*.txt
+            evidence/*.log
+            tests/Denice.CrossPlatform.Tests/bin/**/software-fixture-output/**/execution.log
+            tests/Denice.CrossPlatform.Tests/bin/**/software-fixture-output/**/chromium.log
+            tests/Denice.CrossPlatform.Tests/bin/**/software-fixture-output/**/*.json
+            TestResults/${{ matrix.rid }}/**/*.dmp
+            TestResults/${{ matrix.rid }}/**/Sequence_*.xml
+      - name: Save this leg's proof
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: target-tests/${{ matrix.rid }}
+          keys: ${{ needs.plan.outputs.keys }}
+          artifacts: ${{ env.PROBE_FILTERED != 'true' && format('coverage-{0} evidence-{0}', matrix.rid) || format('evidence-{0}', matrix.rid) }}
+
+  # The Rust quality gate per OS (rust/REQUIREMENTS.md F4 F5 F7 F8: format, lint with warnings as errors, tests with
+  # coverage >= 75%, custom rules R1-R12), on its own so it no longer lengthens the OS jobs, and with a narrow proof key
+  # (the rust-gate units in the plan). A run that misses its proof compiles from nothing (no build cache).
+  rust-gate:
+    needs: plan
+    if: contains(needs.plan.outputs.run, '"rust-gate"')
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrices)['rust-gate'] }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The same install a developer runs (eng/devsetup.sh; eng/devsetup.ps1 on Windows), with the Rust gate's tools:
+      # both pinned toolchains (profile minimal) and the cargo tools as their pinned prebuilt programs. Nothing is cached
+      # (Tim, Dec 17: "keep only small caches"; the toolchain and build caches were 0.4-1.3 GB per OS).
+      - uses: ./.github/actions/install-pinned-rust
+        with:
+          checks: 'true'
+      - name: Rust gate — format, lint (warnings are errors), tests, coverage ≥ 75%, custom rules R1-R12 (rust/REQUIREMENTS.md F4 F5 F7 F8)
+        shell: bash
+        run: eng/rust-checks.sh evidence/rust-coverage-${{ runner.os }}.lcov
+      - name: Upload the Rust gate evidence (coverage)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evidence-rust-${{ matrix.os }}
+          path: evidence/rust-coverage-${{ runner.os }}.lcov
+          if-no-files-found: error
+          overwrite: ${{ env.CI_PROBE == 'true' }}
+          retention-days: 90  # as long as a proof that records it (ci-proof-save)
+      - name: Learn the inputs outside rust/ that this build read (cargo dep-info, build-script env)
+        # Every file cargo's dep-info names outside rust/ (other than the Cargo registry and the pinned toolchain, which
+        # Cargo.lock and rust-toolchain.toml cover) is recorded with its git object id in the proof manifest, and every
+        # environment variable a build script reruns on, with its value: the plan reuses the proof only while each still
+        # matches. A file outside the repository that neither covers means no proof is saved, so the gate runs again.
+        id: learn
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import glob, json, os, re, subprocess
+          ws = os.path.realpath(os.environ["GITHUB_WORKSPACE"])
+          home = os.path.expanduser("~")
+          covered = [os.path.normcase(os.path.realpath(d)) for d in (
+              os.path.join(ws, "rust"),
+              os.environ.get("CARGO_HOME", os.path.join(home, ".cargo")),
+              os.environ.get("RUSTUP_HOME", os.path.join(home, ".rustup")))]
+          files, env, rustc_env, uncovered = {}, {}, set(), set()
+          for out in glob.glob("rust/**/target/**/build/*/output", recursive=True) + glob.glob("rust/target/**/build/*/output", recursive=True):
+              for line in open(out, errors="replace"):
+                  m = re.match(r"cargo::?rerun-if-env-changed=(.+)", line.strip())
+                  if m:
+                      env[m.group(1)] = os.environ.get(m.group(1), "")
+                  m = re.match(r"cargo::?rustc-env=([^=]+)=", line.strip())
+                  if m:
+                      rustc_env.add(m.group(1))
+          for dep in set(glob.glob("rust/**/target/**/*.d", recursive=True)):
+              # Cargo writes a workspace's own paths relative to that workspace (rust/ or rust/lints/denice_rules), the
+              # directory that holds the target/ this file is in.
+              unix = dep.replace(os.sep, "/")
+              base = os.path.realpath(unix[:unix.index("/target/")])
+              for line in open(dep, errors="replace"):
+                  line = line.rstrip("\n")
+                  m = re.match(r"# env-dep:([^=]+)(?:=.*)?$", line)
+                  if m:
+                      name = m.group(1)
+                      if not name.startswith("CARGO_") and name not in rustc_env:
+                          env[name] = os.environ.get(name, "")
+                      continue
+                  if line.startswith("#") or ":" not in line:
+                      continue
+                  # "<target>: <dep> <dep> ..." with spaces in paths escaped as "\ "; the target may be a Windows path.
+                  _, _, deps = line.partition(": ")
+                  for raw in re.findall(r"(?:\\ |\S)+", deps):
+                      real = os.path.realpath(os.path.join(base, raw.replace("\\ ", " ")))
+                      key = os.path.normcase(real)
+                      if any(key == c or key.startswith(c + os.sep) for c in covered):
+                          continue
+                      if key.startswith(os.path.normcase(ws) + os.sep):
+                          rel = os.path.relpath(real, ws).replace(os.sep, "/")
+                          oid = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "HEAD:" + rel], capture_output=True, text=True)
+                          if oid.returncode == 0:
+                              files[rel] = oid.stdout.strip()
+                              continue
+                      # Outside the repository, or a file git does not track: nothing could key it.
+                      uncovered.add(real)
+          learned = {"files": dict(sorted(files.items())), "env": dict(sorted(env.items()))}
+          print(json.dumps(learned, indent=1))
+          for path in sorted(uncovered):
+              print(f"::warning title=Rust gate proof not saved::dep-info names {path}, which no key covers (not under rust/, the registry or the toolchain, and not a tracked file)")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("learned=" + json.dumps(learned, separators=(",", ":")) + "\n")
+              f.write("savable=" + ("false" if uncovered else "true") + "\n")
+          PY
+      - name: Save this leg's proof
+        if: steps.learn.outputs.savable == 'true'
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: rust-gate/${{ matrix.os }}
+          keys: ${{ needs.plan.outputs.keys }}
+          artifacts: evidence-rust-${{ matrix.os }}
+          learned: ${{ steps.learn.outputs.learned }}
+
+  # Per-target coverage (decisions threshold-75-hard-gate, covered-assemblies; Tim, 2026-11-28: "75% is independently per
+  # OS AND CPU ... no cross-architecture pooling"). One leg per target merges ONLY that target's reports (plus approved
+  # hardware coverage for the same target and exact source tree, when one exists) and reports each gated assembly as
+  # PASS or FAIL against its floor, on every branch: aggregate, Windows, Linux and osx-x64 75%; osx-arm64 65% (locked,
+  # issues #81 and #25; eng/coverage-gate.sh holds each floor and its history). The macOS device-backed assembly
+  # (Denice.CrossPlatform.MacOS.Native: the Objective-C runtime, Core Foundation and native-memory owners and the
+  # GPU/video-encode adapters) is gated at 75% on osx-arm64, whose run has a GPU; on osx-x64 (no GPU tests) it is reported
+  # as NOT COUNTED with its coverable line count. The Windows native assembly (Denice.CrossPlatform.Windows.Native, with
+  # the GPU/video-encode adapters) is gated at 75% on every Windows target, merged with the same-tree Azure T4 GPU run's
+  # hardware coverage on win-x64 when there is one. The Linux device-backed assembly (Denice.CrossPlatform.Linux.Native,
+  # with the EGL/GLES, CUDA and GStreamer owners) is gated at its locked 50% floor on linux-x64 only when the same-tree T4
+  # GPU run's hardware coverage is merged; otherwise, and always on linux-arm64, NOT COUNTED.
+  # The types file (eng/types.targets) with every OS's facts: one Linux runner restores and builds the production
+  # projects for osx-arm64, win-x64 and linux-x64 (.NET cross-builds; each build's own compile writes its facts), then
+  # joins them with the temporary decisions file (eng/type-decisions.yaml) into eng/obj/types.yaml, kept as the `types`
+  # artifact; the job fails when the file says complete: false. Nothing native is compiled for macOS or Windows: their
+  # CEF, Skia and ANGLE packages restore as plain
+  # packages, and the browser helper builds only on its own OS (eng/desktop-native.targets), so only linux-x64 builds it,
+  # with the pinned Rust. The full history lets the join look for renames since each decision's commit. No unit waits on
+  # it and the gate does not read it.
+  types:
+    needs: plan
+    if: ${{ !cancelled() && contains(needs.plan.outputs.run, '"types"') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/install-pinned-dotnet
+      - uses: ./.github/actions/build-patched-cefglue
+      - name: Restore the strong-name public key
+        shell: bash
+        env:
+          DENICE_STRONGNAME_PUBLICKEY: ${{ secrets.DENICE_STRONGNAME_PUBLICKEY }}
+        run: eng/ci-restore-signing-key.sh public
+      - uses: ./.github/actions/install-pinned-rust
+      - name: Build the production projects for osx-arm64, win-x64 and linux-x64 (each compile writes its facts)
+        run: |
+          for rid in osx-arm64 win-x64 linux-x64; do
+            dotnet build src/Denice.Runtime/Denice.Runtime.csproj -c Release -p:DenicePlatformRid="$rid" -nologo
+          done
+      # Every OS was built just above, so a file that says complete: false is a failure: the join names each out-of-date
+      # assembly and OS and fails the job (DeniceTypesRequireComplete). The file is still kept, to see what was missing.
+      - name: Join every OS's facts and the decisions into the types file (fails unless complete)
+        run: dotnet msbuild Denice.slnx -t:DeniceWriteTypes -p:Configuration=Release -p:DeniceTypesRequireComplete=true -nologo
+      - name: Keep the types file
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: types
+          path: eng/obj/types.yaml
+          if-no-files-found: error
+          retention-days: 90
+
+  coverage:
+    # gpu-windows / gpu-linux: when the run holds them, their same-tree win-x64 / linux-x64 hardware coverage
+    # (eng/find-hardware-coverage.sh, CURRENT_RUN_ID) must exist before the gate reads it. always() keeps a skipped or
+    # failed GPU job from skipping this one; the gate then has the ordinary coverage alone.
+    needs: [plan, macos, windows, linux, target-tests, restore, gpu-windows, gpu-linux]
+    # A reused test unit's reports come from the restore job.
+    if: always() && contains(needs.plan.outputs.run, '"coverage"') && contains(fromJSON('["success","skipped"]'), needs.restore.result)
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrices).coverage }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read              # hardware coverage lookup and download across runs (eng/find-hardware-coverage.sh)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/install-pinned-dotnet  # for the pinned ReportGenerator tool
+      - name: Obtain ${{ matrix.target }} coverage (only this target's reports)
+        id: ordinary
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-${{ matrix.target }}
+          path: TestResults/${{ matrix.target }}
+      - name: Report a target whose tests produced no coverage
+        if: steps.ordinary.outcome != 'success'
+        run: |
+          echo "::error::FAIL per-target ${{ matrix.target }}: its test run produced no coverage (the job that tests it failed or was skipped)."
+          echo "FAIL per-target ${{ matrix.target }}: no coverage was produced (test job failed or skipped)." >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+      - name: Find approved hardware coverage for ${{ matrix.target }} and this exact source tree
+        if: steps.ordinary.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+        run: eng/find-hardware-coverage.sh "${{ matrix.target }}" "$(git rev-parse 'HEAD^{tree}')" "$RUNNER_TEMP/hardware"
+      - name: Gate ${{ matrix.target }} (aggregate, Windows, Linux and osx-x64 75%, osx-arm64 65%, macOS hardware 75% on osx-arm64, Windows and Linux hardware 75% on win-x64 and linux-x64 with GPU coverage (Linux.Native 52.21%); PASS / FAIL)
+        if: steps.ordinary.outcome == 'success'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          hw=()
+          if [ -d "$RUNNER_TEMP/hardware" ]; then hw=(--hardware "$RUNNER_TEMP/hardware"); fi
+          set +e
+          eng/coverage-gate.sh --target "$TARGET" "${hw[@]}" "TestResults/$TARGET" > "$RUNNER_TEMP/gate.txt" 2>&1
+          rc=$?
+          set -e
+          cat "$RUNNER_TEMP/gate.txt"
+          if grep -E '^(PASS|FAIL|NOT COUNTED) ' "$RUNNER_TEMP/gate.txt" >> "$GITHUB_STEP_SUMMARY"; then :; else
+            echo "- $TARGET: the coverage gate printed no PASS/FAIL/NOT COUNTED line (grep exited $?); its output is in the log" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$rc"
+      - name: Save this leg's proof
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: coverage/${{ matrix.target }}
+          keys: ${{ needs.plan.outputs.keys }}
+
+  probe-outcome:
+    needs: [plan, version, restore, macos, windows, linux, linux-media, target-tests, rust-gate, coverage, gpu-linux, gpu-windows, gpu-proof-save, windows-start, windows-stop, linux-start, linux-stop, requirements, release-checks, backmerge-checks, devsetup-checks]
+    if: ${{ always() && needs.plan.outputs.mode == 'probe' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check every selected unit and capture the probe outcome
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROBE_UNITS: ${{ needs.plan.outputs.units }}
+          PROBE_NEEDS: ${{ toJSON(needs) }}
+        run: python3 -IB .github/actions/ci-proof-plan/outcome.py
+      - name: Retain outcomes and links
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe-outcome
+          path: ${{ runner.temp }}/probe-outcome.json
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: true
+
+  # The single check branch protection requires. It goes green only if every OS job, both target-test legs and every
+  # per-target coverage leg succeeded — a skipped or failed job cannot green it.
+  gate:
+    needs: [plan, macos, windows, linux, target-tests, rust-gate, coverage, gpu-linux, gpu-windows, release-checks, backmerge-checks, devsetup-checks]
+    if: always() && github.event_name != 'workflow_dispatch'
+    name: gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Assert every OS job, target-test leg and per-target coverage leg succeeded (here or by a reused proof), and the stage's GPU checks
+        # The staged GPU policy (Tim, 2026-12-09: "move Widnows up with linux for fast and maybe even swap mac and Linux for
+        # working" / "It means I don't get Mac vides unless I do a specail run but I suppose that is okay."): working runs
+        # the linux-x64 GPU check (gpu-linux); from fast on (fast, dev, main) every GPU target is checked, osx-arm64's in
+        # its macos leg and win-x64's in gpu-windows. A pull request's `CI: +name ...` line that adds osx-arm64 or
+        # gpu-windows to a working run adds its GPU check here too. Until hardware exists (Tim, 2026-11-29: "PULL GPU
+        # tests back to only osx-arm and linux-x64 until we have hardware"), a target with GPU hardware is required and a
+        # target without it is reported as NOT RUN: never a pass, and not blocking. win-x64 (Tim, 2026-11-30: the Azure T4
+        # VM, proven by dispatch runs on PR #50): the gpu-windows job must succeed and report more than 0 GpuHardware
+        # tests passed. win-arm64 has no GPU hardware.
+        env:
+          STAGE: ${{ needs.plan.outputs.stage }}
+          PLAN: ${{ needs.plan.result }}
+          # Every unit the plan considered, whether it ran here (scheduled) and its reused proof (hit), and this run's jobs.
+          UNITS: ${{ needs.plan.outputs.units }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          [ "$PLAN" = success ] || { echo "::error::plan did not succeed ($PLAN)"; exit 1; }
+          # A unit passes when its reused proof passed (if it has one) and its job succeeded here (if it ran here): a
+          # skipped, failed, missing or unproven unit fails by name.
+          status_of() {
+            jq -r --arg u "$1" --argjson needs "$NEEDS" '.[$u] as $x
+              | if $x == null then "it is not in the plan"
+                else [ (if $x.hit != null and $x.hit.result != "success" then "its reused proof did not pass" else empty end),
+                       (if $x.scheduled and ($needs[$x.job].result // "missing") != "success" then "\($x.job) \($needs[$x.job].result // "missing")" else empty end),
+                       (if $x.hit == null and ($x.scheduled | not) then "it neither ran nor has a proof" else empty end) ]
+                     | if length == 0 then "success" else join("; ") end end' <<< "$UNITS"
+          }
+          required="$(jq -r 'to_entries[] | select(.value.gate) | .key' <<< "$UNITS")"
+          [ -n "$required" ] || { echo "::error::the plan lists no units the gate requires"; exit 1; }
+          echo "### Units (stage $STAGE)" >> "$GITHUB_STEP_SUMMARY"
+          # Each required result fails the step on its own: under `bash -e` a failure inside an && chain is ignored
+          # unless the chain is the step's last command, so a chain followed by more lines would let a red job through.
+          for unit in $required; do
+            status="$(status_of "$unit")"
+            from="$(jq -r --arg u "$unit" '.[$u] | if .hit != null then "reused from run \(.hit.run_id)" else "ran here" end' <<< "$UNITS")"
+            echo "$unit: $status ($from)"
+            [ "$status" = success ] || { echo "::error::$unit did not pass: $status"; exit 1; }
+            echo "- $unit: PASS ($from)" >> "$GITHUB_STEP_SUMMARY"
+          done
+          GPU_LINUX="$(status_of gpu-linux)"
+          GPU_WINDOWS="$(status_of gpu-windows)"
+          # The GPU counts of a reused unit are its proof's; otherwise this run's job output.
+          count_of() { jq -r --arg u "$1" --arg o "$2" --argjson needs "$NEEDS" '.[$u] as $x | if $x == null then "" else ($x.hit.outputs[$o] // $needs[$x.job].outputs[$o] // "") end' <<< "$UNITS"; }
+          GPU_OSX_ARM64="$(count_of macos/osx-arm64 gpu_tests_osx_arm64)"
+          GPU_WIN_X64="$(count_of gpu-windows gpu_tests_win_x64)"
+          pass() { echo "- $1: PASS ($2)" >> "$GITHUB_STEP_SUMMARY"; }
+          # A target's GPU check counts only if it executed GpuHardware tests: its reported count is a number above 0.
+          require_gpu_tests() {
+            [[ "$2" =~ ^[0-9]+$ ]] && [ "$2" -gt 0 ] || { echo "::error::$1 executed no GpuHardware tests (count '$2')"; exit 1; }
+          }
+          not_run() {
+            echo "- $1: **NOT RUN: no GPU hardware** (not a pass)" >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=$1 GPU not run::No $1 GPU hardware exists yet; its GPU tests did not run (not a pass)."
+          }
+          case "$STAGE" in
+            working) targets="linux-x64 linux-arm64" ;;
+            *)       targets="osx-arm64 osx-x64 linux-x64 linux-arm64 win-x64 win-arm64" ;;   # fast, dev, main
+          esac
+          # A GPU unit the CI line added to a working run (in the plan though not a working default) is checked too.
+          for added in osx-arm64=macos/osx-arm64 win-x64=gpu-windows; do
+            if [[ " $targets " != *" ${added%%=*} "* ]] && jq -e --arg u "${added#*=}" 'has($u)' <<< "$UNITS" > /dev/null; then
+              targets="$targets ${added%%=*}"
+            fi
+          done
+          echo "### GPU ($STAGE stage)" >> "$GITHUB_STEP_SUMMARY"
+          for t in $targets; do
+            case "$t" in
+              osx-arm64) # required: the macos job above, and its osx-arm64 leg must have executed GpuHardware tests
+                         require_gpu_tests "$t" "$GPU_OSX_ARM64"
+                         pass "$t" "hosted Apple Silicon, $GPU_OSX_ARM64 GpuHardware tests executed in the macos job" ;;
+              linux-x64) test "$GPU_LINUX" = success || { echo "::error::linux-x64 GPU tests did not pass ($GPU_LINUX)"; exit 1; }
+                         pass "$t" "hosted NVIDIA T4" ;;
+              win-x64)   test "$GPU_WINDOWS" = success || { echo "::error::win-x64 GPU tests did not pass ($GPU_WINDOWS)"; exit 1; }
+                         require_gpu_tests "$t" "$GPU_WIN_X64"
+                         pass "$t" "Azure NVIDIA T4, $GPU_WIN_X64 GpuHardware tests executed" ;;
+              *) not_run "$t" ;;
+            esac
+          done
+
+  # The Linux GPU check of every stage (Tim, 2026-11-29: "fast | Internal releases | Linux GPU tests", spend approved;
+  # 2026-12-09: working = ordinary Windows/Linux builds and tests + gpu-linux): every pull request, merge group and push
+  # runs the linux-x64 hardware fixtures on the Azure NVIDIA T4 VM, on this run's own build, unless a passing proof of
+  # the same source exists. The gate requires it, so a failure blocks the merge and the release. linux-start (which holds
+  # this job's run condition) starts the VM first; linux-stop deallocates it after, the same way as gpu-windows.
+  gpu-linux:
+    # linux (or restore, when linux is proven) provides the linux-x64 layout its diagnostics run launches.
+    needs: [version, linux-media, plan, linux-start, linux, restore]
+    # linux-start holds the run condition (the plan runs it on every stage unless a passing linux-x64 GPU proof of the
+    # same source exists, and only once everything it needs has succeeded); it runs whenever its VM was started.
+    if: ${{ !cancelled() && needs.linux-start.result == 'success' }}
+    uses: ./.github/workflows/desktop-capability.yml
+    permissions:
+      contents: read
+      actions: read
+    with:
+      target: hosted-linux
+      windows_check: application
+      linux_check: ${{ (needs.plan.outputs.mode != 'probe' || fromJSON(needs.plan.outputs.tasks)['gpu-linux']['gpu-linux'].run) && 'hardware-fixtures' || 'diagnostics' }}
+      probe: ${{ needs.plan.outputs.mode == 'probe' }}
+      probe_timeout: ${{ fromJSON(needs.plan.outputs.tasks)['gpu-linux'].diagnostics.timeout || 20 }}
+      probe_diagnostics: ${{ fromJSON(needs.plan.outputs.tasks)['gpu-linux'].diagnostics.run && fromJSON(needs.plan.outputs.tasks)['gpu-linux'].diagnostics.script_paths || '' }}
+      hardware_filter: ${{ fromJSON(needs.plan.outputs.tasks)['gpu-linux']['gpu-linux'].scope.filtered && fromJSON(needs.plan.outputs.tasks)['gpu-linux']['gpu-linux'].scope.filter || '' }}
+      build_run_id: ${{ format('{0}', github.run_id) }}
+      stage: ${{ needs.plan.outputs.mode != 'probe' && needs.plan.outputs.stage || '' }}
+
+  # The Windows GPU check of the fast, dev and main stages (Tim, 2026-12-09: "move Widnows up with linux for fast";
+  # 2026-11-30: the Azure T4 VM, "a stopped T4 started per job"), and of a working pull request whose CI line adds
+  # +gpu-windows: the run builds the win-x64 hardware fixtures from its source, starts the VM, runs them on its runner in
+  # a desktop session and deallocates it, unless a passing proof of the same source exists. A workflow_dispatch runs only
+  # this job, on the dispatched ref (the proof run). The gate requires it wherever the plan holds it, with more than 0
+  # GpuHardware tests passed. windows-start (which holds this job's run condition) starts the VM first; windows-stop
+  # deallocates it after.
+  gpu-windows:
+    # windows (or restore, when windows is proven) provides the win-x64 layout its diagnostics run launches; both skip on
+    # a workflow_dispatch, whose proof run has no build run and so no diagnostics run.
+    needs: [plan, windows-start, windows, restore]
+    # windows-start holds the run condition; this job runs whenever its VM was started.
+    if: ${{ !cancelled() && needs.windows-start.result == 'success' }}
+    uses: ./.github/workflows/desktop-capability.yml
+    permissions:
+      contents: read
+      actions: read
+    with:
+      target: hosted-windows
+      windows_check: ${{ (needs.plan.outputs.mode != 'probe' || fromJSON(needs.plan.outputs.tasks)['gpu-windows']['gpu-windows'].run) && 'hardware-fixtures' || 'diagnostics' }}
+      probe: ${{ needs.plan.outputs.mode == 'probe' }}
+      probe_timeout: ${{ fromJSON(needs.plan.outputs.tasks)['gpu-windows'].diagnostics.timeout || 20 }}
+      probe_diagnostics: ${{ fromJSON(needs.plan.outputs.tasks)['gpu-windows'].diagnostics.run && fromJSON(needs.plan.outputs.tasks)['gpu-windows'].diagnostics.script_paths || '' }}
+      hardware_filter: ${{ fromJSON(needs.plan.outputs.tasks)['gpu-windows']['gpu-windows'].scope.filtered && fromJSON(needs.plan.outputs.tasks)['gpu-windows']['gpu-windows'].scope.filter || '' }}
+      linux_check: application
+      build_run_id: ${{ needs.plan.outputs.mode == 'legacy' && '0' || format('{0}', github.run_id) }}
+      stage: ${{ github.event_name != 'workflow_dispatch' && needs.plan.outputs.stage || '' }}
+
+  # The GPU stages are called workflows, so their proofs are saved here, once each passed.
+  gpu-proof-save:
+    needs: [plan, gpu-linux, gpu-windows, restore]
+    if: ${{ !cancelled() && (
+      (needs.plan.outputs.mode == 'normal' && (needs.gpu-linux.result == 'success' || needs.gpu-windows.result == 'success')) ||
+      (needs.plan.outputs.mode == 'probe' &&
+      (needs.gpu-linux.outputs.diagnostics_passed == 'true' || needs.gpu-windows.outputs.diagnostics_passed == 'true')) ||
+      (needs.plan.outputs.mode == 'probe' && needs.plan.outputs.gpu_proof_save != '' &&
+      (needs.gpu-linux.outputs.gpu_passed == 'true' || needs.gpu-windows.outputs.gpu_passed == 'true' ||
+      (needs.plan.outputs.gpu_proof_save == 'fresh' && needs.restore.result == 'success' &&
+      (fromJSON(needs.plan.outputs.units)['gpu-linux'].hit || fromJSON(needs.plan.outputs.units)['gpu-windows'].hit))))) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions/ci-proof-save
+      - if: ${{ (needs.plan.outputs.mode == 'normal' && needs.gpu-linux.result == 'success') ||
+          (needs.plan.outputs.gpu_proof_save != '' && needs.gpu-linux.outputs.gpu_passed == 'true') || (needs.plan.outputs.gpu_proof_save == 'fresh' &&
+          fromJSON(needs.plan.outputs.units)['gpu-linux'].hit && needs.restore.result == 'success') }}
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: gpu-linux
+          keys: ${{ needs.plan.outputs.keys }}
+          artifacts: ${{ join(fromJSON(needs.plan.outputs.units)['gpu-linux'].artifacts, ' ') }}
+      - if: ${{ (needs.plan.outputs.mode == 'normal' && needs.gpu-windows.result == 'success') ||
+          (needs.plan.outputs.gpu_proof_save != '' && needs.gpu-windows.outputs.gpu_passed == 'true') || (needs.plan.outputs.gpu_proof_save == 'fresh' &&
+          fromJSON(needs.plan.outputs.units)['gpu-windows'].hit && needs.restore.result == 'success') }}
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: gpu-windows
+          keys: ${{ needs.plan.outputs.keys }}
+          artifacts: ${{ join(fromJSON(needs.plan.outputs.units)['gpu-windows'].artifacts, ' ') }}
+          outputs: >-
+            {"gpu_tests_win_x64":"${{ needs.gpu-windows.outputs.gpu_tests_win_x64 || fromJSON(needs.plan.outputs.units)['gpu-windows'].hit.outputs.gpu_tests_win_x64 }}"}
+
+      - name: Retain the Linux GPU diagnostics proof
+        if: needs.plan.outputs.mode == 'probe' && needs.gpu-linux.outputs.diagnostics_passed == 'true'
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: diagnostics/gpu-linux
+          keys: ${{ needs.plan.outputs.keys }}
+          artifacts: diagnostics-linux
+      - name: Retain the Windows GPU diagnostics proof
+        if: needs.plan.outputs.mode == 'probe' && needs.gpu-windows.outputs.diagnostics_passed == 'true'
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: diagnostics/gpu-windows
+          keys: ${{ needs.plan.outputs.keys }}
+          artifacts: diagnostics-windows
+
+  # The Windows and Linux GPU runners are each one of several Azure T4 VMs, one per region, kept deallocated
+  # (eng/gpu-vm.sh). <os>-start starts the first one with Azure capacity before gpu-<os> and <os>-stop deallocates every
+  # one of that OS after it whatever happens, unless another run still needs them (a job of it queued or running on
+  # their runners' label, or between its own <os>-start and <os>-stop): then that run's stop, the reaper or the Azure
+  # backstop does. All call gpu-vm.yml, whose job runs in the windows-gpu environment, because only its jobs can read the
+  # AZURE_* secrets: desktop-capability.yml is called with no secrets and no id-token permission. The first GPU proof
+  # (gpu-first-proof.yml) starts and stops the VMs the same way.
+  # Each <os>-start needs every job its gpu-<os> job needs and holds that job's whole run condition, so the VM boots only
+  # once the GPU job can run, and a rerun of any of those jobs ("re-run failed jobs" on GitHub's page or eng/ci-rerun.py)
+  # reruns the start, the GPU job and the stop after it. Started earlier, beside the build, a failed build's attempt let
+  # its stop deallocate the VM, and the rerun of the failed build alone queued its GPU job for a VM that was off (#218).
+  windows-start:
+    needs: [version, plan, windows, restore]
+    # When the plan holds gpu-windows (fast, dev, main, or a CI line), it runs it (and so boots the VM) only without a
+    # passing win-x64 GPU proof of the same source.
+    if: ${{ !cancelled() && contains(needs.plan.outputs.run, '"gpu-windows"') && (needs.plan.outputs.mode == 'legacy' || needs.version.result == 'success') && (contains(fromJSON('["success","skipped"]'), needs.windows.result) || (needs.plan.outputs.mode == 'probe' && needs.windows.outputs.probe_build_ready == 'true')) && contains(fromJSON('["success","skipped"]'), needs.restore.result) }}
+    uses: ./.github/workflows/gpu-vm.yml
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    secrets: inherit
+    with:
+      os: windows
+      command: start
+
+  windows-stop:
+    needs: [windows-start, gpu-windows]
+    if: always() && needs.windows-start.result != 'skipped'
+    uses: ./.github/workflows/gpu-vm.yml
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    secrets: inherit
+    with:
+      os: windows
+      command: deallocate
+
+  linux-start:
+    needs: [version, linux-media, plan, linux, restore]
+    # On every stage the plan runs gpu-linux (and so boots a VM) only without a passing linux-x64 GPU proof
+    # of the same source.
+    if: ${{ !cancelled() && contains(needs.plan.outputs.run, '"gpu-linux"') && needs.version.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.linux-media.result) && (contains(fromJSON('["success","skipped"]'), needs.linux.result) || (needs.plan.outputs.mode == 'probe' && needs.linux.outputs.probe_build_ready == 'true')) && contains(fromJSON('["success","skipped"]'), needs.restore.result) }}
+    uses: ./.github/workflows/gpu-vm.yml
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    secrets: inherit
+    with:
+      os: linux
+      command: start
+
+  linux-stop:
+    needs: [linux-start, gpu-linux]
+    if: always() && needs.linux-start.result != 'skipped'
+    uses: ./.github/workflows/gpu-vm.yml
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    secrets: inherit
+    with:
+      os: linux
+      command: deallocate
+
+  # The loader work's finish line (rust/REQUIREMENTS.md E2), as its own check (Tim, pkg-d4e90c3ce176 first-release:
+  # "Publish pre-release"): it stays red, visible on every run, until every requirement row has proof; neither the
+  # gate nor the release waits for it, because the release rows can only be proven from a published release.
+  requirements:
+    needs: plan
+    if: contains(needs.plan.outputs.run, '"requirements"')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Every loader requirement has a valid status; open ones are listed in the run summary (rust/REQUIREMENTS.md)
+        run: eng/check-requirements.sh
+      - name: Save this job's proof
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: requirements
+          keys: ${{ needs.plan.outputs.keys }}
+
+  # Tests, on every run and without the network, the two channel rules the release jobs below apply (Tim, 2026-12-02: "A
+  # user is on main (published) by default, can be invited into dev and fast. ... users do not get fast if they are only
+  # on dev, they only get dev or main"): the release job's check that `denice update` on the release's own channel picks
+  # it (eng/release-check, which calls the updater's own ReleaseCandidate.Highest), and the channel each published-release
+  # proof runs its release on (eng/install/release-channel.sh and its PowerShell twin, held to one table).
+  release-checks:
+    needs: plan
+    if: contains(needs.plan.outputs.run, '"release-checks"')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0             # the release check builds Denice.Updates, whose version height is counted over the history
+      - uses: ./.github/actions/install-pinned-dotnet
+      # Its builds run the located-types pass, which restores every project (eng/binary-categories.targets); the per-OS
+      # projects need the patched CefGlue package, built or taken from the cache as in the build jobs.
+      - uses: ./.github/actions/build-patched-cefglue
+      - name: The release check refuses a release its own channel's users would not get, naming both versions
+        run: eng/release-check/test-release-check.sh
+      - name: The release proofs run each release on its own users' channel (bash and PowerShell, one table)
+        run: eng/install/test-release-channel.sh
+      # Its builds' output is kept by the scripts above, so the located-types list's hash (eng/binary-categories.targets) is
+      # printed here, in the build legs' form, to compare its list with theirs.
+      - name: The located-types list's hash, to compare with the build legs'
+        shell: bash
+        run: |
+          echo "Located types: eng/obj/located-types/located.tsv SHA-256 $(sha256sum eng/obj/located-types/located.tsv | cut -d' ' -f1 | tr a-f A-F)"
+      - name: Save this job's proof
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: release-checks
+          keys: ${{ needs.plan.outputs.keys }}
+
+  # Tests, without the network, the automatic back-merge's rules (.github/workflows/backmerge.yml, eng/backmerge.sh; Tim:
+  # "automatic merged is only to DOWN levels."): the chain goes one level down only, nothing missing stops it, a missing
+  # commit becomes a new merge commit and a conflict names its files.
+  backmerge-checks:
+    needs: plan
+    if: contains(needs.plan.outputs.run, '"backmerge-checks"')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The back-merge goes one level down, stops when nothing is missing, merges what is and names conflicts
+        run: eng/test-backmerge.sh
+      - name: Save this job's proof
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: backmerge-checks
+          keys: ${{ needs.plan.outputs.keys }}
+
+  # Tests the developer setup (eng/devsetup.sh on macOS and Linux, eng/devsetup.ps1 on Windows) without the network:
+  # each tool found in its installer's default place even off PATH, the pins read from the files CI reads, install adding
+  # only what is missing with no profile edits, administrator tools checked only, and run building the real app. Also
+  # the build slots end to end with real builds (eng/test-build-slots.sh), and the located-types pass and its build step
+  # on fixtures (eng/test-located-types.sh).
+  devsetup-checks:
+    needs: plan
+    if: contains(needs.plan.outputs.run, '"devsetup-checks"')
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrices)['devsetup-checks'] }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: devsetup finds, checks, installs and runs as designed (macOS and Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: eng/test-devsetup.sh
+      - name: CI planning, probe launcher, rerun command and unstable-test rerun fixture tests (OS-independent, Linux only)
+        if: runner.os == 'Linux'
+        run: |
+          bash eng/devsetup.sh install probe
+          python3 -IB .github/actions/ci-proof-plan/test_probe.py
+          python3 -IB eng/test-rerun-unstable-tests.py
+      - name: devsetup finds, checks, installs and runs as designed (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./eng/test-devsetup.ps1
+      - name: Exercise the probe launcher on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./eng/probe.ps1 --help
+      - name: Exercise the CI rerun command on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./eng/ci-rerun.ps1 --help
+      # The build slots end to end with real builds (eng/test-build-slots.sh): a second build waits for the one slot, a
+      # build started by a build runs inside its slot, and a killed holder frees it. Git Bash on Windows.
+      - uses: ./.github/actions/install-pinned-dotnet
+      - name: Build slots end to end (eng/test-build-slots.sh)
+        shell: bash
+        run: eng/test-build-slots.sh
+      # The same test with 2 slots, a broken limit for its checks, must fail, and for that reason: the second build
+      # finishes without waiting. Proves the test catches a limit that does not hold.
+      - name: Build slots end to end catches a broken limit (eng/test-build-slots.sh 2 must fail)
+        shell: bash
+        run: |
+          if eng/test-build-slots.sh 2 > broken-limit.log 2>&1; then
+            cat broken-limit.log
+            echo "::error::eng/test-build-slots.sh passed with 2 slots, so it does not catch a broken limit"
+            exit 1
+          fi
+          grep -F "FAIL second finished without waiting for the slot" broken-limit.log \
+            || { cat broken-limit.log; echo "::error::eng/test-build-slots.sh 2 failed for another reason"; exit 1; }
+      # The located-types pass and its build step on fixtures (eng/test-located-types.sh): a project that needs a native
+      # payload the machine lacks loads from source; a project that loads for no target OS fails the build and is never
+      # stamped as current; the file is always replaced whole. Git Bash on Windows.
+      - name: Located-types pass loads from source and fails the build on a project that loads for no OS (eng/test-located-types.sh)
+        shell: bash
+        run: eng/test-located-types.sh
+      - name: Save this job's proof
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: devsetup-checks/${{ matrix.os }}
+          keys: ${{ needs.plan.outputs.keys }}
+
+  # Publishes ONE release from the six signed binaries — pre-release from dev, full release from main. Runs only
+  # on a push (PRs publish nothing) and only after the gate is green (needs: gate). On macOS so it can re-verify
+  # the mac codesign seals; cosign verify-blob covers all six. The assets are packaged as zips (release-zip-layout):
+  # one denice-v<version>-<rid>.zip per binary plus one evidence.zip with a subdirectory per OS/platform build.
+  release:
+    needs: [version, plan, restore, gate, macos, windows, linux]
+    # Every need's result is checked by name instead of by the implicit success(): that also requires every TRANSITIVE
+    # need to have succeeded, and the gate's GPU needs are skipped by design on some stages (gpu-windows outside
+    # dev/main), which skipped the release on the first fast push (run 46448742849) though the gate was green.
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.version.result == 'success' && needs.version.outputs.ship == 'true' && needs.gate.result == 'success' && needs.macos.result == 'success' && needs.windows.result == 'success' && needs.linux.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.restore.result) }}
+    runs-on: macos-latest
+    permissions:
+      contents: write
+      id-token: write
+    concurrency:
+      group: release-${{ github.ref }}
+      cancel-in-progress: false
+    env:
+      # The assembled release tag from the single owner (the `version` job) — the release NEVER re-reads
+      # version.props or re-applies -pre-release (compute-version-once / release-fields).
+      TAG: ${{ needs.version.outputs.tag }}
+      DENICE_ASSET_VERSION: ${{ needs.version.outputs.version }}
+      CHANNEL: ${{ needs.version.outputs.channel }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0             # the release check builds Denice.Updates, whose version height is counted over the history
+      - name: Install cosign (for verify-blob)
+        uses: ./.github/actions/install-cosign
+      - name: Download all six signed install layouts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: signed-*
+          path: dist
+          merge-multiple: true
+      - name: Download the three per-platform verify results
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: verify-*
+          path: verify
+          merge-multiple: true
+      - name: Download the per-OS build evidence (for evidence.zip)
+        # No merge-multiple: each artifact lands in its own subdir (evidence-artifacts/evidence-<build>), which the
+        # packaging step reorganizes into evidence.zip's one-subdirectory-per-OS-build layout (release-zip-layout).
+        # The pattern also brings the target-tests evidence (evidence-win-arm64, evidence-linux-x64); the packaging step
+        # takes only the builds the release is built from.
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: evidence-*
+          path: evidence-artifacts
+      # This build's diagnostics recordings and results go out with the release (Tim, 2026-12-04: "the outputed recording
+      # must go into the release output. This is how we will start documenting features as they come in with a PR and
+      # build the build log and visual notice of what we have done."): diagnostics-<os>.mp4 and diagnostics-<os>.txt.
+      - name: Download the diagnostics recordings and results
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: diagnostics-{macos,linux,windows}
+          path: diagnostics-artifacts
+      - name: Put each system's diagnostics recording and result in the release
+        # macOS runs on every releasing stage (fast, dev, main); Linux and Windows on the stages whose plan holds their GPU unit (run here or restored
+        # from its proof). Each one expected must be present, and its result must be PASS.
+        env:
+          UNITS: ${{ needs.plan.outputs.units }}
+        run: |
+          set -euo pipefail
+          expected="macos"
+          if jq -e 'has("gpu-linux")' <<< "$UNITS" > /dev/null; then expected="$expected linux"; fi
+          if jq -e 'has("gpu-windows")' <<< "$UNITS" > /dev/null; then expected="$expected windows"; fi
+          for os in $expected; do
+            for file in "diagnostics-$os.mp4" "diagnostics-$os.txt"; do
+              src="diagnostics-artifacts/diagnostics-$os/$file"
+              [ -s "$src" ] || { echo "::error::Missing $file from diagnostics-$os — refusing to publish."; exit 1; }
+              cp "$src" dist/
+            done
+            grep -q '^RESULT: PASS$' "dist/diagnostics-$os.txt" || { echo "::error::diagnostics-$os.txt is not PASS — refusing to publish."; exit 1; }
+          done
+          ls -l dist/diagnostics-*
+      - name: Require every per-platform verify result present and PASS (verify-sigs-before-publish)
+        # Each per-OS job proved its own native signatures and emitted verify-<os>.txt. Refuse to publish unless
+        # all three exist and each ends with "RESULT: PASS" — a missing or non-PASS result blocks the release.
+        run: |
+          set -euo pipefail
+          for os in macos windows linux; do
+            f="verify/verify-$os.txt"
+            if [ ! -f "$f" ]; then
+              echo "::error::Missing per-platform verify result $f — refusing to publish (verify-sigs-before-publish)."
+              exit 1
+            fi
+            echo "== $f =="
+            cat "$f"
+            if ! grep -q "^RESULT: PASS$" "$f"; then
+              echo "::error::$f is not PASS — refusing to publish (verify-sigs-before-publish)."
+              exit 1
+            fi
+          done
+      - name: Re-verify every signature before publishing (single-owner verify script)
+        # verify-sigs-before-publish: re-run the SAME verifier the per-OS jobs used (eng/ci-verify-layout.sh)
+        # so the cosign/codesign commands and the keyless identity have exactly one owner. cosign covers all six;
+        # codesign covers the two mac RIDs (this runner is macOS). Windows Authenticode was verified in the
+        # windows job, a hard `needs:` dependency of this job — no single runner hosts codesign + signtool. The
+        # identity uses the same `@${{ github.ref }}` form the per-OS legs pass.
+        run: |
+          set -euo pipefail
+          IDENTITY="https://github.com/${{ github.repository }}/.github/workflows/ci.yml@${{ github.ref }}"
+          eng/ci-verify-layout.sh verify/release-macos.txt   codesign "$IDENTITY" dist osx-arm64 osx-x64
+          eng/ci-verify-layout.sh verify/release-windows.txt none     "$IDENTITY" dist win-x64 win-arm64
+          eng/ci-verify-layout.sh verify/release-linux.txt   none     "$IDENTITY" dist linux-arm64 linux-x64
+      - name: Export the public test certs from their secrets (never drift; only for an OS still on its test certificate)
+        env:
+          MAC_P12_B64: ${{ secrets.DENICE_MACOS_CERT_P12 }}
+          MAC_P12_PW: ${{ secrets.DENICE_MACOS_CERT_PASSWORD }}
+          WIN_PFX_B64: ${{ secrets.DENICE_WINDOWS_PFX }}
+          WIN_PFX_PW: ${{ secrets.DENICE_WINDOWS_PFX_PASSWORD }}
+        run: |
+          set -euo pipefail
+          export_cer() { # <b64> <pw> <out.cer>
+            local b64="$1" pw="$2" out="$3" tmp
+            tmp="$(mktemp -d)"
+            printf '%s' "$b64" | openssl base64 -d -A > "$tmp/in.p12"
+            # Shared p12->PEM modern-then-legacy fallback (same helper the mac cert-expiry check uses).
+            eng/p12-to-pem.sh "$tmp/in.p12" "$pw" "$tmp/cert.pem"
+            openssl x509 -in "$tmp/cert.pem" -outform DER -out "$out"
+            rm -rf "$tmp"
+          }
+          # A Developer ID or SignPath signature is trusted by the OS, so testers need no certificate for that OS.
+          if [ "$DENICE_MACOS_SIGNING" = test ]; then export_cer "$MAC_P12_B64" "$MAC_P12_PW" dist/denice-macos-public.cer; fi
+          if [ "$DENICE_WINDOWS_SIGNING" = test ]; then export_cer "$WIN_PFX_B64" "$WIN_PFX_PW" dist/denice-windows-public.cer; fi
+      - name: Stage the macOS/Linux install script and, for an OS still on its test certificate, the tester trust script
+        run: |
+          set -euo pipefail
+          cp eng/install/install.sh dist/
+          if [ "$DENICE_MACOS_SIGNING" = test ]; then cp eng/signing/trust-cert.sh dist/; fi
+          if [ "$DENICE_WINDOWS_SIGNING" = test ]; then cp eng/signing/trust-cert.ps1 dist/; fi
+      - name: Package the evidence zip (release-zip-layout)
+        # release-zip-layout: the per-OS jobs already produced one denice-v<version>-<rid>.zip per platform (the install
+        # layout, with versions/<version>/SHA256SUMS and its cosign bundle inside, the zip's own .zip.sha256 beside it).
+        # Here: one evidence.zip organized with one subdirectory per OS/platform build. The release is built from the
+        # macos job's legs (one build per Mac CPU, each uploading evidence-macos-<rid>; the legs come from the plan
+        # job's units, their single owner), the windows job (evidence-windows) and the linux job (evidence-linux).
+        # The Rust gate's coverage (once in each OS build's evidence) comes from the rust-gate legs (evidence-rust-<OS>,
+        # packaged as rust-<OS>/). The target-tests legs only test, so their evidence is not a build's and is not
+        # packaged. Every expected build must be present, by name.
+        env:
+          MAC_MATRIX: ${{ needs.plan.outputs.mac_matrix }}
+        run: |
+          set -euo pipefail
+          rm -rf evidence-zip-root
+          mac_builds="$(jq -r '.[].rid | "macos-" + .' <<< "$MAC_MATRIX")"
+          [ -n "$mac_builds" ] || { echo "::error::the version plan's mac_matrix lists no macOS build: '$MAC_MATRIX'" >&2; exit 1; }
+          for build in $mac_builds windows linux rust-macOS rust-Windows rust-Linux; do
+            src="evidence-artifacts/evidence-$build"
+            if [ ! -d "$src" ]; then
+              echo "::error::missing $src — the release would silently omit $build from evidence.zip" >&2
+              exit 1
+            fi
+            mkdir -p "evidence-zip-root/$build"
+            cp -R "$src/." "evidence-zip-root/$build/"
+          done
+          ( cd evidence-zip-root && zip -r "../dist/evidence.zip" . )
+      - name: Install the pinned .NET SDK (for the release check)
+        uses: ./.github/actions/install-pinned-dotnet
+      - name: Refuse to publish a release its own channel's users would not get from `denice update`, naming both versions
+        # Tim, 2026-12-02, on "before publishing, confirm that update would actually give the release to its own channel's
+        # users. If not, stop and name both versions": "Right." fast is checked on the internal channel (it must beat
+        # fast, dev and main), dev on pre-release (dev and main), main on stable and the default (main). The check asks
+        # the updater's own ReleaseCandidate.Highest (eng/release-check), against the releases published right now.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          eng/list-releases.sh "${{ github.repository }}" > "$RUNNER_TEMP/published.json"
+          eng/release-check/check.sh "$RUNNER_TEMP/published.json" "$TAG" "$DENICE_ASSET_VERSION" dist
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # VERSION/tag is consumed from the single owner (the `version` job's `tag` output) — already
+          # MM.height[-pre-release] with NO +hash (decision release-fields). Only the release-kind labels are
+          # derived from the channel here; the version string itself is never re-assembled.
+          if [ "$CHANNEL" = "dev" ]; then
+            PRERELEASE="--prerelease"; KIND="dev preview"; CHANNEL_LINE="dev preview (pre-release)"
+          elif [ "$CHANNEL" = "fast" ]; then
+            # Internal builds are GitHub pre-releases too; Denice offers them only on updates.channel: internal.
+            PRERELEASE="--prerelease"; KIND="internal build"; CHANNEL_LINE="internal (updates.channel: internal only)"
+          else
+            PRERELEASE=""; KIND="release"; CHANNEL_LINE="release"
+          fi
+          VERSION="$TAG"
+          TITLE="Denice ${VERSION} (${KIND})"
+          REPO="${{ github.repository }}"
+          NOTES="$RUNNER_TEMP/notes.md"
+          # The certificates and trust scripts ship only for an OS still on its test certificate (docs/signing-switchover.md);
+          # the ${A[@]+"${A[@]}"} form keeps an empty list safe under `set -u` on macOS's bash 3.2.
+          CERTS=(); TRUST=()
+          if [ "$DENICE_MACOS_SIGNING" = test ]; then CERTS+=(denice-macos-public.cer); TRUST+=(trust-cert.sh); fi
+          if [ "$DENICE_WINDOWS_SIGNING" = test ]; then CERTS+=(denice-windows-public.cer); TRUST+=(trust-cert.ps1); fi
+          {
+            printf 'Channel: %s\n\n' "$CHANNEL_LINE"
+            if [ "$DENICE_MACOS_SIGNING" = test ] && [ "$DENICE_WINDOWS_SIGNING" = test ]; then
+              printf 'These binaries are signed with a self-signed, UNTRUSTED developer certificate — not a CA-issued or notarized identity. Trust our public certificate first with the attached tester trust script (`trust-cert.sh` on macOS, `trust-cert.ps1` on Windows); it trusts the cert narrowly for code signing only, never as a root.\n\n'
+            else
+              if [ "$DENICE_MACOS_SIGNING" = test ]; then
+                printf 'The macOS binaries are signed with a self-signed, UNTRUSTED developer certificate — not a notarized identity. Trust our public certificate first with the attached tester trust script `trust-cert.sh`; it trusts the cert narrowly for code signing only, never as a root.\n\n'
+              else
+                printf 'The macOS binaries are signed with our Apple Developer ID and notarized by Apple.\n\n'
+              fi
+              if [ "$DENICE_WINDOWS_SIGNING" = test ]; then
+                printf 'The Windows binaries are signed with a self-signed, UNTRUSTED developer certificate — not a CA-issued identity. Trust our public certificate first with the attached tester trust script `trust-cert.ps1`; it trusts the cert narrowly for code signing only, never as a root.\n\n'
+              else
+                printf 'The Windows binaries are signed through SignPath: free code signing provided by SignPath.io, certificate by SignPath Foundation.\n\n'
+              fi
+            fi
+            printf 'How to run these alpha builds: https://github.com/%s/blob/%s/docs/running-alpha-builds.md\n\n' "$REPO" "$GITHUB_SHA"
+            printf 'Built, tested, and signed from commit: https://github.com/%s/commit/%s\n' "$REPO" "$GITHUB_SHA"
+          } > "$NOTES"
+          cd dist
+          gh release create "$VERSION" \
+            --repo "$REPO" \
+            --target "$GITHUB_SHA" \
+            --title "$TITLE" \
+            --notes-file "$NOTES" \
+            $PRERELEASE \
+            "denice-v${DENICE_ASSET_VERSION}"-{osx-arm64,osx-x64,win-x64,win-arm64,linux-arm64,linux-x64}.zip \
+            "denice-v${DENICE_ASSET_VERSION}"-{osx-arm64,osx-x64,win-x64,win-arm64,linux-arm64,linux-x64}.zip.sha256 \
+            "denice-setup-v${DENICE_ASSET_VERSION}"-{win-x64,win-arm64}.exe \
+            "denice-setup-v${DENICE_ASSET_VERSION}"-{win-x64,win-arm64}.exe.sha256 \
+            "denice-setup-v${DENICE_ASSET_VERSION}"-{win-x64,win-arm64}.exe.cosign.bundle \
+            install.sh \
+            evidence.zip \
+            diagnostics-*.mp4 \
+            diagnostics-*.txt \
+            ${CERTS[@]+"${CERTS[@]}"} \
+            ${TRUST[@]+"${TRUST[@]}"}
+
+      # Denice and install.sh read this signed copy of GitHub's release list instead of GitHub's API, whose limit is 60
+      # requests per hour per internet address (pkg-05bdc04efda0 github-limit "c"). The list is GitHub's own answer
+      # (published releases only, minus the holder release), signed by this workflow like every release file, on the
+      # permanent pre-release "release-list".
+      #   - eng/list-releases.sh reads every page, so frequent internal builds from fast never push the newest pre-release
+      #     or release off the list; each release keeps only the fields Denice and install.sh read, so the file stays small.
+      #   - fast, dev and main release independently, so two runs can publish at the same time and the one that uploads
+      #     last may hold an older list, or pair its list with the other run's signature. After uploading, the step reads
+      #     back what is published: the pair must verify, and the list must hold every release GitHub lists now.
+      #     Otherwise it publishes again. The run that uploads last always does this check, so the published list
+      #     always ends complete and correctly signed.
+      - name: Publish the signed release list
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/ci.yml@${{ github.ref }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-list && cd release-list
+          releases() { "$GITHUB_WORKSPACE/eng/list-releases.sh" "$REPO"; }
+          published() {  # downloads the published pair into published/, through the API (no CDN copy)
+            rm -rf published && mkdir published
+            gh api "repos/$REPO/releases/tags/release-list" --jq '.assets[] | select(.name == "releases.json" or .name == "releases.json.cosign.bundle") | "\(.id) \(.name)"' \
+              | while read -r id name; do
+                  gh api -H 'Accept: application/octet-stream' "repos/$REPO/releases/assets/$id" > "published/$name"
+                done
+          }
+          if ! gh release view release-list --repo "$REPO" > /dev/null 2>&1; then
+            gh release create release-list --repo "$REPO" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "Release list" \
+              --notes "The signed list of Denice releases that Denice and install.sh read to find updates. CI replaces it at every release."
+          fi
+          for attempt in 1 2 3 4 5; do
+            releases > releases.json
+            grep -q '"tag_name": *"'"$TAG"'"' releases.json || { echo "the list does not hold $TAG" >&2; exit 1; }
+            cosign sign-blob --yes --bundle releases.json.cosign.bundle releases.json
+            gh release upload release-list releases.json releases.json.cosign.bundle --repo "$REPO" --clobber
+            sleep 10   # let a run publishing at the same moment finish its upload before reading back
+            published
+            releases | jq -r '.[].tag_name' | sort > now.txt
+            if [ -f published/releases.json ] && [ -f published/releases.json.cosign.bundle ] \
+              && cosign verify-blob --certificate-identity-regexp '^https://github\.com/denice-aios/denice/\.github/workflows/ci\.yml@refs/heads/(fast|dev|main)$' \
+                   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+                   --bundle published/releases.json.cosign.bundle published/releases.json > /dev/null 2>&1 \
+              && [ -z "$(comm -23 now.txt <(jq -r '.[].tag_name' published/releases.json | sort))" ]; then
+              echo "release list published: $(wc -l < now.txt | tr -d ' ') releases, $(wc -c < published/releases.json | tr -d ' ') bytes, signed by $IDENTITY (attempt $attempt)"
+              exit 0
+            fi
+            echo "the published list is incomplete or its signature does not match it (another release published at the same time); publishing again"
+          done
+          echo "::error::the release list could not be published complete and signed after 5 attempts" >&2
+          exit 1
+
+  # Proves the rows only a PUBLISHED release can prove (rust/REQUIREMENTS.md F9 F10 F11 F14 E3, and the real-download
+  # halves of E1 I5 I6), from the release the job above just published, downloaded from GitHub as a user gets it. They run
+  # after publishing, so they cannot stop a release; a failure here is a defect in the published release.
+  release-proof-macos:
+    needs: [version, release]
+    # By name, not the implicit success(), for the release job's reason: a skipped transitive need would skip it.
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.version.result == 'success' && needs.release.result == 'success' }}
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install cosign (for verify-blob)
+        uses: ./.github/actions/install-cosign
+      - uses: ./.github/actions/install-pinned-dotnet
+      - name: The published release holds all six layouts, every checksum and cosign bundle verifies, every Denice executable is signed (rust/REQUIREMENTS.md F9 F10 F11 F14)
+        run: eng/check-release.sh "$TAG" "$RUNNER_TEMP/release-check"
+      - name: Denice Runtime from the release accepts the genuine osx-arm64 release and refuses altered copies (rust/REQUIREMENTS.md E3)
+        if: ${{ !cancelled() }}
+        run: eng/check-release-runtime.sh osx-arm64 "$RUNNER_TEMP/release-check/assets" "$RUNNER_TEMP/release-runtime"
+      - name: First install from the release with `curl … install.sh | sh` (real cosign check), run, denice update, uninstall; altered release zips refused (rust/REQUIREMENTS.md I5 I6 I11)
+        if: ${{ !cancelled() }}
+        run: eng/install/test-real-install.sh osx-arm64 "--release=$TAG" "$RUNNER_TEMP/release-install"
+      - name: Install the previous release and let Denice update itself to this one through GitHub Releases (rust/REQUIREMENTS.md E1)
+        if: ${{ !cancelled() }}
+        run: eng/install/test-release-update.sh osx-arm64 "$TAG" "$RUNNER_TEMP/release-update"
+      - name: Upload the release check result
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-proof-macos
+          path: ${{ runner.temp }}/release-check/check-release.txt
+          if-no-files-found: error
+          retention-days: 30
+
+  release-proof-linux:
+    needs: [version, release]
+    # By name, not the implicit success(), for the release job's reason: a skipped transitive need would skip it.
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.version.result == 'success' && needs.release.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: linux-x64, runner: ubuntu-latest }
+          - { rid: linux-arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/install-pinned-dotnet
+      - name: Download this platform's release file (and another platform's, for its genuine cosign bundle)
+        run: gh release download "$TAG" --repo "${{ github.repository }}" --dir "$RUNNER_TEMP/assets" --pattern 'denice-v*-linux-*.zip' --pattern 'denice-v*-osx-x64.zip'
+      - name: Denice Runtime from the release accepts the genuine ${{ matrix.rid }} release and refuses altered copies (rust/REQUIREMENTS.md E3)
+        run: eng/check-release-runtime.sh ${{ matrix.rid }} "$RUNNER_TEMP/assets" "$RUNNER_TEMP/release-runtime"
+      - name: First install from the release with `curl … install.sh | sh` (real cosign check), run, denice update, uninstall; altered release zips refused (rust/REQUIREMENTS.md I5 I6 I11)
+        if: ${{ !cancelled() }}
+        run: eng/install/test-real-install.sh ${{ matrix.rid }} "--release=$TAG" "$RUNNER_TEMP/release-install"
+      - name: Install the previous release and let Denice update itself to this one through GitHub Releases (rust/REQUIREMENTS.md E1)
+        if: ${{ !cancelled() }}
+        run: eng/install/test-release-update.sh ${{ matrix.rid }} "$TAG" "$RUNNER_TEMP/release-update"
+
+  release-proof-windows:
+    needs: [version, release]
+    # By name, not the implicit success(), for the release job's reason: a skipped transitive need would skip it.
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.version.result == 'success' && needs.release.result == 'success' }}
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/install-pinned-dotnet
+      - name: Windows' own verifier on the setup programs and every signed Denice file; install from the release's setup, run, denice update, uninstall; update from the previous release (rust/REQUIREMENTS.md F9 F14 I5 I6 E1)
+        shell: pwsh
+        run: ./eng/windows/test-release-install.ps1 -Tag $env:TAG -Work (Join-Path $env:RUNNER_TEMP 'release-install')
+      - name: Download the win-x64 release file (and another platform's, for its genuine cosign bundle)
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: gh release download "$TAG" --repo "${{ github.repository }}" --dir "$RUNNER_TEMP/assets" --pattern 'denice-v*-win-x64.zip' --pattern 'denice-v*-linux-x64.zip'
+      - name: Denice Runtime from the release accepts the genuine win-x64 release and refuses altered copies (rust/REQUIREMENTS.md E3)
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: eng/check-release-runtime.sh win-x64 "$RUNNER_TEMP/assets" "$RUNNER_TEMP/release-runtime"

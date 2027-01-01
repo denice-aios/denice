@@ -28,11 +28,13 @@ errors, no `unwrap`/`expect`/`panic` in product code, rustfmt (eng/rust-checks.s
 | DN0018 | Test helpers only from test assemblies | Enforced by Cargo: `tempfile` is a dev-dependency only; R10 checks no test-only crate appears under `[dependencies]` | built |
 | DN0023, DN0029, DN0040, DN0041 | One door between assemblies | R11: crate dependency direction: `denice-loader`, `denice-entry` and `denice-browser-helper` depend only on `denice-core` among workspace crates; `denice-core` depends on none (Cargo already forbids cycles) | built |
 | DN0039 | No caller file path | R12: no `file!()`, `line!()` or `#[track_caller]` in product code | built |
+| DN0124 | Every `[Checks("…")]` moniker has the valid format | R13: every `Checks:` doc line (`/// Checks: tabs-r3`), in product and test code, names one moniker of eng/work/workitem.py's `MONIKER` format (lower-case letters, digits and hyphens ending in `-r<number>`); a test checking several requirements repeats the line, one moniker each | built |
 | DN0001, DN0003, DN0004, DN0005, DN0006, DN0007 | The C# contract pattern: interfaces in Abstractions, private constructors, no exposed concrete types | Not applicable: the Rust code has no contract assembly and no interface/implementation pairs reached by consumers; its one trait seam (`Launcher`, `SwapFiles`) exists for tests | n/a |
 | DN0017, DN0024, DN0025, DN0044, DN0045 | The C# service lookup: one start point, one owner per interface, no service kept in a field or static, services made only in Register | Not applicable: the Rust programs have no service lookup; each `main.rs` is the only composition point and passes plain values | n/a |
 | DN0035, DN0036 | Test fixtures must not seed literal fake roots or case modes | Not applicable: the Rust tests use real temporary folders (`tempfile`), never a seeded fake file system | n/a |
 
 Built as dylint lints (Tim, pkg-697310396f74 rust-rules: "dylint now") in rust/lints/denice_rules, on the nightly pinned in
 its rust-toolchain.toml. Allow-lists: rust/dylint.toml. Tests: rust/lints/denice_rules/ui (one fixture per rule with its
-expected findings, and an allowed fixture that must stay silent) and tests/fixture_workspace.rs (R10, R11 over real
-crates). eng/rust-checks.sh runs the rules' tests, then the rules over every product and test target, in every CI leg.
+expected findings, and an allowed fixture that must stay silent), tests/fixture_workspace.rs (R10, R11 over real
+crates) and a test that R13's moniker pattern is eng/work/workitem.py's `MONIKER`. eng/rust-checks.sh runs the rules'
+tests, then the rules over every product and test target, in every CI leg.

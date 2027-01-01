@@ -183,6 +183,17 @@ public class PathPurityAnalyzerTests
         Assert.Empty(await AnalyzerRunner.RunAsync<PathPurityAnalyzer>(SeparatorOwnerSource, "Denice.CrossPlatform.MacOS"));
     }
 
+    [Theory]
+    [InlineData("Denice.CrossPlatform.Posix.Native")]
+    [InlineData("Denice.Desktop.Native")]
+    public async Task DirectorySeparatorChar_InASharedNativeLibrary_IsReported(string assembly)
+    {
+        // A shared .Native assembly holds native owners only, never an IPlatformFileSystem owner: implementing the
+        // interface there does not grant the separator exemption.
+        Diagnostic diagnostic = Assert.Single(await AnalyzerRunner.RunAsync<PathPurityAnalyzer>(SeparatorOwnerSource, assembly));
+        Assert.Equal("DN0020", diagnostic.Id);
+    }
+
     [Fact]
     public async Task DirectorySeparatorChar_InFake_IsExempt()
     {

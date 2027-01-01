@@ -3,7 +3,7 @@
 #   1. The height is the number of first-parent commits since the commit that set <DeniceMajorMinor> in
 #      eng/version.props; a merge counts once; another change to eng/version.props does not reset it.
 #   2. A new minor starts the height again at 0, also when it is not committed yet.
-#   3. The same commit gives the same version on every run.
+#   3. The same commit gives the same number on every run (in a CI pull request run, only the run and attempt differ).
 #   4. A local build is MAJOR.MINOR.(HEIGHT+10000)-local+hash, with `.dirty` added to the hash (never to the pre-release)
 #      when a tracked file has uncommitted changes; other channels never carry `.dirty`.
 #   5. A height of 10000 fails and asks for the minor to be bumped.
@@ -20,6 +20,11 @@
 #      shallow clone.
 #  11. Without git, a local build is stamped +local, and in CI both the script and the MSBuild mirror
 #      (eng/version.compute.targets) refuse to; the MSBuild check runs where the .NET SDK is installed.
+#  12. A promotion to fast, dev or main (DENICE_RELEASE_BRANCH) never computes a new number: it needs a valid version
+#      file or release, and the destination's release tag on another commit refuses it; on the commit itself it is the
+#      retry of its own publication.
+#  13. A pull request build in CI names its pull request, run, attempt and tested merge and takes no release number;
+#      pr-0, the probe channel, keeps one version across launches.
 # Runs in the CI version job before the run's own number is made.
 set -euo pipefail
 
@@ -40,7 +45,10 @@ git -C "$repo" config commit.gpgsign false
 props() { printf '<Project>\n  <!-- %s -->\n  <PropertyGroup>\n    <DeniceMajorMinor>%s</DeniceMajorMinor>\n  </PropertyGroup>\n</Project>\n' "$2" "$1" \
   > "$repo/eng/version.props"; }
 commit() { echo "$1" > "$repo/file.txt"; git -C "$repo" add -A; git -C "$repo" commit -q -m "$1"; }
-compute() { GITHUB_OUTPUT='' "$repo/eng/compute-build-id.sh" "$@"; }
+# Outside a CI run unless a case says otherwise: a pull request build in CI also names its run and attempt.
+compute() { env -u CI -u GITHUB_RUN_ID -u GITHUB_RUN_ATTEMPT -u TESTED_COMMIT GITHUB_OUTPUT='' "$repo/eng/compute-build-id.sh" "$@"; }
+# in_run <run> <attempt> <tested commit> <arguments...>: the script as a CI run of a pull request calls it.
+in_run() { env -u CI GITHUB_OUTPUT='' GITHUB_RUN_ID="$1" GITHUB_RUN_ATTEMPT="$2" TESTED_COMMIT="$3" "$repo/eng/compute-build-id.sh" "${@:4}"; }
 # value <key> <key=value output>: one field of compute-build-id.sh's output.
 value() { sed -n "s/^$1=//p" <<< "$2"; }
 expect() { # expect <key> <expected> <output> <what>
@@ -52,6 +60,85 @@ props 0.2 first; commit "set 0.2"
 expect height 0 "$(compute '')" "the commit that set 0.2"
 commit a; commit b; commit c
 expect height 3 "$(compute '')" "three commits after it"
+# Two different lines of history can reach the same height. A promotion must check the
+# destination tag even while its own build is labelled as a PR or merge group.
+published="$work/prior.json"
+compute working "$published" > /dev/null
+for branch in fast dev main; do
+  tag="$(value tag "$(compute "$branch" "$published")")"
+  git -C "$repo" tag "$tag" HEAD~1
+  for channel in pr-12 merge-queue "$branch"; do
+    if message="$(DENICE_RELEASE_BRANCH="refs/heads/$branch" compute "$channel" "$published" 2>&1)"; then
+      fail "$channel accepted the existing tag $tag"
+    fi
+    [[ "$message" == *"$tag"* ]] || fail "collision did not name $tag"
+  done
+  git -C "$repo" tag -d "$tag" >/dev/null
+  expect tag "$tag" "$(DENICE_RELEASE_BRANCH="$branch" compute "$branch" "$published")" "free tag"
+  # A retry of this commit's own publication: the tag already on this very commit names the same number again.
+  git -C "$repo" tag "$tag" HEAD
+  expect tag "$tag" "$(DENICE_RELEASE_BRANCH="$branch" compute "$branch" "$published" 2> /dev/null)" "a retry on the tagged commit"
+  git -C "$repo" tag -d "$tag" >/dev/null
+done
+git -C "$repo" tag 0.2.3-internal HEAD~1
+expect tag 0.2.3-pr-12 "$(DENICE_RELEASE_BRANCH=dev compute pr-12 "$published")" "an earlier channel may already have shipped"
+expect tag 0.2.3-working "$(DENICE_RELEASE_BRANCH=working compute working)" "working publishes no release"
+git -C "$repo" tag -d 0.2.3-internal >/dev/null
+ok "only a tag already taken in the destination channel by another commit blocks publication; the tagged commit's own retry passes"
+
+# Two feature branches both reached height 3. Replay the version payloads the
+# allocator supplies after their successive integrations into working.
+first_source="$(git -C "$repo" rev-parse HEAD)"
+git -C "$repo" switch -q -c repair HEAD~1
+commit repair
+second_source="$(git -C "$repo" rev-parse HEAD)"
+for source in "$first_source" "$second_source"; do
+  expect height 3 "$(compute local '' "$source")" "the two branches have equal height"
+done
+assignment="$work/assignment.json"
+assign() {
+  jq -n --argjson height "$1" --arg hash "${2:0:7}" \
+    '{major_minor: "0.2", height: $height, hash: $hash}' > "$assignment"
+}
+assign 3 "$first_source"
+expect tag 0.2.3-internal "$(DENICE_RELEASE_BRANCH=fast compute fast "$assignment" "$first_source")" "first assignment"
+git -C "$repo" tag 0.2.3-internal "$first_source"
+assign 4 "$second_source"
+expect version "0.2.4-internal+${second_source:0:7}" "$(DENICE_RELEASE_BRANCH=fast compute fast "$assignment" "$second_source")" "next assignment"
+
+# A Beta promotion may start before Alpha's number is available. With the
+# destination tag still free, the tag guard alone cannot stop a fallback to 3.
+pending="$work/pending.json"
+refuse_assignment() {
+  if message="$(DENICE_RELEASE_BRANCH="$1" compute "$2" "$pending" "$second_source" 2>&1)"; then
+    fail "the promotion accepted $3"
+  fi
+  [[ "$message" == *"version assignment"* ]] || fail "$3 failed for another reason: $message"
+}
+refuse_assignment dev pr-12 "a missing assignment"
+[ ! -e "$pending" ] || fail "the promotion saved an unassigned number"
+for invalid in '' '{' '{"combined":123}' '{"major_minor":"0.2","height":3}' \
+  '{"major_minor":"0.2","height":-1,"hash":"abcdef0"}' '{"major_minor":"0.2","height":10000,"hash":"abcdef0"}' \
+  '{"major_minor":"0.2","height":4,"hash":"bad"}' "$(cat "$assignment" "$assignment")"; do
+  printf '%s' "$invalid" > "$pending"
+  cp "$pending" "$work/before"
+  refuse_assignment refs/heads/fast merge-queue "an invalid assignment in the queue"
+  refuse_assignment main main "an invalid assignment on push"
+  cmp -s "$pending" "$work/before" || fail "a refused assignment was overwritten"
+done
+cp "$assignment" "$pending"
+expect version "0.2.4-pr-12+${second_source:0:7}" \
+  "$(DENICE_RELEASE_BRANCH=dev compute pr-12 "$pending" "$second_source")" "Beta retry after assignment"
+cmp -s "$pending" "$assignment" || fail "a retry changed the assignment"
+for branch in dev main; do
+  suffix=""
+  if [ "$branch" = dev ]; then suffix="-pre-release"; fi
+  expect version "0.2.4$suffix+${second_source:0:7}" \
+    "$(DENICE_RELEASE_BRANCH="$branch" compute "$branch" "$assignment" "$second_source")" "same assignment on $branch"
+done
+git -C "$repo" tag -d 0.2.3-internal >/dev/null
+git -C "$repo" switch -q main
+ok "equal-height branches keep distinct assignments across promotions"
 git -C "$repo" switch -q -c side
 commit side-1; commit side-2
 git -C "$repo" switch -q main
@@ -72,9 +159,19 @@ commit d
 expect tag 0.3.1-pre-release "$(compute dev)" "a commit after 0.3"
 ok "a new minor starts at 0 (uncommitted and committed)"
 
-# 3. The same commit gives the same version.
+# 3. The same commit gives the same number on every run. Outside a CI run that is the whole version; a pull request
+#    build in CI also names its run and attempt (section 13), so two attempts share the number and hash and differ only
+#    there.
 [ "$(compute pr-7)" = "$(compute pr-7)" ] || fail "two runs of the same commit differ"
-ok "the same commit gives the same version"
+head_now="$(git -C "$repo" rev-parse HEAD)"
+attempt_one="$(in_run 1001 1 "$head_now" pr-7)"
+attempt_two="$(in_run 1001 2 "$head_now" pr-7)"
+for key in height patch hash; do
+  [ "$(value "$key" "$attempt_one")" = "$(value "$key" "$attempt_two")" ] || fail "two attempts of the same commit differ in $key"
+done
+expect tag "$(value tag "$(compute pr-7)" | sed 's/$/.1001.2/')" "$attempt_two" "the second attempt"
+[ "$(value tag "$attempt_one")" != "$(value tag "$attempt_two")" ] || fail "two attempts share one identity"
+ok "the same commit gives the same number; in a run only its run and attempt differ"
 
 # 4. Local builds.
 hash="$(git -C "$repo" rev-parse --short=7 HEAD)"
@@ -133,6 +230,68 @@ out="$(compute pr-7 "$work/own.json" "$parent")"
 expect hash "$(git -C "$repo" rev-parse --short=7 "$parent")" "$out" "the given commit"
 expect height 0 "$out" "the given commit"
 ok "the hash and height are the given commit's own ($(value version "$out"))"
+
+# Pull request identities (#319): the pull request, run and attempt, with the tested commit as the
+# hash, and no release number taken: two pull requests and a retry give three identities and no registry write.
+head_commit="$(git -C "$repo" rev-parse HEAD)"
+# Two merges of the same head into two different bases, as GitHub makes them.
+merge_on() { git -C "$repo" commit-tree -p "$1" -p "$head_commit" -m "merge into $1" "$head_commit^{tree}"; }
+merged_one="$(merge_on "$(git -C "$repo" rev-parse HEAD~1)")"
+merged_two="$(merge_on "$(git -C "$repo" rev-parse HEAD~2)")"
+tags_before="$(git -C "$repo" tag --list)"
+cp "$file" "$work/file-before.json"
+twelve="$(in_run 1001 1 "$merged_one" pr-12 "$file" HEAD)"
+retry="$(in_run 1001 2 "$merged_one" pr-12 "$file" HEAD)"
+thirteen="$(in_run 1002 1 "$merged_one" pr-13 "$file" HEAD)"
+expect version "0.4.0-pr-12.1001.1+$hash.tested-${merged_one:0:7}" "$twelve" "pull request 12"
+expect version "0.4.0-pr-12.1001.2+$hash.tested-${merged_one:0:7}" "$retry" "its retry"
+expect version "0.4.0-pr-13.1002.1+$hash.tested-${merged_one:0:7}" "$thirteen" "pull request 13"
+expect tested "$merged_one" "$twelve" "the tested merge in the build's evidence"
+expect hash "$hash" "$twelve" "the number's own hash"
+# The same head tested on another base: the same number and head hash, another tested merge, another identity.
+rebased="$(in_run 1001 1 "$merged_two" pr-12 "$file" HEAD)"
+expect version "0.4.0-pr-12.1001.1+$hash.tested-${merged_two:0:7}" "$rebased" "the same head on another base"
+[ "$(value version "$rebased")" != "$(value version "$twelve")" ] || fail "two tested merges of one head share an identity"
+# A run that tested the head itself carries no second hash.
+expect version "0.4.0-pr-12.1001.1+$hash" "$(in_run 1001 1 "$(git -C "$repo" rev-parse "$hash")" pr-12 "$file" HEAD)" "the head tested itself"
+[ "$(printf '%s\n' "$(value tag "$twelve")" "$(value tag "$retry")" "$(value tag "$thirteen")" | sort -u | wc -l | tr -d ' ')" = 3 ] \
+  || fail "the pull request identities are not distinct"
+for out in "$twelve" "$retry" "$thirteen"; do expect patch 0 "$out" "a pull request build's patch is the commit's, not a new number"; done
+[ "$(git -C "$repo" tag --list)" = "$tags_before" ] || fail "a pull request build created a tag"
+cmp -s "$file" "$work/file-before.json" || fail "a pull request build changed the commit's number"
+for env in "GITHUB_RUN_ID=1" "GITHUB_RUN_ATTEMPT=1" "GITHUB_RUN_ID=0 GITHUB_RUN_ATTEMPT=1" "GITHUB_RUN_ID=1 GITHUB_RUN_ATTEMPT=x" "CI=true" \
+  "GITHUB_RUN_ID=1 GITHUB_RUN_ATTEMPT=1" "GITHUB_RUN_ID=1 GITHUB_RUN_ATTEMPT=1 TESTED_COMMIT=abc1234" "TESTED_COMMIT=$merged_one"; do
+  # shellcheck disable=SC2086 # the variables, as separate assignments
+  if env -u CI -u GITHUB_RUN_ID -u GITHUB_RUN_ATTEMPT -u TESTED_COMMIT $env GITHUB_OUTPUT='' "$repo/eng/compute-build-id.sh" pr-12 > /dev/null 2>&1; then
+    fail "a pull request build with $env was accepted"
+  fi
+done
+for channel in pr- pr-00 pr-x pr-12a; do
+  if compute "$channel" > /dev/null 2>&1; then fail "the channel $channel was accepted"; fi
+done
+# pr-0 is a probe build (.github/actions/ci-proof-plan/probe.py), not a pull request: the same version on every launch.
+probe_one="$(in_run 1001 1 "$merged_one" pr-0 "$file" HEAD)"
+expect version "0.4.0-pr-0+$hash" "$probe_one" "a probe build in a run"
+# Another launch of the same commit on the same tested merge, in another run and attempt: the identical output.
+[ "$(in_run 1002 2 "$merged_one" pr-0 "$file" HEAD)" = "$probe_one" ] || fail "two probe launches of one commit differ"
+# A launch on another tested merge keeps the version and tag, and names its own tested merge.
+probe_two="$(in_run 1002 2 "$merged_two" pr-0 "$file" HEAD)"
+for key in version tag patch hash channel; do
+  expect "$key" "$(value "$key" "$probe_one")" "$probe_two" "a probe launch on another tested merge"
+done
+expect tested "$merged_one" "$probe_one" "the first probe launch's tested merge"
+expect tested "$merged_two" "$probe_two" "the second probe launch's tested merge"
+expect version "0.4.0-pr-0+$hash" "$(env -u GITHUB_RUN_ID -u GITHUB_RUN_ATTEMPT -u TESTED_COMMIT CI=true GITHUB_OUTPUT='' "$repo/eng/compute-build-id.sh" pr-0 "$file" HEAD)" "a probe build in CI"
+expect version "0.4.10000-local+$hash" "$(in_run 1001 1 "$merged_one" local "$file" HEAD)" "a local build in a run"
+expect version "0.4.0-working+$hash" "$(in_run 1001 1 "$merged_one" working "$file" HEAD)" "a working build in a run"
+# Windows names (eng/build-install-layout.sh): the version names the folder versions/<version> and the entry
+# denice-v<version>-<rid>.exe. With the longest identity GitHub gives (a 19-digit run, a 3-digit attempt) both stay valid
+# Windows file names: only digits, letters, '.', '-' and '+', no trailing dot, at most 255 characters each.
+longest="$(in_run 9223372036854775807 100 "$merged_one" pr-99999 "$file" HEAD)"
+for name in "$(value version "$longest")" "denice-v$(value version "$longest")-win-arm64.exe"; do
+  [[ $name =~ ^[0-9A-Za-z.+-]+$ && $name != *. && ${#name} -le 255 ]] || fail "'$name' is not a valid Windows file name"
+done
+ok "pull request builds name the pull request, run and attempt and take no release number: $(value tag "$twelve")"
 
 # 8. Release first.
 released="$(compute dev "$file" "$parent" 0.2.41-internal)"

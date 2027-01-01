@@ -59,13 +59,15 @@ public sealed class VersionStampTests
     /// <c>-pre-release</c> on a dev build, <c>-internal</c> on fast, <c>-working</c> on working, <c>-merge-queue</c> in a
     /// merge group, <c>-pr-&lt;number&gt;</c> on a pull-request build (pr-build-version-channel), <c>-local</c> on a local
     /// build, and is absent on a release. The hash is a short git hash (7+ hex, since <c>--short=7</c> is a minimum) or the
-    /// local fallback; <c>.dirty</c> marks a local build of uncommitted changes, in the build metadata only.
+    /// local fallback. CI pull requests append the run and attempt to the PR number and, when the tested merge differs
+    /// from the head, append <c>.tested-&lt;merge hash&gt;</c> to the metadata. The suffix <c>.dirty</c> marks a local build of uncommitted changes, in the build metadata only.
     /// </summary>
     [Fact]
     public void SemVerMatchesTheScheme()
     {
         Assert.Matches(
-            @"^\d+\.\d+\.\d+(-pre-release|-internal|-working|-merge-queue|-local|-pr-\d+)?\+([0-9a-f]{7,}|local)(\.dirty)?$",
+            @"^\d+\.\d+\.\d+(?:(-pre-release|-internal|-working|-merge-queue|-local|-pr-\d+)?\+([0-9a-f]{7,}|local)(\.dirty)?"
+            + @"|-pr-[1-9]\d*\.[1-9]\d*\.[1-9]\d*\+[0-9a-f]{7,}(?:\.tested-[0-9a-f]{7})?)$",
             SemVer());
     }
 

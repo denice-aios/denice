@@ -9,7 +9,7 @@ use denice_core::layout::InstallLayout;
 use denice_core::platform::{entry_file_name, loader_artifact_name};
 use denice_core::protocol::{
     BAD_MARKER, ENV_INSTALL_ROOT, ENV_LOADER_PATH, ENV_LOADER_VERSION, ENV_VERSION_DIR, EXIT_LOADER_REPLACED,
-    EXIT_RESTART_INTO_NEWER_VERSION, STARTED_MARKER, VERSIONS_DIR,
+    EXIT_RESTART_INTO_NEWER_VERSION, RUNNING_LOCK, STARTED_MARKER, VERSIONS_DIR,
 };
 use denice_loader::{EXIT_NO_USABLE_VERSION, Launcher, Loader};
 use std::cell::RefCell;
@@ -174,6 +174,21 @@ fn the_previous_version_is_kept_until_the_new_one_has_started_then_removed() {
     let versions = c.launcher.root.join(VERSIONS_DIR);
     assert!(!versions.join(A).exists(), "A is removed once B has started");
     assert!(versions.join(B).exists());
+}
+
+#[test]
+fn an_older_version_that_cannot_be_removed_is_reported_and_kept() {
+    // A's running lock is a folder, so taking A for removal cannot open it as a file: an OS error on every platform
+    // (EISDIR on macOS and Linux, ERROR_ACCESS_DENIED on Windows). The loader reports it, keeps A whole and still
+    // returns B's exit code.
+    let c = case(&[A, B], &[(B, Behaves::Runs(0))]);
+    let a = c.launcher.root.join(VERSIONS_DIR).join(A);
+    std::fs::create_dir(a.join(RUNNING_LOCK)).unwrap();
+    assert_eq!(run(&c), 0);
+    assert_eq!(*c.launcher.started.borrow(), [B]);
+    let reports = c.launcher.reports.borrow();
+    assert!(reports.iter().any(|r| r.starts_with("could not remove older versions: ")), "{reports:?}");
+    assert!(a.join(entry_file_name(A)).is_file(), "A keeps its entry: it is removed only under A's lock");
 }
 
 #[test]

@@ -33,12 +33,12 @@ internal sealed class VirtualEndpointEnumerator(IMMDeviceEnumerator real, ICefAu
             _ = com.Wrap<IMMDeviceCollection>(devices).GetCount(out count);
         }
 
-        AudioTrace.Note($"IMMDeviceEnumerator.EnumAudioEndpoints flow {flow} mask 0x{stateMask:x} -> 0x{status:x8}, {count} real endpoints");
+        ServiceLookup.Get<IAudioTrace>().Note($"IMMDeviceEnumerator.EnumAudioEndpoints flow {flow} mask 0x{stateMask:x} -> 0x{status:x8}, {count} real endpoints");
         if (flow is Render or All && count == 0 && (stateMask & Active) != 0)
         {
             _ = com.Release(devices);
             devices = com.Expose(new VirtualCollection(sink), typeof(IMMDeviceCollection).GUID);
-            AudioTrace.Count("virtual endpoint supplied in EnumAudioEndpoints");
+            ServiceLookup.Get<IAudioTrace>().Count("virtual endpoint supplied in EnumAudioEndpoints");
             status = ComNative.Ok;
         }
 
@@ -54,7 +54,7 @@ internal sealed class VirtualEndpointEnumerator(IMMDeviceEnumerator real, ICefAu
             return status;
         }
 
-        AudioTrace.Count("virtual endpoint supplied as default");
+        ServiceLookup.Get<IAudioTrace>().Count("virtual endpoint supplied as default");
         endpoint = Virtual(sink);
         return ComNative.Ok;
     }

@@ -1,0 +1,24 @@
+name: Retain a target's coverage for the per-target gate
+description: >-
+  Uploads coverage-<rid>: the target's Cobertura reports (not the In/ copies), each reused test project's origin.json,
+  and the build's binary categories, all relative to the workspace (the coverage job downloads it to the workspace
+  root). The build's binary categories let the gate's coverage record name production assemblies that are not
+  instrumented; origin.json names the run that produced a reused project's results.
+inputs:
+  rid:
+    description: The target, such as win-x64.
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: coverage-${{ inputs.rid }}
+        path: |
+          TestResults/${{ inputs.rid }}/**/coverage.cobertura.xml
+          TestResults/${{ inputs.rid }}/**/origin.json
+          eng/obj/binary-categories.yaml
+          !TestResults/${{ inputs.rid }}/**/In/**
+        if-no-files-found: error
+        overwrite: ${{ env.CI_PROBE == 'true' }}
+        retention-days: 90  # as long as a proof that records it (ci-proof-save)

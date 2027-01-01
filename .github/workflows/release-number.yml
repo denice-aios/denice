@@ -1,0 +1,134 @@
+# The permanent release number of every push to working (#319): each protected push to working takes the next number of
+# its series once, in merge order, in the registry (eng/release-versions.sh, this repository's own release-versions
+# branch, never merged into a product branch). Only the trusted writer records promotion merges.
+# Pull requests and merge groups have read-only access to the registry.
+#
+# It is its own workflow, with no concurrency group, so GitHub never cancels it: CI's runs on working share one queue
+# (ci.yml concurrency), which keeps their GPU, VM and completion jobs one at a time but holds only one pending run, so a
+# newer push cancels a waiting older one. That push's CI run is dropped, as before; its number is still taken here, and
+# every later push, waiting for its predecessor's number, goes on.
+#
+# The write token comes from the repository secrets DENICE_BACKMERGE_APP_ID and DENICE_BACKMERGE_APP_KEY (also
+# backmerge.yml's). The environment release-versions is the gate: its deployment branch rule allows only working, and it
+# holds no secret of its own (one of the same name would replace the repository's here), no required reviewer and no
+# wait timer, so every protected working push assigns at once. The release-versions branch accepts pushes only from the
+# app, and starts with the reviewed import of the numbers issued before it (eng/release-versions-import.json, applied once
+# with eng/release-versions.sh import before this workflow first runs).
+#
+# The same job numbers an urgent fix merged straight into main, once it is verified, from the same counter (an
+# emergency: eng/release-versions.sh emergency). It starts when CI is requested for a push to main, dev or fast
+# (workflow_run, which runs this file as working has it, on working: so the environment's working-only rule admits it).
+# It never checks out or runs the pushed commit's files: the checkout is working's, and the pushed commit is read only
+# as git objects (parents, trees, merges) and through GitHub's API. The commit's shape (eng/release-versions.sh
+# classify) says what it must be, and GitHub's evidence must show it (eng/work/validate.py arrival, from working's own
+# rules): the event is CI's own push run in this repository, the commit is the branch's tip pushed from its first
+# parent, merged by one pull request as the queue merges, and
+#   - a promotion (from the branch below) or a synchronization (a back-merge from the branch above) takes no number
+#     here: the registry must still give it exactly one (source finds exactly one carrying integration; carry finds the
+#     urgent fix a pure synchronization carries), and the job ends green with one line saying so;
+#   - an urgent fix, into main only, must name a Bug or a Feature that passes the work rules, carry main's required
+#     approvals on its head and have passed a merge-queue run; then it takes the next number.
+# Anything not shown writes nothing and fails, and main's version job finds no number for it.
+name: Release number
+
+on:
+  push:
+    branches: [working]
+  workflow_run:
+    workflows: [CI]
+    types: [requested]
+    branches: [main, dev, fast]
+
+permissions:
+  contents: read
+
+jobs:
+  assign:
+    name: Assign the working version, or a verified urgent fix's
+    if: >-
+      (github.event_name == 'push' && github.ref_protected)
+      || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push'
+      && (github.event.workflow_run.head_branch == 'main' || github.event.workflow_run.head_branch == 'dev'
+      || github.event.workflow_run.head_branch == 'fast')
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && github.event.workflow_run.path == '.github/workflows/ci.yml')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: release-versions
+    permissions:
+      contents: read
+      # Read only, for an urgent fix's evidence, as work-check reads it: its pull request and reviews, its linked issues,
+      # the work-check result on its head, and the merge-queue run that tested it.
+      issues: read
+      pull-requests: read
+      actions: read
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.DENICE_BACKMERGE_APP_ID }}
+          private-key: ${{ secrets.DENICE_BACKMERGE_APP_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+      - name: Reserve the next number in integration order
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REGISTRY: ${{ github.server_url }}/${{ github.repository }}.git
+          BEFORE: ${{ github.event.before }}
+          # A later integration waits for its predecessor's number: up to 40 reads, 30 seconds apart.
+          RELEASE_VERSIONS_WAIT: 40x30
+        run: |
+          set -euo pipefail
+          # The receipt binds the number to this push: the checkout is the pushed commit, whose first parent is the
+          # branch's previous tip.
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^1)" = "$BEFORE"
+          product="$(jq -er .product eng/release-versions-import.json)"
+          eng/release-versions.sh assign "$REGISTRY" "$product" "$GITHUB_SHA" refs/remotes/origin/working "$GITHUB_RUN_ID" \
+            "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/assignment"
+          cat "$RUNNER_TEMP/assignment" >> "$GITHUB_STEP_SUMMARY"
+      # The pinned yq that reads denice-work blocks, and cosign, which checks each published release record before the
+      # work rules trust the requirement names it delivered (as work-check installs them).
+      - if: github.event_name == 'workflow_run'
+        run: bash eng/devsetup.sh install probe
+      - if: github.event_name == 'workflow_run'
+        uses: ./.github/actions/install-cosign
+      - name: Verify the push to main, dev or fast; number it only if it is an urgent fix
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.app.outputs.token }}
+          REGISTRY: ${{ github.server_url }}/${{ github.repository }}.git
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -euo pipefail
+          # The checkout is working's own (this run's commit), never the pushed commit's.
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$GITHUB_REF" = refs/heads/working
+          product="$(jq -er .product eng/release-versions-import.json)"
+          first="$(git rev-parse --verify "$SHA^1")"
+          kind="$(eng/release-versions.sh classify "$SHA" "$BRANCH" "$first")"
+          if [ "$kind" = other ]; then kind=promotion; fi
+          python3 -IB eng/work/validate.py arrival --branch "$BRANCH" --sha "$SHA" --kind "$kind"
+          if [ "$kind" = urgent-fix ]; then
+            GH_TOKEN="$APP_TOKEN" eng/release-versions.sh emergency "$REGISTRY" "$product" "$SHA" "refs/remotes/origin/$BRANCH" \
+              "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/assignment"
+            cat "$RUNNER_TEMP/assignment" >> "$GITHUB_STEP_SUMMARY"
+          else
+            # Only the protected writer records a verified promotion. A synchronization writes nothing.
+            eng/release-versions.sh verify "$REGISTRY" "$product" "$SHA" "$BRANCH" "$first" > "$RUNNER_TEMP/assignment"
+            grep -Fqx "kind=$kind" "$RUNNER_TEMP/assignment"
+            if [ "$kind" = promotion ]; then
+              GH_TOKEN="$APP_TOKEN" eng/release-versions.sh promote "$REGISTRY" "$product" "$SHA" "$BRANCH" \
+                "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            echo "$SHA on $BRANCH is a $kind of $(sed -n 's/^major_minor=//p' "$RUNNER_TEMP/assignment").$(sed -n 's/^height=//p' "$RUNNER_TEMP/assignment"): it takes no number here." \
+              | tee -a "$GITHUB_STEP_SUMMARY"
+          fi

@@ -2,7 +2,8 @@ name: Save the test projects' proofs (layer 4 of #83)
 description: >
   Run after the leg's tests passed. Saves a proof (./.github/actions/ci-proof-save) for every test project that ran in
   full here, keyed as ./.github/actions/ci-test-reuse keyed it, carrying the project's results directory
-  (TestResults/<rid>/<project>/: TRX and coverage) so a later leg with the same key restores them instead of running it.
+  (TestResults/<rid>/<project>/: TRX and coverage) and the retry reports of its failures with their reruns' TRX
+  (../reruns.py) so a later leg with the same key restores them instead of running it.
   An action cannot loop over `uses:`, so it has one slot per test project; more projects than slots fails loudly.
 inputs:
   keys:
@@ -21,8 +22,10 @@ runs:
         SAVE: ${{ inputs.save }}
       run: |
         set -euo pipefail
-        "$PYTHON" -I -c '
+        "$PYTHON" -IB -c '
         import json, os, sys
+        sys.path.insert(0, os.path.dirname(os.environ["GITHUB_ACTION_PATH"]))
+        import reruns
         SLOTS = 4
         save = json.loads(os.environ["SAVE"])
         if os.environ.get("CI_PROBE") == "true":
@@ -33,7 +36,12 @@ runs:
             for i in range(SLOTS):
                 s = save[i] if i < len(save) else {"unit": "", "files": ""}
                 unit, files = s["unit"], s["files"]
-                f.write(f"unit{i}={unit}\nfiles{i}={files}\n")
+                # The retry reports of the project, cut down to its own failures; "" when none of its tests was rerun.
+                staged = ""
+                if unit:
+                    dest = os.path.join(os.environ["RUNNER_TEMP"], "ci-test-reuse", "reruns", s["project"])
+                    staged = reruns.stage(s["rid"], s["project"], dest)
+                f.write(f"unit{i}={unit}\nfiles{i}={files}\nreruns{i}={staged}\n")
         '
     - if: steps.slots.outputs.unit0 != ''
       uses: ./.github/actions/ci-proof-save
@@ -41,21 +49,25 @@ runs:
         unit: ${{ steps.slots.outputs.unit0 }}
         keys: ${{ inputs.keys }}
         files: ${{ steps.slots.outputs.files0 }}
+        reruns: ${{ steps.slots.outputs.reruns0 }}
     - if: steps.slots.outputs.unit1 != ''
       uses: ./.github/actions/ci-proof-save
       with:
         unit: ${{ steps.slots.outputs.unit1 }}
         keys: ${{ inputs.keys }}
         files: ${{ steps.slots.outputs.files1 }}
+        reruns: ${{ steps.slots.outputs.reruns1 }}
     - if: steps.slots.outputs.unit2 != ''
       uses: ./.github/actions/ci-proof-save
       with:
         unit: ${{ steps.slots.outputs.unit2 }}
         keys: ${{ inputs.keys }}
         files: ${{ steps.slots.outputs.files2 }}
+        reruns: ${{ steps.slots.outputs.reruns2 }}
     - if: steps.slots.outputs.unit3 != ''
       uses: ./.github/actions/ci-proof-save
       with:
         unit: ${{ steps.slots.outputs.unit3 }}
         keys: ${{ inputs.keys }}
         files: ${{ steps.slots.outputs.files3 }}
+        reruns: ${{ steps.slots.outputs.reruns3 }}

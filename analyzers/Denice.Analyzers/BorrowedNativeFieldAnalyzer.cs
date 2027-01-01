@@ -53,14 +53,14 @@ public sealed class BorrowedNativeFieldAnalyzer : DiagnosticAnalyzer
         context.EnableConcurrentExecution();
         context.RegisterCompilationStartAction(start =>
         {
-            if (ResourceFacts.Start(start) is { } facts)
+            if (OwnershipFacts.Start(start) is { } facts)
             {
                 start.RegisterCompilationEndAction(end => Report(end, facts));
             }
         });
     }
 
-    private static void Report(CompilationAnalysisContext context, ResourceFacts facts)
+    private static void Report(CompilationAnalysisContext context, OwnershipFacts facts)
     {
         foreach (KeyValuePair<StoredSlot, string[]> slot in facts.Borrowed(facts.Resources()))
         {

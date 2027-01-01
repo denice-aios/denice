@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
+
 namespace Denice.Desktop.Frames;
 
 /// <summary>
@@ -13,7 +15,8 @@ namespace Denice.Desktop.Frames;
 /// core's push. There is one set of lanes, from the base design's flow: the faster mode, while the OS Reduce Motion setting
 /// is off, plays the same paths <see cref="FasterPace"/> times as fast, so both modes ship one set. A particle's ribbon is its place now and its knots behind it, <see cref="Places"/> in all, read straight
 /// from the lane's 16-bit knots. Positions are in the orb's units, before the fog's turn. Every buffer is kept from frame
-/// to frame, so a frame allocates nothing. It is moved by one thread at a time; between moves, any number of threads may
+/// to frame: <see cref="MoveToTick"/> and <see cref="Trail(int, Span{float}, Span{float}, Span{float}, Span{float})"/> are
+/// [AllocationFree], and DN0118 checks them and everything they call. It is moved by one thread at a time; between moves, any number of threads may
 /// read its ribbons at once, each into its own window (<see cref="WindowLength"/>).
 /// </summary>
 internal sealed class OrbFog
@@ -105,6 +108,7 @@ internal sealed class OrbFog
     /// </summary>
     /// <param name="tick">The tick of the fog's clock.</param>
     /// <param name="faster">Whether the faster mode plays.</param>
+    [AllocationFree]
     internal void MoveToTick(long tick, bool faster)
     {
         tick = Math.Max(0, tick);
@@ -183,6 +187,7 @@ internal sealed class OrbFog
     /// <param name="y">The y of each place.</param>
     /// <param name="z">The z of each place.</param>
     /// <param name="width">The width at each place.</param>
+    [AllocationFree]
     internal void Trail(int particle, Span<float> x, Span<float> y, Span<float> z, Span<float> width) => Trail(particle, x, y, z, width, _window);
 
     /// <summary>
@@ -195,6 +200,7 @@ internal sealed class OrbFog
     /// <param name="z">The z of each place.</param>
     /// <param name="width">The width at each place.</param>
     /// <param name="window">The calling thread's own window, <see cref="WindowLength"/> floats.</param>
+    [AllocationFree]
     internal void Trail(int particle, Span<float> x, Span<float> y, Span<float> z, Span<float> width, Span<float> window)
     {
         const int Channels = OrbFogLanes.Channels;

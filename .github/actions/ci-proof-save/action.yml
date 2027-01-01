@@ -15,6 +15,23 @@ inputs:
     description: Space-separated names of the artifacts this unit uploaded (kept as long as the proof).
     required: false
     default: ''
+  attempt-artifacts:
+    description: >
+      Space-separated names of the artifacts this unit uploaded as <name>-<attempt> (.github/ci-units.yml `attempt:
+      true`): the manifest records each as this attempt's <name>-<attempt>, which this run must hold live (eng/ci-record.py
+      newest --run, read with this job's token, so the job needs actions: read, and with eng/ and
+      .github/actions/ci-proof-plan checked out, which ci-record.py imports), in place of the bare name where artifacts
+      names it too. The save fails, naming it, when the run holds none: a job whose upload this attempt is missing never
+      records an earlier attempt's.
+    required: false
+    default: ''
+  earlier-attempts:
+    description: >
+      'true' only for a save that can run in a later attempt than the job that uploaded its attempt-artifacts (ci.yml
+      gpu-proof-save, rerun alone by "re-run failed jobs" after the GPU job passed): the manifest records the newest
+      <name>-<n>, n up to this attempt, that this run holds, in place of this attempt's own.
+    required: false
+    default: 'false'
   outputs:
     description: JSON object of the unit's outputs the gate or later jobs read.
     required: false
@@ -23,6 +40,13 @@ inputs:
     description: >
       A directory whose contents the proof itself carries, under files/ (a test project's results: its TRX and coverage,
       .github/actions/ci-test-reuse). A run that reuses the proof gets them with the manifest, so no separate artifact.
+    required: false
+    default: ''
+  reruns:
+    description: >
+      A directory whose contents the proof carries under reruns/ (the retry reports of a test project's failures
+      that eng/rerun-unstable-tests.py reran, with their reruns' TRX: .github/actions/ci-test-reuse/reruns.py). Empty
+      for none.
     required: false
     default: ''
   learned:
@@ -40,24 +64,59 @@ runs:
         UNIT: ${{ inputs.unit }}
         KEYS: ${{ inputs.keys }}
         ARTIFACTS: ${{ inputs.artifacts }}
+        ATTEMPT_ARTIFACTS: ${{ inputs.attempt-artifacts }}
+        EARLIER_ATTEMPTS: ${{ inputs.earlier-attempts }}
         OUTPUTS: ${{ inputs.outputs }}
         LEARNED: ${{ inputs.learned }}
         FILES: ${{ inputs.files }}
+        RERUNS: ${{ inputs.reruns }}
+        GH_TOKEN: ${{ github.token }}
+        PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
       run: |
         set -euo pipefail
         key="$(jq -r --arg u "$UNIT" '.[$u] // ""' <<< "$KEYS")"
         [[ $key =~ ^[0-9a-f]{64}$ ]] || { echo "::error::the plan has no proof key for $UNIT ('$key')"; exit 1; }
         dir="$RUNNER_TEMP/ci-proof-save"
         rm -rf "$dir" && mkdir -p "$dir"
-        if [ -n "$FILES" ]; then
-          [ -d "$FILES" ] || { echo "::error::$UNIT: the proof's files directory $FILES does not exist"; exit 1; }
-          mkdir "$dir/files" && cp -R "$FILES/." "$dir/files/"
+        # carry <directory> <folder>: the proof holds the directory's contents under <folder>/.
+        carry() {
+          [ -d "$1" ] || { echo "::error::$UNIT: the proof's $2 directory $1 does not exist"; exit 1; }
+          mkdir "$dir/$2" && cp -R "$1/." "$dir/$2/"
+        }
+        if [ -n "$FILES" ]; then carry "$FILES" files; fi
+        if [ -n "$RERUNS" ]; then carry "$RERUNS" reruns; fi
+        # The names the manifest records: each artifact as uploaded, an `attempt: true` one as this attempt's upload of
+        # it, or with earlier-attempts the newest <name>-<n> up to this attempt, each read from this run's live artifacts
+        # (eng/ci-record.py newest --run). One the run does not hold fails the save, after naming every such one.
+        recorded=""
+        # shellcheck disable=SC2086 # the artifact names are space-separated words
+        for name in $ARTIFACTS; do
+          case " $ATTEMPT_ARTIFACTS " in *" $name "*) ;; *) recorded="$recorded $name" ;; esac
+        done
+        if [ -n "${ATTEMPT_ARTIFACTS// /}" ]; then
+          case "$EARLIER_ATTEMPTS" in
+            true) only="" ;;
+            false) only=--this-attempt ;;
+            *) echo "::error::$UNIT: earlier-attempts is 'true' or 'false', not '$EARLIER_ATTEMPTS'"; exit 1 ;;
+          esac
+          unheld=0
+          # shellcheck disable=SC2086 # the artifact names, and the flag (none when empty), are space-separated words
+          for name in $ATTEMPT_ARTIFACTS; do
+            if made="$("$PYTHON" -IB "$GITHUB_ACTION_PATH/../../../eng/ci-record.py" newest --run "$GITHUB_RUN_ID" \
+                --prefix "$name" --attempt "$GITHUB_RUN_ATTEMPT" $only 2> "$dir.err")"; then
+              recorded="$recorded $made"
+            else
+              echo "::error::$UNIT: no proof can record $name: $(cat "$dir.err")"
+              unheld=1
+            fi
+          done
+          [ "$unheld" = 0 ] || exit 1
         fi
         # shellcheck disable=SC2086 # the artifact names are space-separated words
         jq -n --arg unit "$UNIT" --arg key "$key" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
           --arg event "$GITHUB_EVENT_NAME" --arg ref "$GITHUB_REF" --arg sha "$GITHUB_SHA" --arg probe "${CI_PROBE:-false}" --argjson outputs "$OUTPUTS" --argjson learned "$LEARNED" \
           --args '{unit: $unit, key: $key, run_id: $run, run_attempt: $attempt, event: $event, ref: $ref, sha: $sha,
-                   result: "success", outputs: $outputs, learned: $learned, artifacts: $ARGS.positional} + (if $probe == "true" then {probe_scope_key: $key} else {} end)' $ARTIFACTS > "$dir/manifest.json"
+                   result: "success", outputs: $outputs, learned: $learned, artifacts: $ARGS.positional} + (if $probe == "true" then {probe_scope_key: $key} else {} end)' $recorded > "$dir/manifest.json"
         cat "$dir/manifest.json"
         prefix=proof
         if [ "${CI_PROBE:-}" = true ]; then prefix=probe-proof; fi

@@ -29,14 +29,8 @@ internal static class OsRelease
     /// <summary>The build, rarely set.</summary>
     internal const string BuildId = "BUILD_ID";
 
-    private const string FileName = "os-release";
-
-    /// <summary>Reads the os-release file's keys.</summary>
-    /// <returns>The os-release keys, each as a fact.</returns>
-    internal static KeyValueFacts Read()
-    {
-        return KeyValueFacts.From(SystemFiles.ReadFirst(EtcPath, UsrLibPath), FileName, Parse);
-    }
+    /// <summary>The name the file's facts give as their source.</summary>
+    internal const string FileName = "os-release";
 
     /// <summary>Parses os-release text into its keys and values.</summary>
     /// <param name="text">The file's text.</param>

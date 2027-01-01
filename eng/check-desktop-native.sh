@@ -61,6 +61,9 @@ esac
 require_file 'licenses/CEF-LICENSE.txt'
 require_file 'licenses/SkiaSharp-LICENSE.txt'
 require_file 'licenses/SkiaSharp-THIRD-PARTY-NOTICES.txt'
+for font in NotoSans OpenDyslexic AtkinsonHyperlegibleNext Lexend; do
+  require_file "licenses/$font-OFL.txt"
+done
 case "$RID" in
   win-*) check_binary 'av_libglesv2.dll'; require_file 'licenses/ANGLE-LICENSE.txt' ;;
   linux-*)

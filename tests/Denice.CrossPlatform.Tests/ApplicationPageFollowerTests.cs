@@ -17,6 +17,7 @@ public sealed class ApplicationPageFollowerTests
     private readonly FakeTimeProvider clock = new();
     private readonly RecoveryScript script = new();
     private readonly List<string> startupLines = [];
+    private readonly StatusLog status = new();
     private readonly long zero;
     private readonly IApplicationSession session;
     private ApplicationPageFollower follower = null!;
@@ -70,20 +71,20 @@ public sealed class ApplicationPageFollowerTests
     }
 
     [Fact]
-    public void AReadyRevisionOpensTheApplicationPageAndStartsTheDuration()
+    public void AReadyRevisionOpensTheApplicationPageAndRecordsWhenItWasFirstReady()
     {
         using TestLayer layer = Begin();
         StartSession();
         script.State = new ApplicationPageState(2, Application, null);
         Poll();
-        script.Last.Should().Be(Application);
+        script.Last.Should().Be(ApplicationPageRevision.Of(Application, 2));
         follower.FirstApplicationReady.Should().BeNull();
         script.Ready = true;
         long readyAt = clock.GetTimestamp();
         follower.Tick(hasFrame: true, session, startup);
         follower.FirstApplicationReady.Should().Be(readyAt);
         follower.ShowingApplication.Should().BeTrue();
-        startupLines.Should().Equal("startup event=main ms=0", "startup event=ready ms=" + (long)clock.GetElapsedTime(zero, readyAt).TotalMilliseconds);
+        startupLines.Should().Equal(["startup event=main ms=0"], "a loaded page is progress only: the start ends at the one transition to Online, never at the page's load");
     }
 
     [Fact]
@@ -98,7 +99,7 @@ public sealed class ApplicationPageFollowerTests
         int navigations = script.Navigations.Count;
         Poll();
         script.Navigations.Should().HaveCount(navigations, "the same status is not reloaded");
-        startupLines.Should().NotContain(line => line.StartsWith("startup event=fallback", StringComparison.Ordinal), "the start ended at ready");
+        startupLines.Should().Contain(line => line.StartsWith("startup event=fallback", StringComparison.Ordinal), "a loaded page did not end the start, so falling back after it is still part of the start");
     }
 
     [Fact]
@@ -126,7 +127,7 @@ public sealed class ApplicationPageFollowerTests
             follower.Tick(hasFrame: true, session, startup);
             script.Last.Fragment.Should().Contain("404");
             long failedAt = clock.GetTimestamp();
-            while (script.Last != Application)
+            while (script.Last != ApplicationPageRevision.Of(Application, 2))
             {
                 clock.Advance(TimeSpan.FromMilliseconds(100));
                 follower.Tick(hasFrame: true, session, startup);
@@ -149,6 +150,33 @@ public sealed class ApplicationPageFollowerTests
         follower.Tick(hasFrame: true, session, startup);
         script.Last.Fragment.Should().Contain("fifteen");
         startupLines.Should().Contain("startup event=fallback ms=" + (long)clock.GetElapsedTime(zero).TotalMilliseconds);
+    }
+
+    [Fact]
+    public void AFailedApplicationLoad_IsThePageDown_AndTheStartupPageNeverMakesItUp()
+    {
+        using TestLayer layer = Begin();
+        OpenApplication();
+        script.Ready = false;
+        script.LoadError = "The application page returned HTTP 404.";
+        follower.Tick(hasFrame: true, session, startup);
+        script.Ready = true;
+        follower.Tick(hasFrame: true, session, startup);
+
+        status.Reports.Should().Equal("webengine.page down The application page returned HTTP 404.");
+    }
+
+    [Fact]
+    public void AnApplicationPageThatDoesNotLoadInFifteenSeconds_IsThePageDown()
+    {
+        using TestLayer layer = Begin();
+        StartSession();
+        script.State = new ApplicationPageState(2, Application, null);
+        Poll();
+        clock.Advance(TimeSpan.FromSeconds(15));
+        follower.Tick(hasFrame: true, session, startup);
+
+        status.Reports.Should().Equal("webengine.page down The application page did not load within fifteen seconds.");
     }
 
     [Fact]
@@ -175,7 +203,7 @@ public sealed class ApplicationPageFollowerTests
         script.State = new ApplicationPageState(9, Application, null);
         Poll();
         script.Navigations.Should().HaveCount(navigations + 1);
-        script.Last.Should().Be(Application);
+        script.Last.Should().Be(ApplicationPageRevision.Of(Application, 9));
     }
 
     [Fact]
@@ -199,7 +227,10 @@ public sealed class ApplicationPageFollowerTests
     /// </summary>
     private TestLayer Begin()
     {
-        TestLayer layer = TestLookup.Begin(Unfaked.Fail).Use<TimeProvider>(clock).Use(script.Browser());
+        TestLayer layer = TestLookup.Begin(Unfaked.Fail).Use<TimeProvider>(clock).Use(script.Browser())
+            .Use(RecordingStatus.Create(status))
+            .Use(FakeStartupOnline.Create(new StartupOnlineSwitch()))
+            .Shared(_ => new ApplicationPageWatch());
         startup = new StartupTimeline(zero, startupLines.Add, () => { });
         follower = new ApplicationPageFollower();
         return layer;

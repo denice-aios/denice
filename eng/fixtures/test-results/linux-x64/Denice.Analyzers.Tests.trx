@@ -1,0 +1,34 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010" id="3374c8f5-049b-4259-8ab7-5d79e55cc982" name="@runnervm0bzw9 2026-12-22 17:24:07">
+  <Times creation="2026-12-22T17:24:07.5017320+00:00" queuing="2026-12-22T17:24:07.5017320+00:00" start="2026-12-22T17:24:06.2952772+00:00" finish="2026-12-22T17:24:29.5400403+00:00" />
+  <TestSettings name="default" id="232a288d-45bf-424a-b10e-a6db7348f7c9">
+    <Deployment runDeploymentRoot="_runnervm0bzw9_2026-12-22_17_24_07" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="fb5e961e-5f78-461a-bb36-73c6fd9ccca5" testId="5a80b9fe-5871-284e-440d-e8b4c014f787" testName="Denice.Analyzers.Tests.RawPrimitiveOnlyInOwnerAnalyzerTests.FileCall_InPerOsPlatformLibrary_IsStillReported" computerName="runnervm0bzw9" duration="00:00:00.0144852" startTime="2026-12-22T17:24:17.9226083+00:00" endTime="2026-12-22T17:24:17.9226084+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="fb5e961e-5f78-461a-bb36-73c6fd9ccca5" />
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="Denice.Analyzers.Tests.RawPrimitiveOnlyInOwnerAnalyzerTests.FileCall_InPerOsPlatformLibrary_IsStillReported" storage="/home/runner/work/denice/denice/analyzers/denice.analyzers.tests/bin/release/net10.0/denice.analyzers.tests.dll" id="5a80b9fe-5871-284e-440d-e8b4c014f787">
+      <Execution id="fb5e961e-5f78-461a-bb36-73c6fd9ccca5" />
+      <TestMethod codeBase="/home/runner/work/denice/denice/analyzers/Denice.Analyzers.Tests/bin/Release/net10.0/Denice.Analyzers.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Denice.Analyzers.Tests.RawPrimitiveOnlyInOwnerAnalyzerTests" name="FileCall_InPerOsPlatformLibrary_IsStillReported" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="5a80b9fe-5871-284e-440d-e8b4c014f787" executionId="fb5e961e-5f78-461a-bb36-73c6fd9ccca5" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="Results Not in a List" id="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestList name="All Loaded Results" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Completed">
+    <Counters total="1" executed="1" passed="1" failed="0" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <Output>
+      <StdOut>[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v2.5.7+8f2703126a (64-bit .NET 10.0.11)
+[xUnit.net 00:00:00.05]   Discovering: Denice.Analyzers.Tests
+[xUnit.net 00:00:00.36]   Discovered:  Denice.Analyzers.Tests
+[xUnit.net 00:00:00.38]   Starting:    Denice.Analyzers.Tests
+[xUnit.net 00:00:22.57]   Finished:    Denice.Analyzers.Tests
+</StdOut>
+    </Output>
+  </ResultSummary>
+</TestRun>

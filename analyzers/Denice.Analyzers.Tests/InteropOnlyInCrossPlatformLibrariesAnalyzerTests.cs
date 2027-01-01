@@ -79,11 +79,13 @@ public class InteropOnlyInCrossPlatformLibrariesAnalyzerTests
     [InlineData("Denice.CrossPlatform.MacOS.Native")]
     [InlineData("Denice.CrossPlatform.Windows.Native")]
     [InlineData("Denice.CrossPlatform.Linux.Native")]
-    public async Task DllImport_InAPerOsNativeLibrary_IsNotReported(string assembly)
+    [InlineData("Denice.CrossPlatform.Posix.Native")]
+    [InlineData("Denice.Desktop.Native")]
+    public async Task DllImport_InANativeOwnerLibrary_IsNotReported(string assembly)
     {
-        // A per-OS native-owner assembly is part of its OS's implementation (CrossPlatformBoundary): DN0104 narrows the GPU
-        // and media libraries to the native assembly and the native owner table confines each library to its owner, so
-        // DN0008 must accept their P/Invoke.
+        // A native-owner assembly, per-OS (part of its OS's implementation) or shared (Posix.Native, Desktop.Native), is
+        // where native code lives (CrossPlatformBoundary): DN0104 narrows the GPU and media libraries to the per-OS native
+        // assembly and the native owner table confines each library to its owner, so DN0008 must accept their P/Invoke.
         Assert.Empty(await AnalyzerRunner.RunAsync<InteropOnlyInCrossPlatformLibrariesAnalyzer>(DllImportSource, assembly));
     }
 

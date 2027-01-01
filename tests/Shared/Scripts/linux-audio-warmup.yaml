@@ -1,0 +1,88 @@
+language: denice-script/1
+run:
+- call:
+    action: fixture.wait
+    with:
+      name: boot-audio-ended
+      timeout: 45
+- call:
+    action: diagnostics.audio.sequence
+    with:
+      name: first-measured
+      context: first
+      open: OPEN
+      keepOpen: true
+      segments:
+      - name: first
+        waveform: ramp
+        offset: 0.1
+        seconds: 0.4
+        level: 0.5
+        channel: left
+      - name: after-silence
+        waveform: ramp
+        offset: 2.5
+        seconds: 0.4
+        level: 0.5
+        channel: left
+      - name: tail
+        waveform: ramp
+        offset: 3.2
+        seconds: 0.4
+        level: 0.5
+        channel: left
+      timeout: 6
+- call:
+    action: diagnostics.wait
+    with:
+      since: first-measured.started
+      seconds: 4
+- call:
+    action: diagnostics.audio.close
+    with:
+      context: first
+      timeout: 6
+- call:
+    action: diagnostics.wait
+    with:
+      since: first-measured.started
+      seconds: 20
+- call:
+    action: diagnostics.audio.sequence
+    with:
+      name: fresh-measured
+      context: fresh
+      open: true
+      keepOpen: true
+      segments:
+      - name: fresh
+        waveform: ramp
+        offset: 0.1
+        seconds: 0.4
+        level: 0.5
+        channel: left
+      - name: sustained
+        waveform: ramp
+        offset: 1
+        seconds: 10
+        level: 0.5
+        channel: left
+      - name: after-idle
+        waveform: ramp
+        offset: 17
+        seconds: 0.4
+        level: 0.5
+        channel: left
+      timeout: 24
+- call:
+    action: pause
+    with:
+      seconds: 0.2
+- call:
+    action: diagnostics.audio.close
+    with:
+      context: fresh
+      timeout: 6
+- call:
+    action: application.stop
+- end:

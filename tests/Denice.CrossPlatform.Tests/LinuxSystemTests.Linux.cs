@@ -50,7 +50,7 @@ public sealed class LinuxSystemTests
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Fail);
         arrange(t.FakeFileSystem());
-        t.Shared<IPlatformSystem>(_ => new LinuxSystem());
+        t.Shared<ISystemFiles>(_ => new SystemFiles()).Shared<IPlatformSystem>(_ => new LinuxSystem());
         return ServiceLookup.Get<IPlatformSystem>().GetMachineModel();
     }
 }

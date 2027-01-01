@@ -12,8 +12,8 @@ internal interface IChromiumRuntime
     void Load();
 
     /// <summary>
-    /// Initializes CEF in this process with the shared and the OS's settings and switches: the selected browser profile's
-    /// folder and the optional localhost debugging port (settings browser.profile and browser.debugPort, read here).
+    /// Initializes CEF in this process with the shared and the OS's settings and switches: the browser cache
+    /// folder (the fixed Browser/default) and the optional localhost debugging port (setting browser.debugPort, read here).
     /// </summary>
     /// <param name="graphicsAnnounce">
     /// <see langword="null"/> to run Chromium's graphics inside this process; otherwise they run as their own process, and

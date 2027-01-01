@@ -2,6 +2,7 @@
 
 using System.Collections.Concurrent;
 using System.Runtime.ExceptionServices;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.Desktop.Recording;
 
@@ -12,20 +13,23 @@ namespace Denice.Desktop.Frames;
 /// on its own, so the window keeps drawing while the desktop's main thread is busy, such as while the browser starts; the
 /// agreed start order is unchanged. Tim agreed: draw frames on their own render thread. The recording stays on this one
 /// thread (its rule): the main thread hands it the recording's work, waiting for it (<see cref="Invoke"/>) or not
-/// (<see cref="Post"/>, the browser's audio). The main thread learns of each rendered frame (<see cref="TakeRendered"/>),
-/// which asks the browser for its next one, and a failure here ends the run there (<see cref="ThrowIfFailed"/>).
+/// (<see cref="Post"/>, the browser's audio), and a failure here ends the run there (<see cref="ThrowIfFailed"/>). The main
+/// thread asks the browser for its frames on the frame clock's own schedule, never waiting for this thread's frames. The
+/// thread runs at the OS's display level (<see cref="IDisplayThreadPriority"/>) and waits between its checks on the kernel
+/// itself (<see cref="IThreadWait"/>), woken at once by work handed to it.
 /// </summary>
 internal sealed class FrameThread : IFrameRunner
 {
     private static readonly TimeSpan PumpInterval = TimeSpan.FromMilliseconds(1);
     private readonly ConcurrentQueue<Action> _work = new();
+    private readonly ManualResetEventSlim _wake = new();
     private DesktopFrames? _frames;
     private Thread? _thread;
     private volatile bool _rendering;
     private volatile bool _stopping;
     private volatile ExceptionDispatchInfo? _failure;
-    private long _rendered;
-    private long _taken;
+    private volatile Action? _every;
+    private bool _disposed;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="FrameThread"/> class: closed, with no thread. Made only in the
@@ -53,8 +57,7 @@ internal sealed class FrameThread : IFrameRunner
         _rendering = false;
         _stopping = false;
         _failure = null;
-        _rendered = 0;
-        _taken = 0;
+        _wake.Reset();
         _thread = new Thread(Run) { IsBackground = true, Name = "Denice frames" };
         _thread.Start();
     }
@@ -68,6 +71,7 @@ internal sealed class FrameThread : IFrameRunner
         }
 
         _stopping = true;
+        _wake.Set();
         if (Thread.CurrentThread != thread)
         {
             thread.Join();
@@ -78,13 +82,22 @@ internal sealed class FrameThread : IFrameRunner
     }
 
     /// <inheritdoc />
-    public void Dispose() => Close();
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        Close();
+        _wake.Dispose();
+        _disposed = true;
+    }
 
     /// <inheritdoc />
     public void StartFrames(Func<IVideoEncoder>? encoders) => Invoke(() =>
     {
         Frames.Start(encoders);
-        _ = Interlocked.Increment(ref _rendered);
         _rendering = true;
     });
 
@@ -103,7 +116,7 @@ internal sealed class FrameThread : IFrameRunner
         }
 
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _work.Enqueue(() =>
+        Enqueue(() =>
         {
             try
             {
@@ -122,7 +135,7 @@ internal sealed class FrameThread : IFrameRunner
     public void Post(Action work)
     {
         ArgumentNullException.ThrowIfNull(work);
-        _work.Enqueue(() =>
+        Enqueue(() =>
         {
             try
             {
@@ -136,16 +149,23 @@ internal sealed class FrameThread : IFrameRunner
     }
 
     /// <inheritdoc />
-    public bool TakeRendered()
+    public void Tick()
     {
-        long rendered = Interlocked.Read(ref _rendered);
-        bool any = rendered != _taken;
-        _taken = rendered;
-        return any;
+        // This thread renders on its own; the main thread's tick has nothing to hand it.
     }
 
     /// <inheritdoc />
     public void ThrowIfFailed() => _failure?.Throw();
+
+    /// <inheritdoc />
+    public void Every(Action pass) => _every = pass ?? throw new ArgumentNullException(nameof(pass));
+
+    // Queues work and wakes the thread for it.
+    private void Enqueue(Action work)
+    {
+        _work.Enqueue(work);
+        _wake.Set();
+    }
 
     private bool Fail(Exception error)
     {
@@ -155,6 +175,7 @@ internal sealed class FrameThread : IFrameRunner
 
     private void Run()
     {
+        ServiceLookup.Get<IConsole>().WriteLine("frames thread scheduling: " + ServiceLookup.Get<IDisplayThreadPriority>().SetCallingThreadToDisplayLevel());
         while (!_stopping)
         {
             RunWork();
@@ -162,10 +183,7 @@ internal sealed class FrameThread : IFrameRunner
             {
                 try
                 {
-                    if (Frames.Render())
-                    {
-                        _ = Interlocked.Increment(ref _rendered);
-                    }
+                    _ = Frames.Render();
                 }
                 catch (Exception error) when (Fail(error))
                 {
@@ -173,7 +191,9 @@ internal sealed class FrameThread : IFrameRunner
                 }
             }
 
-            Task.Delay(PumpInterval, ServiceLookup.Get<TimeProvider>()).GetAwaiter().GetResult();
+            // Work queued after this reset sets the signal again; work queued before it is run by the next RunWork.
+            ServiceLookup.Get<IThreadWait>().Wait(_wake, PumpInterval);
+            _wake.Reset();
         }
 
         RunWork();
@@ -188,6 +208,15 @@ internal sealed class FrameThread : IFrameRunner
     /// </summary>
     private void RunWork()
     {
+        try
+        {
+            _every?.Invoke();
+        }
+        catch (Exception error) when (Fail(error))
+        {
+            // Rethrown on the main thread.
+        }
+
         while (_work.TryDequeue(out Action? work))
         {
             bool rendering = _rendering;

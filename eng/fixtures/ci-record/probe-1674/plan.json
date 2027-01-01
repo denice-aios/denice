@@ -1,0 +1,107 @@
+{
+  "run_id": "51924233005",
+  "run_attempt": "1",
+  "source_sha": "54eb9a4836c749b0c4a0430c5919b6bceb461504",
+  "mode": "selected",
+  "stage": "working",
+  "systems": [
+    "linux-x64"
+  ],
+  "ci_line": [],
+  "omitted": {
+    "diagnostics": "disabled or outside the selected jobs"
+  },
+  "units": {
+    "linux-media/linux-x64": {
+      "job": "linux-media",
+      "gate": false,
+      "scheduled": true,
+      "hit": null,
+      "run": true,
+      "execution": "fresh",
+      "lookup": "fresh execution requested",
+      "unit": "linux-media/linux-x64",
+      "scope": {},
+      "artifacts": [
+        "linux-media-linux-x64",
+        "linux-media-source-linux-x64"
+      ],
+      "selection": "required prerequisite",
+      "key": "8411c1213a88c64ca39004b622db026bb17b2f612c659beacd6a3b1acf4bd99c",
+      "matrix": {
+        "rid": "linux-x64",
+        "runner": "ubuntu-24.04"
+      }
+    },
+    "build/linux": {
+      "job": "linux",
+      "gate": false,
+      "scheduled": true,
+      "hit": null,
+      "run": true,
+      "execution": "fresh",
+      "lookup": "fresh execution requested",
+      "unit": "build/linux",
+      "scope": {
+        "rids": [
+          "linux-x64"
+        ]
+      },
+      "artifacts": [
+        "probe-build-linux",
+        "build-log-probe-build-linux",
+        "diagnostics-layout-linux-x64"
+      ],
+      "selection": "required prerequisite",
+      "key": "ce89d53102f0c13fcfc428d77e25c4be7e074cee2e2520a122e7357c81d33c49",
+      "matrix": null
+    },
+    "target-tests/linux-x64": {
+      "job": "target-tests",
+      "gate": false,
+      "scheduled": true,
+      "hit": null,
+      "run": true,
+      "execution": "fresh",
+      "lookup": "fresh execution requested",
+      "unit": "target-tests/linux-x64",
+      "scope": {
+        "rid": "linux-x64",
+        "filter": "(Category!=GpuHardware&Category!=Proof)&((FullyQualifiedName~Denice.CrossPlatform.Tests.DesktopGpuTests.SpeechExtensionReachesItsConfiguredServiceThroughCefWithoutAnApplicationServer)|(FullyQualifiedName~Denice.CrossPlatform.Tests.RestartingApplicationTests)|(FullyQualifiedName~Denice.CrossPlatform.Tests.SpeechBridgeTests)|(FullyQualifiedName~Denice.CrossPlatform.Tests.SpeechCrashRequestsTests)|(FullyQualifiedName~Denice.CrossPlatform.Tests.SpeechExtensionTests)|(FullyQualifiedName~Denice.CrossPlatform.Tests.SpeechRecoveryVerdictsTests)|(FullyQualifiedName~Denice.CrossPlatform.Tests.SpeechTaskSelectionTests)|(FullyQualifiedName~Denice.CrossPlatform.Tests.SpeechTransportTests)|(FullyQualifiedName~Denice.CrossPlatform.Tests.TtsExtensionProofTests))",
+        "filter_files": {
+          ".github/ci-probe-fixtures/linux-speech-cef.yaml": "f38e655002ada495312816d4d09bac91ccb63aab"
+        },
+        "filtered": true
+      },
+      "artifacts": [
+        "evidence-linux-x64"
+      ],
+      "selection": "inherited or selected by system",
+      "key": "bff10f55c997bcc32e92839ef23ec714f2d86ad489d4cc3944ae7214efb070c6",
+      "matrix": {
+        "rid": "linux-x64",
+        "runner": "ubuntu-24.04",
+        "arch": "X64",
+        "filter": "Category!=GpuHardware&Category!=Proof"
+      }
+    }
+  },
+  "restore": [],
+  "legs": {
+    "linux-media": [
+      {
+        "rid": "linux-x64",
+        "runner": "ubuntu-24.04"
+      }
+    ],
+    "target-tests": [
+      {
+        "rid": "linux-x64",
+        "runner": "ubuntu-24.04",
+        "arch": "X64",
+        "filter": "Category!=GpuHardware&Category!=Proof"
+      }
+    ],
+    "restore": []
+  }
+}

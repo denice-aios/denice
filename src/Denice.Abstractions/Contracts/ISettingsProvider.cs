@@ -3,23 +3,29 @@
 namespace Denice.Abstractions.Contracts;
 
 /// <summary>
-/// One source of settings. Every source has this shape: a plain store of names and text that decides which settings it may
-/// hold with one rule, <see cref="Holds"/>, written once from the setting's own facts. Providers are registered with
-/// <c>r.Add&lt;ISettingsProvider&gt;(...)</c>; the order of those lines is the order of the providers, and a provider
-/// registered later wins.
+/// One source of setting values, owned by a <c>SettingsManager</c> and never registered in the lookup. Whether it accepts
+/// a setting is decided from the setting's own facts, separately from whether it currently holds an assignment.
 /// </summary>
 public interface ISettingsProvider
 {
-    /// <summary>Gets the provider's own name.</summary>
+    /// <summary>Gets the provider's id.</summary>
     SettingsProviderId Id { get; }
 
-    /// <summary>Gets a value indicating whether the provider may hold a setting.</summary>
+    /// <summary>Gets a value indicating whether the provider may supply and, when writable, save a setting.</summary>
     /// <param name="setting">The setting.</param>
-    /// <returns><see langword="true"/> when the provider may answer it.</returns>
-    bool Holds(Setting setting);
+    /// <returns><see langword="true"/> when the setting is eligible for this provider.</returns>
+    bool Accepts(Setting setting);
 
-    /// <summary>Answers a setting the provider holds.</summary>
-    /// <param name="setting">The setting; only asked for one it holds.</param>
-    /// <returns>A value, pass through, or halt.</returns>
-    SettingAnswer Answer(Setting setting);
+    /// <summary>Gets the provider's current assignment for a setting it accepts.</summary>
+    /// <param name="setting">The setting; only asked for one it accepts.</param>
+    /// <returns>The assignment, or <see cref="SettingAssignment.Unassigned"/> to pass the read to the next provider.</returns>
+    SettingAssignment Read(Setting setting);
+
+    /// <summary>
+    /// Gets a value indicating whether the provider's current assignment of an <see cref="SettingTiming.AtStartup"/>
+    /// setting differs from the assignment it loaded; always false for an <see cref="SettingTiming.Immediate"/> setting.
+    /// </summary>
+    /// <param name="setting">The setting.</param>
+    /// <returns><see langword="true"/> when the assignment changed since it loaded.</returns>
+    bool IsDirty(Setting setting);
 }

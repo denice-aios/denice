@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Vortice.Direct3D11;
 
 namespace Denice.CrossPlatform.Windows.Native.Hardware.Desktop;
@@ -27,7 +28,7 @@ internal sealed class GpuSharedFence : IGpuSharedFence
     }
 
     /// <inheritdoc />
-    public void CloseSharedHandle(Handle handle) => SharedHandle.Close(OwnHandles.Pointer<FenceShare>(handle));
+    public void CloseSharedHandle(Handle handle) => ServiceLookup.Get<ISharedHandle>().Close(OwnHandles.Pointer<FenceShare>(handle));
 
     /// <inheritdoc />
     public void Signal(Handle fence, ulong value)

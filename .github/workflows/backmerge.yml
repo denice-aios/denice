@@ -7,13 +7,17 @@ name: Back-merge
 # queue. Nothing missing (the normal case after a promotion up): nothing happens. A conflict: an issue. The logic and its
 # rules are eng/backmerge.sh (tested by eng/test-backmerge.sh in CI's backmerge-checks job).
 #
-# The app is configured only by the repository secrets DENICE_BACKMERGE_APP_ID (its App ID; the token action accepts it
-# as its client-id) and DENICE_BACKMERGE_APP_KEY (its private key). Its token, not GITHUB_TOKEN, opens the pull requests:
-# GitHub starts no workflow for a GITHUB_TOKEN push or pull request.
+# The app is configured by the secrets DENICE_BACKMERGE_APP_ID (its App ID; the token action accepts it as its client-id)
+# and DENICE_BACKMERGE_APP_KEY (its private key). Its token, not GITHUB_TOKEN, opens the pull requests: GitHub starts no
+# workflow for a GITHUB_TOKEN push or pull request. The job runs in the environment release-versions, as the release
+# number's writer does (.github/workflows/release-number.yml), whose deployment branch rule allows only working: the
+# secrets are read there (the environment's own, or the repository's while it has none of its own); once they live only
+# in the environment, a job on any other ref cannot reach them.
 #
 # workflow_dispatch runs the dry proof only: a throwaway pull request into working (working's head plus one empty commit)
 # opened as the app, kept until a CI run starts for it, then closed and its branch deleted. It never touches fast, dev
-# or main. workflow_run workflows run from the default branch (working).
+# or main, and runs only when dispatched on working. workflow_run workflows run from the default branch (working): their
+# github.ref is refs/heads/working, which the environment's branch rule admits.
 on:
   workflow_run:
     workflows: [CI]
@@ -38,10 +42,11 @@ concurrency:
 jobs:
   backmerge:
     if: >-
-      github.repository == 'denice-aios/denice' && (github.event_name == 'workflow_dispatch' ||
+      github.repository == 'denice-aios/denice' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/working') ||
       (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    environment: release-versions
     permissions:
       contents: read
     steps:

@@ -71,16 +71,25 @@ internal sealed class OrbGraph
     /// <param name="from">The keyframe it leaves.</param>
     /// <returns>The edge's index.</returns>
     /// <exception cref="InvalidDataException">No edge of that kind leaves the keyframe.</exception>
-    internal int FindEdge(OrbClip clip, int from)
+    internal int FindEdge(OrbClip clip, int from) =>
+        TryFindEdge(clip, from, out int edge) ? edge : throw new InvalidDataException($"The orb's motion graph has no {clip} clip from keyframe {from}.");
+
+    /// <summary>Finds the edge of a kind that leaves a keyframe, if there is one.</summary>
+    /// <param name="clip">The clip's kind.</param>
+    /// <param name="from">The keyframe it leaves.</param>
+    /// <param name="edge">The edge's index, or -1 when none leaves the keyframe.</param>
+    /// <returns>Whether an edge of that kind leaves the keyframe.</returns>
+    internal bool TryFindEdge(OrbClip clip, int from, out int edge)
     {
-        for (int edge = 0; edge < _edges.Length; edge++)
+        for (edge = 0; edge < _edges.Length; edge++)
         {
             if (_edges[edge].Clip == clip && _edges[edge].From == from)
             {
-                return edge;
+                return true;
             }
         }
 
-        throw new InvalidDataException($"The orb's motion graph has no {clip} clip from keyframe {from}.");
+        edge = -1;
+        return false;
     }
 }

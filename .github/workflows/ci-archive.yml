@@ -1,0 +1,123 @@
+# The long-term record of every closed CI attempt in the Azure build archive (eng/release-archive.py run).
+#
+# docs/feature-release-tracking-spec.html: "For long-term history, the Azure archive receives a compact record after the
+# run closes. Index by repository, run and attempt. Verify readability before temporary cleanup. If this write fails,
+# retry from the original evidence and report the missing attempt. Do not upload media."
+#
+# Runs once per closed attempt of CI (every event: pull requests, pushes, merge groups, probes), after GitHub marks the
+# attempt completed. workflow_run always runs this file, and actions/checkout takes the code, as they are on the default
+# branch (working), never a pull request's, so a pull request cannot change what runs here. What it reads from the
+# attempt is data: one artifact, ci-record-<attempt>, which CI's record job writes (on a pull request, with the pull
+# request's code), and which eng/release-archive.py run checks file by file before anything is uploaded. Nothing in it is
+# executed. The archive folder is <repository>/runs/<run>/<attempt>/, from the run and attempt GitHub reports in this
+# event, never from the artifact.
+#
+# An attempt GitHub closed without that artifact is told apart by GitHub's own answers (trusted): when GitHub's artifact
+# list has no ci-record-<attempt> and the attempt concluded cancelled or startup_failure, its record is GitHub's answer
+# plus no-ci-record.json saying why; any other attempt without its record (not listed with another conclusion, listed but
+# expired, or listed but not downloaded after three tries) is reported missing and fails this run.
+name: CI archive
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+# A re-delivered or replayed event for the same attempt waits for the first and then finds the same files (kept, not
+# rewritten); different content for an attempt already archived fails and is reported.
+concurrency:
+  group: ci-archive-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
+  cancel-in-progress: false
+
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The archive's write identity (OIDC; a create-and-read-only role on the archive's container) is reachable only from
+    # this environment, whose deployment branch is working, the default branch, where workflow_run runs.
+    environment: ci-archive
+    permissions:
+      contents: read             # the default branch's eng/ scripts
+      actions: read              # the closed attempt, its artifact list and its ci-record artifact
+      id-token: write            # the archive's OIDC sign-in
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      ACCOUNT: ${{ vars.DENICE_ARCHIVE_STORAGE_ACCOUNT }}
+      CONTAINER: ${{ vars.DENICE_ARCHIVE_CONTAINER }}
+      TIER: ${{ vars.DENICE_ARCHIVE_TIER }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            eng
+      - name: Sign in to Azure for the archive (OIDC)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.DENICE_ARCHIVE_CLIENT_ID }}
+          tenant-id: ${{ vars.DENICE_ARCHIVE_TENANT_ID }}
+          allow-no-subscriptions: true
+      - name: Check the archive's settings and that this identity can list it
+        run: |
+          python3 -IB eng/release-archive.py --repository "$GITHUB_REPOSITORY" --account "$ACCOUNT" --container "$CONTAINER" \
+            --tier "$TIER" preflight
+      # GitHub's answers, trusted: the closed attempt, trimmed to the fields eng/ci-record.py reads from it (the same
+      # fields as eng/fixtures/ci-record/run-1657/run.json, so no author email or commit message is kept), and the run's
+      # artifacts named ci-record-<attempt>.
+      - name: Read GitHub's completed attempt and its ci-record artifact's listing
+        env:
+          ATTEMPT_INFO: ${{ runner.temp }}/attempt.json
+          ARTIFACT_LIST: ${{ runner.temp }}/artifacts.json
+        run: |
+          set -euo pipefail
+          for try in 1 2 3; do
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/attempts/$ATTEMPT" \
+                 --jq '{id, run_number, run_attempt, event, head_branch, head_sha, path, workflow_id, repository: .repository.full_name, created_at, run_started_at, updated_at, status, conclusion}' \
+                 > "$ATTEMPT_INFO" \
+               && gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/artifacts?name=ci-record-$ATTEMPT" > "$ARTIFACT_LIST"; then
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::error title=Attempt not archived::$GITHUB_REPOSITORY run $RUN attempt $ATTEMPT: GitHub's answer for the attempt or its artifact list could not be read after 3 tries." >&2
+          exit 1
+      # The original evidence, read again on every try. When the download still fails, the archive step below reports
+      # the attempt missing, because GitHub lists the artifact.
+      - name: Download the attempt's ci-record artifact, when GitHub lists it
+        env:
+          ARTIFACT: ${{ runner.temp }}/ci-record
+          ARTIFACT_LIST: ${{ runner.temp }}/artifacts.json
+        run: |
+          set -euo pipefail
+          if ! jq -e --arg name "ci-record-$ATTEMPT" 'any(.artifacts[]; .name == $name and (.expired | not))' "$ARTIFACT_LIST" > /dev/null; then
+            echo "GitHub lists no unexpired ci-record-$ATTEMPT for run $RUN; the archive step decides from the attempt's conclusion."
+            exit 0
+          fi
+          for try in 1 2 3; do
+            rm -rf "$ARTIFACT" && mkdir -p "$ARTIFACT"
+            if gh run download "$RUN" --repo "$GITHUB_REPOSITORY" -n "ci-record-$ATTEMPT" -D "$ARTIFACT"; then
+              exit 0
+            fi
+            sleep 30
+          done
+          rm -rf "$ARTIFACT"
+          echo "::warning title=Record not downloaded::ci-record-$ATTEMPT of run $RUN could not be downloaded after 3 tries."
+      - name: Archive the closed attempt and read it back
+        env:
+          ARTIFACT: ${{ runner.temp }}/ci-record
+          ATTEMPT_INFO: ${{ runner.temp }}/attempt.json
+          ARTIFACT_LIST: ${{ runner.temp }}/artifacts.json
+        run: |
+          set -euo pipefail
+          if ! python3 -IB eng/release-archive.py --repository "$GITHUB_REPOSITORY" --account "$ACCOUNT" \
+               --container "$CONTAINER" --tier "$TIER" run --run "$RUN" --attempt "$ATTEMPT" \
+               --artifact "$ARTIFACT" --attempt-info "$ATTEMPT_INFO" --artifact-list "$ARTIFACT_LIST" \
+               | tee -a "$GITHUB_STEP_SUMMARY"; then
+            echo "::error title=Attempt not archived::$GITHUB_REPOSITORY run $RUN attempt $ATTEMPT is not in the Azure archive; rerun this workflow to retry from the attempt's artifacts while they last (90 days)." >&2
+            exit 1
+          fi

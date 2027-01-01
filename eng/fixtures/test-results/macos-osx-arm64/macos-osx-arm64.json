@@ -1,0 +1,115 @@
+{
+  "label": "macos-osx-arm64",
+  "exit_code": 1,
+  "failures": [
+    {
+      "test": "Denice.Tests.ScriptExecutionTests.Mark_WritesItsNameAndRunTime_AndWait_WaitsOutWhatIsLeft_ThenReturnsAtOnceWhenItHasPassed",
+      "outcome": "Failed",
+      "full_name": "Denice.Tests.ScriptExecutionTests.Mark_WritesItsNameAndRunTime_AndWait_WaitsOutWhatIsLeft_ThenReturnsAtOnceWhenItHasPassed",
+      "assembly": "/Users/runner/work/denice/denice/tests/Denice.Tests/bin/Release/net10.0/Denice.Tests.dll",
+      "message": "Assert.True() Failure\nExpected: True\nActual:   False\nthe wait overran: the runner was descheduled",
+      "trx": "TestResults/osx-arm64/Denice.Tests/macos-osx-arm64.trx",
+      "reason": "",
+      "cause": "the hosted runner deschedules the test process",
+      "issue": "#81",
+      "signature": "the wait overran: the runner was descheduled",
+      "matched": {
+        "signature": "the wait overran: the runner was descheduled"
+      },
+      "rerun": {
+        "outcome": "Passed",
+        "detail": "1 result(s) passed",
+        "seconds": 9.4,
+        "argv": [
+          "eng/macos/run-unclamped.sh",
+          "dotnet",
+          "test",
+          "/Users/runner/work/denice/denice/tests/Denice.Tests/Denice.Tests.csproj",
+          "-c",
+          "Release",
+          "--no-build",
+          "--filter",
+          "FullyQualifiedName=Denice.Tests.ScriptExecutionTests.Mark_WritesItsNameAndRunTime_AndWait_WaitsOutWhatIsLeft_ThenReturnsAtOnceWhenItHasPassed",
+          "--results-directory",
+          "/Users/runner/work/denice/denice/evidence/unstable-reruns/macos-osx-arm64/1",
+          "--logger",
+          "trx;LogFileName=macos-osx-arm64.trx"
+        ]
+      }
+    },
+    {
+      "test": "Denice.Tests.UpdateServiceTests.AnHttpErrorFromTheDownload_FailsAndRecordsNothing",
+      "outcome": "Failed",
+      "full_name": "Denice.Tests.UpdateServiceTests.AnHttpErrorFromTheDownload_FailsAndRecordsNothing",
+      "assembly": "/Users/runner/work/denice/denice/tests/Denice.Tests/bin/Release/net10.0/Denice.Tests.dll",
+      "message": "Assert.True() Failure\nExpected: True\nActual:   False\nthe wait overran: the runner was descheduled",
+      "trx": "TestResults/osx-arm64/Denice.Tests/macos-osx-arm64.trx",
+      "reason": "",
+      "cause": "the hosted runner deschedules the test process",
+      "issue": "#81",
+      "signature": "the wait overran: the runner was descheduled",
+      "matched": {
+        "signature": "the wait overran: the runner was descheduled"
+      },
+      "rerun": {
+        "outcome": "Failed",
+        "detail": "exited 1: Failed Assert.True() Failure\nExpected: True\nActual:   False",
+        "seconds": 9.4,
+        "argv": [
+          "eng/macos/run-unclamped.sh",
+          "dotnet",
+          "test",
+          "/Users/runner/work/denice/denice/tests/Denice.Tests/Denice.Tests.csproj",
+          "-c",
+          "Release",
+          "--no-build",
+          "--filter",
+          "FullyQualifiedName=Denice.Tests.UpdateServiceTests.AnHttpErrorFromTheDownload_FailsAndRecordsNothing",
+          "--results-directory",
+          "/Users/runner/work/denice/denice/evidence/unstable-reruns/macos-osx-arm64/2",
+          "--logger",
+          "trx;LogFileName=macos-osx-arm64.trx"
+        ]
+      }
+    },
+    {
+      "test": "Denice.Tests.ScriptValueTests.Same_IsTheSameKindWithTheSameContents(first: true, second: true, same: True)",
+      "outcome": "Failed",
+      "full_name": "Denice.Tests.ScriptValueTests.Same_IsTheSameKindWithTheSameContents",
+      "assembly": "/Users/runner/work/denice/denice/tests/Denice.Tests/bin/Release/net10.0/Denice.Tests.dll",
+      "message": "Assert.True() Failure\nExpected: True\nActual:   False\nthe wait overran: the runner was descheduled",
+      "trx": "TestResults/osx-arm64/Denice.Tests/macos-osx-arm64.trx",
+      "reason": "",
+      "cause": "the hosted runner deschedules the test process",
+      "issue": "#81",
+      "signature": "the wait overran: the runner was descheduled",
+      "matched": {
+        "signature": "the wait overran: the runner was descheduled"
+      },
+      "rerun": {
+        "outcome": "Passed",
+        "detail": "1 result(s) passed",
+        "seconds": 9.4,
+        "argv": [
+          "eng/macos/run-unclamped.sh",
+          "dotnet",
+          "test",
+          "/Users/runner/work/denice/denice/tests/Denice.Tests/Denice.Tests.csproj",
+          "-c",
+          "Release",
+          "--no-build",
+          "--filter",
+          "FullyQualifiedName=Denice.Tests.ScriptValueTests.Same_IsTheSameKindWithTheSameContents&DisplayName~first: true&DisplayName~second: true&DisplayName~same: True)",
+          "--results-directory",
+          "/Users/runner/work/denice/denice/evidence/unstable-reruns/macos-osx-arm64/3",
+          "--logger",
+          "trx;LogFileName=macos-osx-arm64.trx"
+        ]
+      }
+    }
+  ],
+  "problems": [],
+  "passed": false,
+  "accepted": [],
+  "verdict": "Fails with exit code 1: 1 rerun(s) did not pass."
+}
