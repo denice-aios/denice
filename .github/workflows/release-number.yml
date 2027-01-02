@@ -21,11 +21,15 @@
 # It never checks out or runs the pushed commit's files: the checkout is working's, and the pushed commit is read only
 # as git objects (parents, trees, merges) and through GitHub's API. The commit's shape (eng/release-versions.sh
 # classify) says what it must be, and GitHub's evidence must show it (eng/work/validate.py arrival, from working's own
-# rules): the event is CI's own push run in this repository, the commit is the branch's tip pushed from its first
-# parent, merged by one pull request as the queue merges, and
-#   - a promotion (from the branch below) or a synchronization (a back-merge from the branch above) takes no number
-#     here: the registry must still give it exactly one (source finds exactly one carrying integration; carry finds the
-#     urgent fix a pure synchronization carries), and the job ends green with one line saying so;
+# rules): the event is CI's own push run in this repository, the commit pushed from its first parent and merged by one
+# pull request as the queue merges, and
+#   - a promotion (from the branch below) takes no number here and authorizes no delivery: its receipt records the
+#     assignment its already-landed merge carries (eng/release-versions.sh promote, landed: exactly one carrying
+#     integration), from GitHub's push, pull request and merge-queue run of the merge wherever it now sits on the
+#     branch's first-parent line (validate.py arrival --landed), so a delayed or retried run still records it; the
+#     version a delivery takes is verified by the delivery itself (ci.yml, with the downgrade check);
+#   - a synchronization (a back-merge from the branch above), the branch's tip, takes no number here: carry finds the
+#     urgent fix a pure synchronization carries, and the job ends green with one line saying so;
 #   - an urgent fix, into main only, must name a Bug or a Feature that passes the work rules, carry main's required
 #     approvals on its head and have passed a merge-queue run; then it takes the next number.
 # Anything not shown writes nothing and fails, and main's version job finds no number for it.
@@ -68,6 +72,54 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # Before any token that can write: the pushed commit's change identifier (#319), checked by this job on its own
+      # against the push, the pull request GitHub merged as this commit and the merge-queue run that tested it
+      # (eng/work/validate.py landed_change: GitHub's record of the push, not forced, from the merge's first parent, on
+      # working's first-parent line even once working has moved on; one merged pull request, into this repository's
+      # working, merged as this commit with its head as the second parent; exactly one merge-queue CI run of that pull
+      # request's entry tested this commit and its gate job passed in the run's latest attempt; and the change record the
+      # merge adds, docs/changes/<change>.json, is byte for byte the one its pull request's head adds, which is that pull
+      # request's own against its complete history). Not needed for a commit already assigned (a retry, or a number given
+      # before identifiers), nor for a pure synchronization, which takes no number (carry). Anything
+      # unproven or unreadable fails here, so nothing is written.
+      - name: Check the landed change identifier
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REGISTRY: ${{ github.server_url }}/${{ github.repository }}.git
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^1)" = "$BEFORE"
+          product="$(jq -er .product eng/release-versions-import.json)"
+          status=0
+          eng/release-versions.sh lookup "$REGISTRY" "$product" "$GITHUB_SHA" > /dev/null 2> "$RUNNER_TEMP/lookup.err" || status=$?
+          if [ "$status" = 0 ]; then
+            echo "$GITHUB_SHA is already assigned: its number stands, with no new evidence needed."
+            exit 0
+          fi
+          [ "$status" = 75 ] || { cat "$RUNNER_TEMP/lookup.err" >&2; exit 1; }
+          if eng/release-versions.sh carry "$REGISTRY" "$product" "$GITHUB_SHA" working "$BEFORE" > /dev/null 2>&1; then
+            echo "$GITHUB_SHA is a pure synchronization: it carries an urgent fix's number and has no change identifier."
+            exit 0
+          fi
+          python3 -IB - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import os, sys
+          sys.path.insert(0, "eng/work")
+          import validate
+          owner, name = os.environ["GITHUB_REPOSITORY"].split("/")
+          try:
+              found, problems = validate.landed_change(validate.Reader(owner, name), os.environ["BEFORE"],
+                                                       os.environ["GITHUB_SHA"])
+          except validate.Unreadable as error:
+              sys.exit(f"the change identifier of {os.environ['GITHUB_SHA']} could not be checked: {error}")
+          if problems:
+              sys.exit("\n".join(problems))
+          number, change, queue = found
+          print(f"pull_request={number}\nchange={change}\nqueue_run={queue['run']}\nqueue_attempt={queue['attempt']}\n"
+                f"gate_job={queue['gate_job']}")
+          PY
       - id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
@@ -116,18 +168,26 @@ jobs:
           first="$(git rev-parse --verify "$SHA^1")"
           kind="$(eng/release-versions.sh classify "$SHA" "$BRANCH" "$first")"
           if [ "$kind" = other ]; then kind=promotion; fi
-          python3 -IB eng/work/validate.py arrival --branch "$BRANCH" --sha "$SHA" --kind "$kind"
           if [ "$kind" = urgent-fix ]; then
+            python3 -IB eng/work/validate.py arrival --branch "$BRANCH" --sha "$SHA" --kind "$kind"
             GH_TOKEN="$APP_TOKEN" eng/release-versions.sh emergency "$REGISTRY" "$product" "$SHA" "refs/remotes/origin/$BRANCH" \
               "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/assignment"
             cat "$RUNNER_TEMP/assignment" >> "$GITHUB_STEP_SUMMARY"
           else
-            # Only the protected writer records a verified promotion. A synchronization writes nothing.
-            eng/release-versions.sh verify "$REGISTRY" "$product" "$SHA" "$BRANCH" "$first" > "$RUNNER_TEMP/assignment"
-            grep -Fqx "kind=$kind" "$RUNNER_TEMP/assignment"
             if [ "$kind" = promotion ]; then
+              # Only the protected writer records a promotion's receipt: what its already-landed merge carried, wherever
+              # the merge now sits on the branch's first-parent line (a delayed or retried run), from GitHub's push, pull
+              # request and merge-queue run of exactly this commit, and release-versions.sh promote (landed). A receipt
+              # authorizes no delivery: publication verifies its own release, with the downgrade check, in ci.yml.
+              python3 -IB eng/work/validate.py arrival --branch "$BRANCH" --sha "$SHA" --kind promotion --landed
               GH_TOKEN="$APP_TOKEN" eng/release-versions.sh promote "$REGISTRY" "$product" "$SHA" "$BRANCH" \
-                "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_STEP_SUMMARY"
+                "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/assignment"
+              cat "$RUNNER_TEMP/assignment" >> "$GITHUB_STEP_SUMMARY"
+            else
+              # A synchronization writes nothing: it is verified as the branch's tip.
+              python3 -IB eng/work/validate.py arrival --branch "$BRANCH" --sha "$SHA" --kind "$kind"
+              eng/release-versions.sh verify "$REGISTRY" "$product" "$SHA" "$BRANCH" "$first" > "$RUNNER_TEMP/assignment"
+              grep -Fqx "kind=$kind" "$RUNNER_TEMP/assignment"
             fi
             echo "$SHA on $BRANCH is a $kind of $(sed -n 's/^major_minor=//p' "$RUNNER_TEMP/assignment").$(sed -n 's/^height=//p' "$RUNNER_TEMP/assignment"): it takes no number here." \
               | tee -a "$GITHUB_STEP_SUMMARY"

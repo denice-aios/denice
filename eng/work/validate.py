@@ -398,7 +398,8 @@ class Reader:
         brought it, and any open pull request whose head contains it."""
         return [pull(p["number"], p.get("body"), p["created_at"], p.get("merged_at"), p["head"]["ref"], p["base"]["ref"],
                      p["head"]["sha"])
-                for p in self.rest(f"commits/{sha}/pulls", f"the pull requests of commit {sha}")]
+                for listed in self.pages(f"commits/{sha}/pulls", f"the pull requests of commit {sha}")
+                for p in listed]
 
     @functools.lru_cache(maxsize=None)
     def queued_pulls(self, branch):
@@ -428,21 +429,77 @@ class Reader:
             raise Unreadable(f"{branch}'s rules give a required approval count that is not a whole number: {counts}")
         return max(counts, default=0)
 
+    def queue_runs(self, sha):
+        """Every CI run (.github/workflows/ci.yml) GitHub lists for a merge-queue group whose commit is `sha`, each page
+        read, as its REST API gives them (each with its head_branch, run_attempt, status and conclusion)."""
+        return [run for listed in self.pages(f"actions/workflows/{Path(CI_WORKFLOW).name}/runs?head_sha={sha}&event=merge_group",
+                                             f"the merge-queue runs of {sha}", "workflow_runs")
+                for run in listed
+                if run.get("path", "").split("@")[0] == CI_WORKFLOW and run.get("event") == "merge_group"
+                and run.get("head_sha") == sha]
+
+    def gate_jobs(self, run, attempt):
+        """The jobs named gate in attempt `attempt` of run `run`, each page read, as GitHub's REST API gives them."""
+        return [job for listed in self.pages(f"actions/runs/{run}/attempts/{attempt}/jobs", f"the jobs of run {run}", "jobs")
+                for job in listed if job.get("name") == "gate"]
+
     def queue_run_passed(self, branch, sha):
         """Whether a CI run (.github/workflows/ci.yml) of the branch's merge queue tested exactly the commit and
         succeeded: the queue's tested commit is the one the branch then points to."""
-        found = self.rest(f"actions/workflows/{Path(CI_WORKFLOW).name}/runs?head_sha={sha}&event=merge_group",
-                          f"the merge-queue runs of {sha}")
-        return any(run.get("path", "").split("@")[0] == CI_WORKFLOW and run.get("head_sha") == sha
-                   and str(run.get("head_branch", "")).startswith(f"gh-readonly-queue/{branch}/")
-                   and run.get("conclusion") == "success" for run in found.get("workflow_runs", []))
+        return any(str(run.get("head_branch", "")).startswith(f"gh-readonly-queue/{branch}/")
+                   and run.get("conclusion") == "success" for run in self.queue_runs(sha))
 
-    def branch_push(self, branch, sha):
-        """GitHub's record of the push that moved the branch to the commit (the repository's activity, newest first: the
-        push is recent, so the first page holds it), with its activity_type and the tip before it; None when there is
-        none."""
-        listed = self.rest(f"activity?ref=refs/heads/{branch}&per_page=100", f"the activity of {branch}")
+    def branch_push(self, branch, sha, history=False):
+        """GitHub's record of the push that moved the branch to the commit (the repository's activity, newest first),
+        with its activity_type and the tip before it; None when there is none. A push being verified as it arrives is
+        recent, so the first page holds it. With history (a landed promotion's receipt, written late or retried), every
+        page GitHub keeps is read, following its cursor links: a push older than GitHub's activity record is none."""
+        path = f"activity?ref=refs/heads/{branch}&per_page=100"
+        listed = self.rest_all(path, f"the activity of {branch}") if history else self.rest(path, f"the activity of {branch}")
         return next((entry for entry in listed if entry.get("after") == sha), None)
+
+    def rest_all(self, path, what):
+        """Every entry of a REST listing that pages by cursor (gh api --paginate follows GitHub's Link headers), in
+        order, as one list. gh prints each page's JSON array in turn."""
+        result = subprocess.run(["gh", "api", "--paginate", f"repos/{self.owner}/{self.name}/{path}"],
+                                capture_output=True, text=True)
+        if result.returncode != 0:
+            raise Unreadable(f"could not read {what} from GitHub: {result.stderr.strip()}")
+        entries, decoder, text, at = [], json.JSONDecoder(), result.stdout, 0
+        while True:
+            while at < len(text) and text[at].isspace():
+                at += 1
+            if at == len(text):
+                return entries
+            page, at = decoder.raw_decode(text, at)
+            if not isinstance(page, list):
+                raise Unreadable(f"GitHub gave {what} as something other than pages of entries")
+            entries += page
+
+    def all_pulls(self):
+        """Every pull request of the repository, open, closed or merged, into any base branch, oldest first, each page
+        GitHub gives (rest_all): the history a change identifier's previous pull request is read from."""
+        return self.rest_all("pulls?state=all&sort=created&direction=asc&per_page=100", "the repository's pull requests")
+
+    def pull_count(self):
+        """How many pull requests the repository has, in every state (GraphQL totalCount): the size a complete history
+        must have."""
+        data = self.graphql(PULL_COUNT_QUERY)
+        count = (((data.get("repository") or {}).get("pullRequests") or {}).get("totalCount"))
+        if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+            raise Unreadable(f"GitHub gave no pull request count for {self.owner}/{self.name}")
+        return count
+
+    def repository_id(self, named=None):
+        """The numeric id GitHub gives a repository: this one, or `named` (<owner>/<name>, a fork)."""
+        named = named or f"{self.owner}/{self.name}"
+        result = subprocess.run(["gh", "api", f"repos/{named}"], capture_output=True, text=True)
+        if result.returncode != 0:
+            raise Unreadable(f"could not read the repository {named} from GitHub: {result.stderr.strip()}")
+        number = json.loads(result.stdout).get("id")
+        if not isinstance(number, int) or isinstance(number, bool) or number <= 0:
+            raise Unreadable(f"GitHub gave no repository id for {named}")
+        return number
 
     def work_check_passed(self, sha):
         """Whether a work-check check run on the commit succeeded."""
@@ -464,8 +521,7 @@ class Reader:
             ours = (found.get("path", "").split("@")[0] == CI_WORKFLOW and found.get("event") == "push"
                     and found.get("head_branch") in COMPLETING_BRANCHES and found.get("head_sha", "").startswith(commit))
             if ours:
-                jobs = self.pages(f"actions/runs/{run}/attempts/{attempt}/jobs", f"the jobs of run {run}", "jobs")
-                ours = any(job["name"] == "gate" and job.get("conclusion") == "success" for listed in jobs for job in listed)
+                ours = any(job.get("conclusion") == "success" for job in self.gate_jobs(run, attempt))
             self._runs[key] = ours
         return self._runs[key]
 
@@ -1108,14 +1164,22 @@ def approvers(reviews, head):
                   if login and review["state"] == "APPROVED" and review.get("commit_id") == head)
 
 
-def pushed_problems(github, branch, sha, first):
+def pushed_problems(github, branch, sha, first, landed=False):
     """Why the branch's history does not show the commit pushed onto its first parent: the commit is origin/<branch>'s
-    tip, and GitHub records its push, not forced, from that first parent."""
+    tip, and GitHub records its push, not forced, from that first parent. With landed (a promotion's receipt, which
+    records what an already-landed merge carried and authorizes no delivery), the commit may since have been followed
+    by later pushes: it must be on origin/<branch>'s first-parent line instead, and GitHub's push is looked for in every
+    page of the activity it keeps."""
     problems = []
-    tip = git("rev-parse", f"origin/{branch}", what=f"read origin/{branch}").strip()
-    if tip != sha:
-        problems.append(f"{sha[:12]} is not {branch}'s tip ({tip[:12]}).")
-    pushed = github.branch_push(branch, sha)
+    if landed:
+        line = git("rev-list", "--first-parent", f"origin/{branch}", what=f"read origin/{branch}'s history").split()
+        if sha not in line:
+            problems.append(f"{sha[:12]} is not on {branch}'s first-parent line.")
+    else:
+        tip = git("rev-parse", f"origin/{branch}", what=f"read origin/{branch}").strip()
+        if tip != sha:
+            problems.append(f"{sha[:12]} is not {branch}'s tip ({tip[:12]}).")
+    pushed = github.branch_push(branch, sha, history=True) if landed else github.branch_push(branch, sha)
     if pushed is None:
         problems.append(f"GitHub records no push of {sha[:12]} to {branch}.")
     elif pushed.get("activity_type") == "force_push":
@@ -1126,11 +1190,479 @@ def pushed_problems(github, branch, sha, first):
     return problems
 
 
+PULL_COUNT_QUERY = """query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) { pullRequests(states: [OPEN, CLOSED, MERGED]) { totalCount } }
+}"""
+# One record per change, <CHANGES_DIR>/<change>.json, added once and never edited. Under docs/, which holds no code
+# (ci-proof-plan NO_CODE, ci.yml ship): adding a record changes no unit's proof key and ships nothing by itself.
+CHANGES_DIR = "docs/changes"
+# The one refusal of a back-merge that adds only a change record to a pure synchronization: the pull request and
+# merge-queue checks (record_only_return) and the writer (eng/release-versions.sh, which reads it from here) give it.
+RECORD_ONLY_RETURN = ("is a pure synchronization of an urgent fix but for the change record it adds: a synchronization "
+                      "carries the fix's number and adds no record; remove the record.")
+CHANGE_DOMAIN = "denice-change-id/v1"
+CHANGE_BRANCH = "working"   # the branch whose pull requests carry a new change identifier: where numbers are assigned
+HISTORY_READS = 3           # reads of the pull request history before an incomplete one is refused
+REPOSITORY_ID = re.compile(r"[1-9][0-9]*")
+PULL_NUMBER = re.compile(r"0|[1-9][0-9]*")
+
+
+def change_id(destination, source, branch, previous):
+    """The change identifier (#319): the SHA-256, as 64 lowercase hex digits, of CHANGE_DOMAIN and the four inputs, each
+    on its own line ending in a newline: the destination repository's numeric id, the source repository's numeric id
+    (both decimal, no leading zero), the exact source branch name (UTF-8, as git names it, which can hold no control
+    character, so a newline never occurs inside it) and the number of the previous pull request from that repository
+    and branch into the destination (0 for none). ValueError for any input outside that form."""
+    destination, source, previous = str(destination), str(source), str(previous)
+    if not (REPOSITORY_ID.fullmatch(destination) and REPOSITORY_ID.fullmatch(source) and PULL_NUMBER.fullmatch(previous)):
+        raise ValueError(f"a change identifier needs numeric repository ids and a pull request number: "
+                         f"{destination!r}, {source!r}, {previous!r}")
+    if not isinstance(branch, str) or not branch or any(ord(c) < 32 or ord(c) == 127 for c in branch) \
+            or git_answer("check-ref-format", f"refs/heads/{branch}", what="check a branch name", answers=(0, 1))[0] != 0:
+        raise ValueError(f"{branch!r} is not a branch name")
+    text = "".join(f"{part}\n" for part in (CHANGE_DOMAIN, destination, source, branch, previous))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+CHANGE_RECORD = re.compile(re.escape(CHANGES_DIR) + r"/([0-9a-f]{64})\.json")
+CHANGE_FIELDS = ("format", "algorithm", "change", "destination", "source", "branch", "previous")
+
+
+def change_record(destination, source, branch, previous):
+    """(path, text) of the change record for the four inputs: <CHANGES_DIR>/<change>.json holding the JSON object of the
+    seven fields, format 1, algorithm CHANGE_DOMAIN, change (change_id of the inputs), destination and source (numeric
+    repository ids), branch (the exact source branch) and previous (the previous pull request number, 0 for none). It
+    holds no release number. ValueError for inputs change_id refuses."""
+    change = change_id(destination, source, branch, previous)
+    value = {"format": 1, "algorithm": CHANGE_DOMAIN, "change": change, "destination": int(destination),
+             "source": int(source), "branch": branch, "previous": int(previous)}
+    return f"{CHANGES_DIR}/{change}.json", json.dumps(value) + "\n"
+
+
+def read_change_record(path, text):
+    """(change, (destination, source, branch, previous)) of the change record `text` at `path`: one JSON object of
+    exactly CHANGE_FIELDS, each named once, in any order and layout; format the whole number 1; algorithm CHANGE_DOMAIN;
+    destination and source positive whole numbers, previous a whole number from 0; branch a branch name; change the
+    change_id of those four inputs, and the file name <CHANGES_DIR>/<change>.json. ValueError for anything else. The one
+    reader of a record: eng/release-versions.sh reads records through it too (added_change), so the writer and these
+    checks accept exactly the same files."""
+    def fields(pairs):
+        names = [name for name, _ in pairs]
+        if len(names) != len(set(names)):
+            raise ValueError(f"{path} names a field twice")
+        return dict(pairs)
+
+    found = CHANGE_RECORD.fullmatch(path or "")
+    if not found:
+        raise ValueError(f"{path!r} is not a change record's path, {CHANGES_DIR}/<64 lowercase hex digits>.json")
+    try:
+        value = json.loads(text, object_pairs_hook=fields)
+    except json.JSONDecodeError as error:
+        raise ValueError(f"{path} is not JSON ({error})") from error
+    whole = lambda v, low: type(v) is int and v >= low
+    if not isinstance(value, dict) or set(value) != set(CHANGE_FIELDS) or not whole(value["format"], 1) \
+            or value["format"] != 1 or value["algorithm"] != CHANGE_DOMAIN or not whole(value["destination"], 1) \
+            or not whole(value["source"], 1) or not whole(value["previous"], 0) or not isinstance(value["branch"], str) \
+            or not isinstance(value["change"], str):
+        raise ValueError(f"{path} does not hold exactly the fields {', '.join(CHANGE_FIELDS)}, format 1, algorithm "
+                         f"{CHANGE_DOMAIN}, numeric repository ids and a pull request number")
+    inputs = (value["destination"], value["source"], value["branch"], value["previous"])
+    expected = change_id(*inputs)
+    if value["change"] != expected or found.group(1) != expected:
+        raise ValueError(f"{path} names change {value['change']}, but its inputs give {expected}: a record's change and "
+                         "file name are the identifier of its own inputs")
+    return expected, inputs
+
+
+def added_change(base, head):
+    """(path, blob, change, inputs) of the one change record `head` adds over `base`, or None when it adds, edits and
+    removes nothing under CHANGES_DIR. ValueError for anything else there: an edited, removed, renamed or retyped path,
+    a second record, a path that is not a record's, an entry that is not a regular file, or a record read_change_record
+    refuses. Unreadable when git cannot read the commits."""
+    diff = git("diff", "--no-renames", "--name-status", "-z", base, head, "--", f"{CHANGES_DIR}/",
+               what=f"compare {CHANGES_DIR}/ between {base} and {head}").split("\0")
+    rows = [(diff[i], diff[i + 1]) for i in range(0, len(diff) - 1, 2)]
+    if not rows:
+        return None
+    other = [f"{status} {path}" for status, path in rows if status != "A"]
+    if other:
+        raise ValueError(f"{head} edits, removes, renames or retypes change records ({', '.join(other)}): a record is "
+                         "added once and never changed")
+    if len(rows) != 1:
+        raise ValueError(f"{head} adds {len(rows)} change records ({', '.join(p for _, p in rows)}): a change adds one")
+    path = rows[0][1]
+    entry = git("ls-tree", head, "--", path, what=f"read {path} at {head}").strip()
+    found = re.fullmatch(r"100644 blob ([0-9a-f]{40})\t" + re.escape(path), entry)
+    if not found:
+        raise ValueError(f"{path} at {head} is not a regular file: {entry}")
+    blob = found.group(1)
+    change, inputs = read_change_record(path, git("cat-file", "blob", blob, what=f"read {path} at {head}"))
+    return path, blob, change, inputs
+
+
+def pull_history(github):
+    """Every pull request of the repository, from a complete listing: as many distinct pull requests as GitHub counts,
+    the same count read before and after the listing. A pull request opened while the listing is read changes the
+    count, and a page that shifts lists one twice: the read is repeated, at most HISTORY_READS times, then refused
+    (Unreadable), so an incomplete history never gives a previous pull request."""
+    reads = []
+    for _ in range(HISTORY_READS):
+        before = github.pull_count()
+        pulls = github.all_pulls()
+        after = github.pull_count()
+        numbers = [p.get("number") for p in pulls]
+        if before == after == len(numbers) == len(set(numbers)):
+            return pulls
+        reads.append(f"counted {before}, listed {len(numbers)} ({len(set(numbers))} distinct), counted {after}")
+    raise Unreadable(f"GitHub's pull request history was incomplete in {HISTORY_READS} reads ({'; '.join(reads)}): no "
+                     "change identifier can be given or checked from it")
+
+
+def previous_pull(pulls, number, source, branch):
+    """(previous pull request number, problems): the highest number among the repository's pull requests (pulls, a
+    complete history) from the source repository (its numeric id) and exact branch, into any base branch, in any state,
+    below `number` (None: a pull request not opened yet, below which every one is), or 0 for none. A pull request from
+    a branch of the same name whose head repository is gone could be the source's, so it is a problem."""
+    problems, earlier = [], []
+    for p in pulls:
+        head = p.get("head") or {}
+        if not isinstance(p.get("number"), int) or (number is not None and p["number"] >= number) \
+                or head.get("ref") != branch:
+            continue
+        repository = head.get("repo")
+        if not isinstance(repository, dict) or not isinstance(repository.get("id"), int):
+            problems.append(f"pull request #{p['number']} from a branch named {branch!r} has no head repository: it "
+                            "may be this source's.")
+        elif repository["id"] == source:
+            earlier.append(p["number"])
+    return max(earlier, default=0), problems
+
+
+def change_inputs(github, number):
+    """((destination, source, branch, previous), problems): pull request #number's four inputs as GitHub gives them
+    now, its base and head repository ids and head branch from the pull request, and its previous pull request from the
+    complete history, in which #number must be. Only pull requests below #number count, so a retry of the same pull
+    request, or the same one reopened, gives the same inputs, and another pull request from that branch gives others."""
+    pr = github.pull_details(number)
+    destination = ((pr.get("base") or {}).get("repo") or {}).get("id")
+    source = ((pr.get("head") or {}).get("repo") or {}).get("id")
+    branch = (pr.get("head") or {}).get("ref")
+    if not isinstance(destination, int) or not isinstance(source, int) or not isinstance(branch, str):
+        return None, [f"pull request #{number} does not name its base and head repositories and branch."]
+    pulls = pull_history(github)
+    if number not in {p.get("number") for p in pulls}:
+        return None, [f"pull request #{number} is not in GitHub's pull request history."]
+    previous, problems = previous_pull(pulls, number, source, branch)
+    return (destination, source, branch, previous), problems
+
+
+def change_problems(github, number, head, base):
+    """Why pull request #number's head does not add exactly its own change record, or nothing when it does: over the
+    merge base of `head` and `base` (the destination branch's tip it is checked against, or a merge group's base),
+    added_change must find one record, whose four inputs are those #number's complete history gives now
+    (change_inputs). Every ordinary pull request into working carries one, the first included: nothing is waived."""
+    inputs, problems = change_inputs(github, number)
+    if problems:
+        return problems
+    path, text = change_record(*inputs)
+    named = (f"destination repository {inputs[0]}, source repository {inputs[1]}, branch {inputs[2]!r}, previous pull "
+             f"request {inputs[3]}")
+    since = git("merge-base", base, head, what=f"find where {head} left {base}").strip()
+    try:
+        added = added_change(since, head)
+    except ValueError as error:
+        return [f"{error}; pull request #{number} needs only {path} ({named})."]
+    if added is None:
+        return [f"the change adds no change record; pull request #{number} needs {path} ({named}): run "
+                "eng/work/validate.py prepare on its branch and commit the file."]
+    if added[0] != path:
+        return [f"the change adds {added[0]}, but pull request #{number} needs {path} ({named}): the record is another "
+                "change's or out of date; run eng/work/validate.py prepare on its branch and commit it."]
+    return []
+
+
+def group_record_problems(head, base, group_head):
+    """Why a merge group does not carry, byte for byte, the change record its entry's head adds (over the merge base of
+    `head` and the group's `base`), or nothing when it does: the group's head `group_head` holds the same blob at that
+    path, so the record tested is the record reviewed."""
+    since = git("merge-base", base, head, what=f"find where {head} left {base}").strip()
+    try:
+        added = added_change(since, head)
+    except ValueError:
+        return []   # change_problems already says why
+    if added is None:
+        return []
+    entry = git("ls-tree", group_head, "--", added[0], what=f"read {added[0]} at {group_head}").strip()
+    if entry != f"100644 blob {added[1]}\t{added[0]}":
+        return [f"the merge group {group_head[:12]} does not hold {added[0]} exactly as the pull request's head adds it."]
+    return []
+
+
+def without_record(commit, branch, previous):
+    """The commit a change that adds one change record to a back-merge would be without that record, or None when it is
+    not such a change. With previous -, a pull request's head into `branch`: its own commits are those origin/<branch>
+    does not hold; the newest merge on its first-parent line brings the upper commit; the record is the one the head
+    adds over where it left the destination (the merge base); and the head is rebuilt as the merge of that merge base
+    and the upper commit, holding the head's tree less the record. The record may come before the back-merge or after
+    it: both orders rebuild the same commit. Otherwise a merge onto previous (its first parent) of such a head, rebuilt
+    onto previous with that rebuilt head (the head's own commits then being those previous does not hold, given as
+    ^<previous>). Only git objects are written, never a ref. Whether the rebuilt commit is a pure synchronization is the
+    allocator's carry check alone: a change that is one, but for its record, adds nothing a number could name, and any
+    other change in the tree (real work) keeps it from being one."""
+    def parents_of(sha):
+        return git("rev-list", "--parents", "-n", "1", sha, what=f"read the parents of {sha}").split()[1:]
+
+    def tree_less(sha, path):
+        with tempfile.TemporaryDirectory() as folder:
+            env = {**os.environ, "GIT_INDEX_FILE": str(Path(folder) / "index")}
+            root = str(checkout_root())
+            for args in (["read-tree", sha], ["update-index", "--force-remove", "--", path]):
+                if subprocess.run(["git", "-C", root, *args], env=env, capture_output=True).returncode:
+                    raise Unreadable(f"could not rebuild the tree of {sha} without {path}")
+            done = subprocess.run(["git", "-C", root, "write-tree"], env=env, capture_output=True, text=True)
+            if done.returncode:
+                raise Unreadable(f"could not write the tree of {sha} without {path}")
+            return done.stdout.strip()
+
+    def rebuilt(tree, *parents):
+        env = {**os.environ, "GIT_AUTHOR_NAME": "record check", "GIT_AUTHOR_EMAIL": "record-check@invalid",
+               "GIT_COMMITTER_NAME": "record check", "GIT_COMMITTER_EMAIL": "record-check@invalid",
+               "GIT_AUTHOR_DATE": "@0 +0000", "GIT_COMMITTER_DATE": "@0 +0000"}
+        args = ["commit-tree", tree, *[a for p in parents for a in ("-p", p)], "-m", "without its change record"]
+        done = subprocess.run(["git", "-C", str(checkout_root()), *args], env=env, capture_output=True, text=True)
+        if done.returncode:
+            raise Unreadable(f"could not rebuild {commit} without its change record: {done.stderr.strip()}")
+        return done.stdout.strip()
+
+    if previous == "-" or previous.startswith("^"):
+        # A pull request's head: its own commits, those the destination (origin/<branch>, or the merge's first parent
+        # when the head is a merge's second parent) does not hold.
+        boundary = f"refs/remotes/origin/{branch}" if previous == "-" else previous[1:]
+        rows = git("rev-list", "--first-parent", "--parents", commit, f"^{boundary}",
+                   what=f"read {commit}'s commits that {boundary} does not hold").splitlines()
+        merges = [row.split()[1:] for row in rows if len(row.split()) == 3]
+        if not merges:
+            return None
+        base = git("merge-base", boundary, commit, what=f"find where {commit} left {boundary}").strip()
+        found = [base, merges[0][1]]
+    else:
+        found = parents_of(commit)
+        if len(found) != 2 or found[0] != previous:
+            return None
+        base = previous
+    try:
+        added = added_change(base, commit)
+    except ValueError:
+        return None
+    if added is None:
+        return None
+    if previous == "-" or previous.startswith("^"):
+        return rebuilt(tree_less(commit, added[0]), *found)
+    head = without_record(found[1], branch, "^" + previous)
+    return None if head is None else rebuilt(tree_less(commit, added[0]), previous, head)
+
+
+def carries_urgent_fix(commit, branch, previous, registry, product):
+    """Whether the allocator's own read-only carry check (eng/release-versions.sh carry, beside eng/work) shows the commit
+    a pure synchronization of an urgent fix into `branch`, against the caller's release registry and product, exactly
+    as carry takes them (each repository passes its own; nothing is read from a product file here). Missing inputs, a
+    registry that cannot be read, or a check that cannot run show nothing: only carry's success is proof."""
+    if not registry or not product:
+        return False
+    script = Path(__file__).resolve().parent.parent / "release-versions.sh"
+    try:
+        result = subprocess.run(["bash", str(script), "carry", registry, product, commit, branch, previous],
+                                cwd=checkout_root(), capture_output=True, text=True)
+    except OSError:
+        return False
+    return result.returncode == 0
+
+
+def record_only_return(commit, branch, previous, registry, product):
+    """Problems when the change is a pure synchronization of an urgent fix but for one change record it adds (#319:
+    back-merges carry their assignment without creating a second delivery), the record before the back-merge or after
+    it (without_record): refused with RECORD_ONLY_RETURN, the message the writer refuses with too, so the record never
+    takes a number of its own. Nothing when it is anything else, new work included, or when the registry cannot show it."""
+    stripped = without_record(commit, branch, previous)
+    if stripped is not None and carries_urgent_fix(stripped, branch, previous, registry, product):
+        return [f"{commit[:12]} {RECORD_ONLY_RETURN}"]
+    return []
+
+
+def pure_synchronization(commit, branch, previous, registry, product):
+    """Whether the commit is a pure synchronization of an urgent fix into `branch`, the only change that adds no change
+    record (carries_urgent_fix, against the caller's registry and product): the one classification the pull request,
+    merge-queue and writer checks share. Anything it does not show, a back-merge bringing new work or resolving a
+    conflict included, or a registry that cannot be read, is not one. previous is the branch's previous tip, or - for a
+    pull request's head."""
+    return carries_urgent_fix(commit, branch, previous, registry, product)
+
+
+def release_inputs():
+    """(registry, product) this repository's own pull request and merge-queue checks give the synchronization checks,
+    from configuration it already has, the same the workflows give eng/release-versions.sh: the registry is this
+    repository's git (REPOSITORY, as github.server_url/github.repository.git), the product the checkout's
+    eng/release-versions-import.json names. product None when that file cannot be read, and then no synchronization is
+    shown. Another repository's checks call the synchronization checks with their own registry and product."""
+    registry = f"https://github.com/{REPOSITORY[0]}/{REPOSITORY[1]}.git"
+    try:
+        product = json.loads((Path(checkout_root()) / "eng/release-versions-import.json").read_text(encoding="utf-8"))
+        product = product.get("product") if isinstance(product, dict) else None
+    except (OSError, ValueError):
+        product = None
+    return registry, product if isinstance(product, str) and product else None
+
+
+def landed_pull_request(github, branch, before, sha):
+    """((pull request number, pull request, head), problems) for the push of `sha` onto `branch` after `before`, from
+    git and GitHub alone, with no CI run read:
+      - `sha` is a merge of `before` and one pull request's head, on `branch`'s first-parent line, and GitHub records
+        its push, not forced, from `before` (pushed_problems, as a landed promotion's receipt reads it);
+      - GitHub associates exactly one merged pull request with `sha` in its complete listing, read once, and that one
+        merged into this repository's `branch` as `sha` with that head (merged_as), its base this repository by
+        numeric id.
+    (None, problems) when the merge, the pull request or its repository does not hold; a push problem alone is returned
+    with the pull request found. GitHub that cannot be read raises Unreadable. landed_change (Desktop's writer, which
+    adds the merge-queue run) and Website's writer (which adds its own pull request evidence) both start here."""
+    parents = git("rev-list", "--parents", "-n", "1", sha, what=f"read the parents of {sha}").split()
+    if len(parents) != 3 or parents[1] != before:
+        return None, [f"{sha} is not a merge of {branch}'s previous tip {before} and one pull request's head."]
+    head = parents[2]
+    problems = pushed_problems(github, branch, sha, before, landed=True)
+    merged = [p for p in github.pulls_for_commit(sha) if p["mergedAt"]]
+    if len(merged) != 1:
+        return None, problems + [f"GitHub associates {len(merged)} merged pull requests with {sha}, not one."]
+    # The same listing names the pull request: it is not read again, so the identity checked is the one counted.
+    number, pr, found = merged_as(github, [p for p in merged if p["base"] == branch and p["head_sha"] == head], branch,
+                                  sha, head)
+    if found:
+        return None, problems + found
+    repository = github.repository_id()
+    if ((pr.get("base") or {}).get("repo") or {}).get("id") != repository:
+        return None, problems + [f"pull request #{number} merged into repository {((pr.get('base') or {}).get('repo') or {}).get('id')}, "
+                                 f"not this repository ({repository})."]
+    return (number, pr, head), problems
+
+
+def landed_identifier(github, number, sha):
+    """(change identifier, problems) for the change record the landed merge `sha` adds over its first parent: pull
+    request #number's head (its second parent) must add exactly its own record (change_problems against its complete
+    history), and the merge must add that same file, byte for byte (the same blob). The merge-queue run tested exactly
+    `sha`, so the tested record is the landed one. The identifier is None with any problem."""
+    parents = git("rev-list", "--parents", "-n", "1", sha, what=f"read the parents of {sha}").split()
+    if len(parents) != 3:
+        return None, [f"{sha} is not a merge of its branch's previous tip and one pull request's head."]
+    before, head = parents[1], parents[2]
+    problems = change_problems(github, number, head, before)
+    if problems:
+        return None, problems
+    try:
+        landed = added_change(before, sha)
+    except ValueError as error:
+        return None, [f"the landed merge {sha[:12]}: {error}"]
+    since = git("merge-base", before, head, what=f"find where {head} left {before}").strip()
+    brought = added_change(since, head)
+    if landed is None or landed[:2] != brought[:2]:
+        return None, [f"the landed merge {sha[:12]} adds {landed[0] + ' ' + landed[1] if landed else 'no change record'}, "
+                      f"not pull request #{number}'s {brought[0]} {brought[1]}, byte for byte."]
+    return landed[2], []
+
+
+def landed_change(github, before, sha):
+    """((pull request number, change identifier, queue evidence), problems) for the push of `sha` onto working after
+    `before`, checked on its own by the protected writer before it writes, whatever the predecessor holds, and still
+    shown when working has since moved on (a late or retried writer):
+      - the landed merge, its push and its one merged pull request of this repository (landed_pull_request);
+      - the merge-queue CI run of that pull request's entry on `before` tested `sha` and its gate job passed, in the
+        run's latest attempt (queue_run_problems);
+      - the change record `sha` adds is that pull request's own, byte for byte (landed_identifier).
+    (None, problems) otherwise."""
+    found, problems = landed_pull_request(github, CHANGE_BRANCH, before, sha)
+    if found is None:
+        return None, problems
+    number = found[0]
+    evidence, more = queue_run_problems(github, CHANGE_BRANCH, sha, number, before)
+    problems += more
+    change, more = landed_identifier(github, number, sha)
+    problems += more
+    return (None if problems else (number, change, evidence)), problems
+
+
+def prepared_change(github, source, branch, number=None, source_name=None):
+    """(identifier, (destination, source, branch, previous), pull request number or None) for the change this branch
+    carries into the repository: for pull request #number when given (it must be from that source and branch), else
+    for the one open pull request from them when there is one, else for the next one, before which every pull request
+    from them counts. Unreadable when the history is incomplete or several open pull requests leave it unsaid."""
+    destination = github.repository_id()
+    pulls = pull_history(github)
+    ours = [p for p in pulls if (p.get("head") or {}).get("ref") == branch
+            and ((p.get("head") or {}).get("repo") or {}).get("id") == source]
+    if number is None:
+        open_now = [p["number"] for p in ours if p.get("state") == "open"]
+        if len(open_now) > 1:
+            raise Unreadable(f"pull requests {open_now} are open from {source_name or source}:{branch}: name the one "
+                             "this change is for with --pull")
+        number = open_now[0] if open_now else None
+    elif number not in {p.get("number") for p in ours}:
+        raise Unreadable(f"pull request #{number} is not from {source_name or source}:{branch}")
+    previous, problems = previous_pull(pulls, number, source, branch)
+    if problems:
+        raise Unreadable(" ".join(problems))
+    return change_id(destination, source, branch, previous), (destination, source, branch, previous), number
+
+
+def write_change_record(root, relative, text):
+    """Writes the change record `text` at `relative` (CHANGES_DIR/<change>.json) inside the checkout `root`, making
+    CHANGES_DIR's missing folders one at a time, and returns its path. Every folder on the way must be a real folder of
+    the checkout (no symbolic link, no file in its place); a record already there with exactly that text is kept; a
+    symbolic link or anything else at the record's path writes nothing. Unreadable, with nothing written, otherwise."""
+    folder = root
+    for part in Path(relative).parent.parts:
+        folder = folder / part
+        if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
+            raise Unreadable(f"{folder} is not a folder of the checkout {root}: nothing was written")
+    path = root / relative
+    if path.is_symlink() or (path.exists() and (not path.is_file() or path.read_text(encoding="utf-8") != text)):
+        raise Unreadable(f"{path} already holds something else: nothing was written")
+    folder = root
+    for part in Path(relative).parent.parts:
+        folder = folder / part
+        if not folder.exists():
+            folder.mkdir()
+        if folder.is_symlink() or not folder.is_dir() or not folder.resolve().is_relative_to(root):
+            raise Unreadable(f"{folder} is not a folder of the checkout {root}: nothing was written")
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def prepare_change(github, args, out):
+    """Writes the change record <CHANGES_DIR>/<change>.json for the change on this checkout's branch (prepared_change),
+    before the commit that carries it, and says what it wrote and from which inputs (write_change_record: the record's
+    missing folders are made inside the checkout; an existing record is kept, anything else there writes nothing)."""
+    branch = args.branch or git("symbolic-ref", "--short", "HEAD", what="read the checkout's branch").strip()
+    source = github.repository_id(args.source) if args.source else github.repository_id()
+    change, inputs, number = prepared_change(github, source, branch, args.pull, args.source)
+    relative, text = change_record(*inputs)
+    root = Path(checkout_root()).resolve()
+    write_change_record(root, relative, text)
+    print(f"wrote {relative}: change {change}, for {f'pull request #{number}' if number else 'the next pull request'}"
+          f" from {args.source or 'this repository'}:{branch} (destination repository {inputs[0]}, source repository "
+          f"{inputs[1]}, previous pull request {inputs[3]}); commit it with the change", file=out)
+    return 0
+
+
 def queue_merge(github, branch, sha, head):
     """(number, pull request, problems) for the one merged pull request into the branch that brought the commit as the
     queue merges: its merge_commit_sha is the commit and its head, from this repository, the commit's second parent.
     The number is None when there is not exactly one."""
-    pulls = merging_pulls(github, sha, head, branch, False)
+    return merged_as(github, merging_pulls(github, sha, head, branch, False), branch, sha, head)
+
+
+def merged_as(github, pulls, branch, sha, head):
+    """(number, pull request, problems) for the one pull request of `pulls` (pulls_for_commit's shape, already narrowed
+    to those merged into the branch with that head) as GitHub details it: merged into the branch, its merge_commit_sha
+    the commit and its head, from this repository, the commit's second parent. The number is None when there is not
+    exactly one."""
     if len(pulls) != 1:
         return None, None, [f"{len(pulls)} merged pull requests into {branch} with head {head[:12]} brought {sha[:12]}, "
                             "not one."]
@@ -1144,7 +1676,39 @@ def queue_merge(github, branch, sha, head):
     return number, pr, []
 
 
-def arrival_problems(github, branch, sha, kind, vocabulary, people):
+def queue_run_problems(github, branch, sha, number, first):
+    """(evidence, problems) for the merge-queue CI run that tested `sha` before it landed on `branch`: exactly one CI run
+    of a merge-queue group with `sha` as its commit, of pull request #number's queue entry on `first` (GitHub names the
+    group's branch gh-readonly-queue/<branch>/pr-<number>-<base commit>), completed with success, whose latest attempt
+    holds exactly one gate job, which succeeded in that attempt on `sha`. evidence is {"run", "attempt", "gate_job"},
+    None with any problem; a missing, skipped, failed or mismatched run or job is a problem, and GitHub that cannot be
+    read raises Unreadable."""
+    runs = github.queue_runs(sha)
+    if len(runs) != 1:
+        return None, [f"{len(runs)} merge-queue CI runs tested {sha[:12]}, not one."]
+    run = runs[0]
+    entry = f"gh-readonly-queue/{branch}/pr-{number}-{first}"
+    if run.get("head_branch") != entry:
+        return None, [f"merge-queue run {run.get('id')} tested {run.get('head_branch')}, not {entry}."]
+    if run.get("status") != "completed" or run.get("conclusion") != "success":
+        return None, [f"merge-queue run {run.get('id')} is {run.get('status')} with conclusion {run.get('conclusion')}, "
+                      "not a success."]
+    attempt = run.get("run_attempt")
+    if not isinstance(attempt, int) or isinstance(attempt, bool) or attempt < 1:
+        return None, [f"merge-queue run {run.get('id')} names no attempt: {attempt!r}."]
+    gates = github.gate_jobs(run["id"], attempt)
+    if len(gates) != 1:
+        return None, [f"attempt {attempt} of merge-queue run {run['id']} has {len(gates)} gate jobs, not one."]
+    gate = gates[0]
+    if gate.get("run_attempt") != attempt or gate.get("head_sha") != sha or gate.get("run_id") != run["id"]:
+        return None, [f"gate job {gate.get('id')} is not attempt {attempt} of run {run['id']} on {sha[:12]}."]
+    if gate.get("status") != "completed" or gate.get("conclusion") != "success":
+        return None, [f"gate job {gate.get('id')} of run {run['id']} attempt {attempt} is {gate.get('status')} with "
+                      f"conclusion {gate.get('conclusion')}, not a success."]
+    return {"run": run["id"], "attempt": attempt, "gate_job": gate.get("id")}, []
+
+
+def arrival_problems(github, branch, sha, kind, vocabulary, people, landed=False):
     """Why GitHub's evidence does not show the commit pushed to the branch as `kind`, or nothing when it does. Every
     kind needs the branch's history (pushed_problems) and the merge of one pull request as the queue merges
     (queue_merge), and the change it brought made where the kind says (moved_from):
@@ -1155,13 +1719,18 @@ def arrival_problems(github, branch, sha, kind, vocabulary, people):
         name a Bug or a Feature" included), with the rules of the checkout this runs from (never the candidate's),
         whether or not enforcement has started; work-check succeeded on its head; main's required approvals, at least
         one, were given on that same head; and a merge-queue CI run of main tested exactly this commit and succeeded.
+    landed, for a promotion only (its receipt, written late or retried): the commit on the branch's first-parent line
+    rather than its tip (pushed_problems), and also a successful merge-queue CI run of the branch that tested exactly
+    this commit. An urgent fix and a sync are only ever checked as the branch's tip.
     Anything that cannot be shown is a problem (GitHub or git that cannot be read raises Unreadable)."""
+    if landed and kind != "promotion":
+        return [f"only a promotion's receipt is checked as landed history; {kind} is checked as {branch}'s tip."]
     parents = git("rev-list", "--parents", "-n", "1", sha, what=f"read the parents of {sha}").split()[1:]
     if len(parents) != 2:
         return [f"{sha[:12]} is not a pull request's merge: it has {len(parents)} parent(s)."]
     first, head = parents
     level = PROTECTED_BRANCHES.index(branch)
-    problems = pushed_problems(github, branch, sha, first)
+    problems = pushed_problems(github, branch, sha, first, landed)
     moved = moved_from(head, branch, first)
     if kind == "urgent-fix":
         if branch != URGENT_BRANCH:
@@ -1178,6 +1747,8 @@ def arrival_problems(github, branch, sha, kind, vocabulary, people):
             problems.append(f"{head[:12]} is no back-merge into {branch} from the branch above.")
     number, pr, found = queue_merge(github, branch, sha, head)
     problems += found
+    if landed and not github.queue_run_passed(branch, sha):
+        problems.append(f"no successful merge-queue CI run of {branch} tested {sha[:12]}.")
     if kind != "urgent-fix" or number is None:
         return problems
     found, _ = check_pull_request(github, pr.get("body") or "", pr.get("created_at"), vocabulary, people,
@@ -1549,8 +2120,8 @@ def selected_records(named, root, command, base):
       (workitem.ROOT holds .git) and the command runs inside it;
     - both: that repository, once its checkout is a git checkout whose origin names it. This repository is read as
       without them. Another is read through a Reader, which cannot write and judges no release delivery, and only by
-      all-open without --base: it reports and writes nothing, and its rules (this code, vocabulary.yaml and
-      people.yaml) are these, never its own;
+      all-open without --base, which reports and writes nothing, its rules (this code, vocabulary.yaml and people.yaml)
+      these, never its own, and by prepare, which writes nothing but that checkout's change record;
     - anything else is refused (Unreadable)."""
     if named is None and root is None:
         if not (workitem.ROOT / ".git").exists() or not Path.cwd().resolve().is_relative_to(workitem.ROOT):
@@ -1563,9 +2134,9 @@ def selected_records(named, root, command, base):
     if not REPOSITORY_NAME.fullmatch(owner) or not REPOSITORY_NAME.fullmatch(name):
         raise Unreadable(f"--repository {named!r} is not <owner>/<name>")
     ours = denice_repository(owner, name)
-    if not ours and (command != "all-open" or base is not None):
-        raise Unreadable(f"{named} is not {'/'.join(REPOSITORY)}: only all-open, without --base, runs for another "
-                         "repository, and it only reports")
+    if not ours and (command not in ("all-open", "prepare") or base is not None):
+        raise Unreadable(f"{named} is not {'/'.join(REPOSITORY)}: only all-open, without --base, which only reports, "
+                         "and prepare, which writes only that checkout's change record, run for another repository")
     folder = Path(root).resolve()
     if not folder.is_dir():
         raise Unreadable(f"the checkout {folder} is not a folder")
@@ -1624,6 +2195,11 @@ def main(argv=None, github=None, out=sys.stdout):
                           help="read from the commit of the last push to the branch whose completion job succeeded, so "
                                "work merged by a push whose gate failed is recorded once a later gate passes; fails when "
                                "where that work begins cannot be recovered")
+    prepare = commands.add_parser("prepare", help=f"write {CHANGES_DIR}/<change>.json, the change record this branch's "
+                                                  "pull request must add, before the commit that carries it")
+    prepare.add_argument("--branch", help="the source branch (default: the checkout's branch)")
+    prepare.add_argument("--source", help="<owner>/<name> of the repository the branch is in, for a fork (default: this one)")
+    prepare.add_argument("--pull", type=int, help="the pull request the change is for, when several are open from the branch")
     every = commands.add_parser("all-open", help="check every open issue (all must pass before enforcement starts)")
     every.add_argument("--base")
     arrival = commands.add_parser("arrival", help="GitHub's evidence that a commit pushed to fast, dev or main is an "
@@ -1631,6 +2207,9 @@ def main(argv=None, github=None, out=sys.stdout):
     arrival.add_argument("--branch", required=True, choices=PROTECTED_BRANCHES[1:])
     arrival.add_argument("--sha", required=True, help="the commit pushed to the branch")
     arrival.add_argument("--kind", required=True, choices=("urgent-fix", "promotion", "sync"))
+    arrival.add_argument("--landed", action="store_true",
+                         help="a promotion's receipt: the commit anywhere on the branch's first-parent line, with its "
+                              "push, pull request and merge-queue run")
     # The rules of the checkout this runs from: the trusted workflow's own, never the candidate's.
     arrival.set_defaults(base=None)
     args = parser.parse_args(argv)
@@ -1639,6 +2218,8 @@ def main(argv=None, github=None, out=sys.stdout):
     try:
         if github is None:
             github, checkout = selected_records(args.repository, args.checkout, args.command, getattr(args, "base", None))
+        if args.command == "prepare":
+            return prepare_change(github, args, out)
         if args.command == "pulls":
             brought = brought_pulls(github, args.base_sha, args.head_sha, args.branch)
             print(json.dumps([pr["number"] for pr in brought.pulls]), file=out)
@@ -1677,7 +2258,7 @@ def main(argv=None, github=None, out=sys.stdout):
         if args.command == "range":
             return report_range(github, args, vocabulary, people, out)
         if args.command == "arrival":
-            problems = arrival_problems(github, args.branch, args.sha, args.kind, vocabulary, people)
+            problems = arrival_problems(github, args.branch, args.sha, args.kind, vocabulary, people, args.landed)
             for line in problems:
                 print(f"PROBLEM {line}", file=out)
             print(f"{args.sha[:12]} on {args.branch}: {'not shown to be' if problems else 'shown to be'} {args.kind}",
@@ -1727,9 +2308,17 @@ def report_pull_request(github, args, vocabulary, people, out):
     monikers = github.released_requirements()[1] + check_test_monikers(owner)
     # The change that adds eng/work/enforcement.json starts enforcement: it passes only once every open issue does.
     starting = activation_problems(github, enforcement, head, vocabulary, people)
+    # The release number's change identifier is no work rule: every pull request into working carries one, an exempt
+    # one too, and it is checked whether or not enforcement has started (finish's numbering).
+    numbering = []
+    if args.number is not None and branch == CHANGE_BRANCH:
+        registry, product = release_inputs()
+        if not pure_synchronization(head, branch, "-", registry, product):
+            numbering = change_problems(github, args.number, head, pr["baseRefOid"]) + \
+                record_only_return(head, branch, "-", registry, product)
     if args.number in exempt_prs(enforcement):
         print(f"work-check: {label} is exempt (eng/work/enforcement.json lists it); steps 2 to 9 were skipped.", file=out)
-        return finish(label, monikers, enforcement, out, args.record, [args.number], [], owner)
+        return finish(label, monikers, enforcement, out, args.record, [args.number], [], owner, numbering=numbering)
     entries = [(args.number, entry) for entry in pullrequest.read_work_block(body).entries]
     finished = []
     if moved is None:
@@ -1745,7 +2334,7 @@ def report_pull_request(github, args, vocabulary, people, out):
             problems += check_pull_request(github, body, opened_at, vocabulary, people, branch, head, args.number,
                                            move=True)[0]
     return finish(label, starting + monikers + problems, enforcement, out, args.record,
-                  [args.number] if args.number else [], entries, owner, finished, bool(starting))
+                  [args.number] if args.number else [], entries, owner, finished, bool(starting), numbering)
 
 
 def report_range(github, args, vocabulary, people, out):
@@ -1758,7 +2347,17 @@ def report_range(github, args, vocabulary, people, out):
     direct = [pr for pr in pulls if needs_full_check(pr)] if args.queue else []
     problems, entries = check_carried(github, [pr for pr in pulls if pr not in direct], enforcement)
     problems += unlinked_problems(brought.unlinked)
-    finished = []
+    finished, numbering = [], []
+    if args.queue and args.branch == CHANGE_BRANCH:
+        # Every queue entry into working adds its own record, whatever its work rules say, unless it is a pure
+        # synchronization of an urgent fix (the writer's own carry check); what a move carries merged already.
+        registry, product = release_inputs()
+        for pr in pulls:
+            if not pr["carried"] and not pure_synchronization(pr["head_sha"], args.branch, "-", registry, product):
+                numbering += [f"PR #{pr['number']}: {p}" for p in change_problems(github, pr["number"], pr["head_sha"], args.base_sha)]
+                numbering += [f"PR #{pr['number']}: {p}" for p in group_record_problems(pr["head_sha"], args.base_sha, args.head_sha)]
+                numbering += [f"PR #{pr['number']}: {p}" for p in record_only_return(pr["head_sha"], args.branch, "-",
+                                                                                      registry, product)]
     for pr in direct:
         entries += [(pr["number"], entry) for entry in pullrequest.read_work_block(pr["body"]).entries]
         if pr["number"] not in exempt_prs(enforcement):
@@ -1773,7 +2372,7 @@ def report_range(github, args, vocabulary, people, out):
     for number, entry in entries:
         print(f"brought: PR #{number} {entry.role} #{entry.issue}", file=out)
     return finish(label, starting + problems, enforcement, out, args.record, [pr["number"] for pr in pulls], entries,
-                  owner, finished, bool(starting))
+                  owner, finished, bool(starting), numbering)
 
 
 def write_record(path, pull_requests, entries, problems, enforcement, owner=None, finished=()):
@@ -1795,23 +2394,31 @@ def write_record(path, pull_requests, entries, problems, enforcement, owner=None
 
 
 def finish(label, problems, enforcement, out, record=None, pull_requests=(), entries=(), owner=None, finished=(),
-           blocking=False):
+           blocking=False, numbering=()):
     """Prints the result and gives the exit code. Before enforcement starts its problems are reported only, unless
-    `blocking`: the change that would start it (activation_problems) fails while any open issue fails."""
+    `blocking`: the change that would start it (activation_problems) fails while any open issue fails. `numbering`, the
+    release number's change identifier problems (change_problems), is no work rule: it fails the check whether or not
+    enforcement has started."""
+    everything = list(problems) + list(numbering)
     if record:
-        write_record(record, list(pull_requests), list(entries), problems, enforcement, owner, finished)
-    if not problems:
+        write_record(record, list(pull_requests), list(entries), everything, enforcement, owner, finished)
+    if not everything:
         print(f"work-check passed for {label}", file=out)
         return 0
     print(f"work-check FAILED for {label}", file=out)
-    for line in problems:
+    for line in everything:
         print(f"- {line}", file=out)
     report_only = enforcement is None and not blocking
     if os.environ.get("GITHUB_ACTIONS") == "true":
         # The job's error annotations (section 5); a notice while enforcement has not started.
-        level = "notice" if report_only else "error"
         for line in problems:
-            print(f"::{level}::{line}", file=sys.stderr)
+            print(f"::{'notice' if report_only else 'error'}::{line}", file=sys.stderr)
+        for line in numbering:
+            print(f"::error::{line}", file=sys.stderr)
+    if report_only and numbering:
+        print(f"BLOCKED: the change record ({CHANGES_DIR}/<change>.json) is checked whether or not enforcement has started; the "
+              "other problems above are report only.", file=out)
+        return 1
     if report_only:
         print("REPORT ONLY: enforcement has not started (eng/work/enforcement.json is absent at the base branch), so "
               "these problems do not block the merge yet.", file=out)
