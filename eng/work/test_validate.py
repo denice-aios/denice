@@ -16,7 +16,7 @@ from pathlib import Path
 import sys
 import unittest
 import zipfile
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 HERE = Path(__file__).resolve().parent
 # Python started with -I does not search the script's folder.
@@ -965,6 +965,35 @@ class Arrivals(unittest.TestCase):
         code, out = arrival("promotion", "main", promoted_dev)
         self.assertEqual(code, 0, out)
         self.assertIn("shown to be promotion", out)
+
+    def test_the_queue_run_a_promotion_or_urgent_fix_needs_is_awaited_while_it_still_runs(self):
+        """Reader.queue_run_passed, which a promotion's receipt and an urgent fix need: the branch's one queue run of the
+        commit still running is read again, 30 seconds apart, until it finishes; anything else answers at once."""
+        sha = "5" * 40
+        def run(**fields):
+            return {"id": QUEUE_RUN, "path": validate.CI_WORKFLOW, "event": "merge_group", "head_sha": sha,
+                    "head_branch": "gh-readonly-queue/fast/pr-500-" + "6" * 40, "status": "completed",
+                    "conclusion": "success", "run_attempt": 1, **fields}
+        running = {"status": "in_progress", "conclusion": None}
+        for shapes, passed, reads, pauses in (
+                ([[run()]], True, 1, 0),
+                ([[run(**running)], [run(**running)], [run()]], True, 3, 2),
+                ([[run(**running)], [run(conclusion="failure")]], False, 2, 1),
+                ([[run(**running)]], False, validate.QUEUE_RUN_READS, validate.QUEUE_RUN_READS - 1),
+                ([[run(conclusion="cancelled")]], False, 1, 0),
+                ([[run(**running, head_branch="gh-readonly-queue/dev/pr-500-" + "6" * 40)]], False, 1, 0),
+                ([[run(**running), run(**running, id=QUEUE_RUN + 1)]], False, 1, 0),
+                ([[run(**running)], [run(id=QUEUE_RUN + 1)]], False, 2, 1),
+                ([[]], False, 1, 0)):
+            with self.subTest(shapes=shapes), patch.object(validate, "_pause") as pause:
+                github, read = FakeGitHub(), []
+                def queue_runs(asked):
+                    read.append(asked)
+                    return shapes[min(len(read), len(shapes)) - 1]
+                github.queue_runs = queue_runs
+                self.assertEqual(validate.Reader.queue_run_passed(github, "fast", sha), passed)
+                self.assertEqual((read, pause.call_count), ([sha] * reads, pauses))
+                self.assertTrue(all(args == call(validate.QUEUE_RUN_PAUSE) for args in pause.call_args_list))
 
     def test_a_promotion_looking_push_that_github_does_not_show_is_refused(self):
         def moved_before(history):
@@ -3055,6 +3084,70 @@ class ChangeIdentifiers(unittest.TestCase):
         with self.assertRaises(validate.Unreadable):
             self.landed(unreadable)
 
+    def test_the_writer_waits_for_the_entry_s_queue_run_still_running_then_checks_it_in_full(self):
+        """GitHub merges a queue group once its gate passes, while the rest of the run (record among it) still runs, and
+        the writer starts with the push: the entry's one run is read again, 30 seconds apart, until it finishes, then
+        every check applies. Anything but that one run still running returns at once."""
+        def listings(*shapes):
+            """A damage making the entry's run read as each shape in turn (status, conclusion and any other fields over
+            the finished, successful run), the last shape for every later read; the reads are counted."""
+            reads = []
+            def damage(github, history, head, merge):
+                done = queue_run(merge, 482, history.git("rev-parse", f"{merge}^1"))
+                def queue_runs(sha):
+                    reads.append(sha)
+                    shape = shapes[min(len(reads), len(shapes)) - 1]
+                    if isinstance(shape, Exception):
+                        raise shape
+                    return [{**done, **item} for item in shape]
+                github.queue_runs = queue_runs
+            return damage, reads
+        running = {"status": "in_progress", "conclusion": None}
+        with patch.object(validate, "_pause") as pause:
+            damage, reads = listings([running], [{"status": "queued", "conclusion": None}], [{}])
+            (found, problems), merge, _ = self.landed(damage)
+        self.assertEqual(problems, [])
+        self.assertEqual(found[2], {"run": QUEUE_RUN, "attempt": 1, "gate_job": GATE_JOB})
+        self.assertEqual(reads, [merge] * 3)
+        self.assertEqual(pause.call_args_list, [call(validate.QUEUE_RUN_PAUSE)] * 2)
+        # A passing run waits for nothing.
+        with patch.object(validate, "_pause") as pause:
+            damage, reads = listings([{}])
+            (found, problems), *_ = self.landed(damage)
+        self.assertEqual((problems, len(reads), pause.call_count), ([], 1, 0))
+        # Finished after the wait, the run is checked as any other: a failure or a later attempt without its gate fails.
+        with patch.object(validate, "_pause"):
+            damage, _ = listings([running], [{"conclusion": "failure"}])
+            self.assertIn("with conclusion failure, not a success", self.landed(damage)[0][1][0])
+            damage, _ = listings([running], [{"run_attempt": 2}])
+            self.assertIn("attempt 2 of merge-queue run", self.landed(damage)[0][1][0])
+        # Returned at once, with no wait: a failed or cancelled run, no run, two runs, another entry's run.
+        for shape, reason in (([{"conclusion": "failure"}], "with conclusion failure"),
+                              ([{"conclusion": "cancelled"}], "with conclusion cancelled"),
+                              ([], "0 merge-queue CI runs tested"),
+                              ([running, running], "2 merge-queue CI runs tested"),
+                              ([{**running, "head_branch": "gh-readonly-queue/working/pr-483-" + "4" * 40}], "tested gh-readonly-queue/working/pr-483-")):
+            with self.subTest(reason=reason), patch.object(validate, "_pause") as pause:
+                damage, reads = listings(shape)
+                (found, problems), *_ = self.landed(damage)
+                self.assertIsNone(found)
+                self.assertTrue(any(reason in problem for problem in problems), problems)
+                self.assertEqual((len(reads), pause.call_count), (1, 0))
+        # The same run on every read: one that changes identity while awaited is refused.
+        with patch.object(validate, "_pause") as pause:
+            damage, reads = listings([running], [{"id": QUEUE_RUN + 1}])
+            (found, problems), *_ = self.landed(damage)
+        self.assertIsNone(found)
+        self.assertIn(f"merge-queue run {QUEUE_RUN} of gh-readonly-queue/working/pr-482-", problems[0])
+        self.assertIn(f"became run {QUEUE_RUN + 1}", problems[0])
+        self.assertEqual((len(reads), pause.call_count), (2, 1))
+        # GitHub that cannot be read while waiting stops the wait at once.
+        with patch.object(validate, "_pause") as pause:
+            damage, reads = listings([running], validate.Unreadable("HTTP 502"))
+            with self.assertRaises(validate.Unreadable):
+                self.landed(damage)
+        self.assertEqual((len(reads), pause.call_count), (2, 1))
+
     def test_the_writer_binds_the_push_the_pull_request_and_the_merge_queue_run_that_tested_it(self):
         def refused(damage, reason):
             (found, problems), *_ = self.landed(damage)
@@ -3078,8 +3171,11 @@ class ChangeIdentifiers(unittest.TestCase):
                 "not gh-readonly-queue/working/pr-482-")
         refused(runs(lambda merge, history: queue_run(merge, 482, "1" * 40)), "not gh-readonly-queue/working/pr-482-")
         refused(runs(lambda merge, history: {**both(merge, history), "conclusion": "failure"}), "with conclusion failure, not a success")
-        refused(runs(lambda merge, history: {**both(merge, history), "status": "in_progress", "conclusion": None}),
-                "is in_progress with conclusion None")
+        # Still running after every read of the wait: refused as it stands, after 40 reads 30 seconds apart.
+        with patch.object(validate, "_pause") as pause:
+            refused(runs(lambda merge, history: {**both(merge, history), "status": "in_progress", "conclusion": None}),
+                    "is in_progress with conclusion None")
+        self.assertEqual(pause.call_args_list, [call(validate.QUEUE_RUN_PAUSE)] * (validate.QUEUE_RUN_READS - 1))
         # A later attempt is the one that counts: its gate must have passed in that attempt.
         refused(runs(lambda merge, history: {**both(merge, history), "run_attempt": 2}), "attempt 2 of merge-queue run")
         refused(gate(conclusion="skipped"), "with conclusion skipped, not a success")

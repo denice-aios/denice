@@ -64,6 +64,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 
 # Python started with -I does not search the script's folder; the work rules sit beside this file.
@@ -445,9 +446,12 @@ class Reader:
 
     def queue_run_passed(self, branch, sha):
         """Whether a CI run (.github/workflows/ci.yml) of the branch's merge queue tested exactly the commit and
-        succeeded: the queue's tested commit is the one the branch then points to."""
-        return any(str(run.get("head_branch", "")).startswith(f"gh-readonly-queue/{branch}/")
-                   and run.get("conclusion") == "success" for run in self.queue_runs(sha))
+        succeeded: the queue's tested commit is the one the branch then points to. The one such run still running is
+        waited for (_settled_queue_runs); a run that changed identity while waited for passes nothing."""
+        queue = f"gh-readonly-queue/{branch}/"
+        runs, changed = _settled_queue_runs(self, sha, lambda name: str(name or "").startswith(queue))
+        return not changed and any(str(run.get("head_branch", "")).startswith(queue)
+                                   and run.get("conclusion") == "success" for run in runs)
 
     def branch_push(self, branch, sha, history=False):
         """GitHub's record of the push that moved the branch to the commit (the repository's activity, newest first),
@@ -1676,18 +1680,54 @@ def merged_as(github, pulls, branch, sha, head):
     return number, pr, []
 
 
+# Pending merge-queue evidence: GitHub merges a queue group as soon as its required gate passes, while the rest of that
+# CI run (record among it) is still running, and the protected writer starts with the push. The one merge-queue run
+# that tested the pushed commit is read again while it has not finished: up to QUEUE_RUN_READS reads, QUEUE_RUN_PAUSE
+# seconds apart (the same 40 x 30 as the registry's reads, which RELEASE_VERSIONS_WAIT governs on its own).
+QUEUE_RUN_READS, QUEUE_RUN_PAUSE = 40, 30
+_pause = time.sleep   # the wait between two reads; a test gives its own
+
+
+def _settled_queue_runs(github, sha, belongs):
+    """(runs, problems): GitHub's merge-queue CI runs of `sha` (queue_runs), read again while exactly one is listed, on
+    a queue branch `belongs` accepts, for exactly `sha`, and not finished (any status but completed): up to
+    QUEUE_RUN_READS reads, QUEUE_RUN_PAUSE seconds apart, each read checking the run is the same one (its id and queue
+    branch). runs is the last listing, for the caller's own checks; problems names a run that changed identity while
+    waited for. Any other listing returns at once: none or several runs, another queue branch or commit, a finished run
+    whatever its conclusion (success, failure, cancelled), and GitHub that cannot be read raises Unreadable at once. A
+    run already finished on the first read waits for nothing; one still unfinished after the last read is returned as
+    it stands, for the caller to refuse."""
+    seen, read = None, 1
+    while True:
+        runs = github.queue_runs(sha)
+        if len(runs) != 1 or runs[0].get("head_sha") != sha or not belongs(runs[0].get("head_branch")):
+            return runs, []
+        identity = (runs[0].get("id"), runs[0].get("head_branch"))
+        if seen is not None and identity != seen:
+            return runs, [f"merge-queue run {seen[0]} of {seen[1]} became run {identity[0]} of {identity[1]} while "
+                          f"{sha[:12]} was awaited."]
+        seen = identity
+        if runs[0].get("status") == "completed" or read >= QUEUE_RUN_READS:
+            return runs, []
+        _pause(QUEUE_RUN_PAUSE)
+        read += 1
+
+
 def queue_run_problems(github, branch, sha, number, first):
     """(evidence, problems) for the merge-queue CI run that tested `sha` before it landed on `branch`: exactly one CI run
     of a merge-queue group with `sha` as its commit, of pull request #number's queue entry on `first` (GitHub names the
     group's branch gh-readonly-queue/<branch>/pr-<number>-<base commit>), completed with success, whose latest attempt
     holds exactly one gate job, which succeeded in that attempt on `sha`. evidence is {"run", "attempt", "gate_job"},
     None with any problem; a missing, skipped, failed or mismatched run or job is a problem, and GitHub that cannot be
-    read raises Unreadable."""
-    runs = github.queue_runs(sha)
+    read raises Unreadable. The entry's run still running when the writer starts is waited for (_settled_queue_runs),
+    then checked in full."""
+    entry = f"gh-readonly-queue/{branch}/pr-{number}-{first}"
+    runs, changed = _settled_queue_runs(github, sha, lambda name: name == entry)
+    if changed:
+        return None, changed
     if len(runs) != 1:
         return None, [f"{len(runs)} merge-queue CI runs tested {sha[:12]}, not one."]
     run = runs[0]
-    entry = f"gh-readonly-queue/{branch}/pr-{number}-{first}"
     if run.get("head_branch") != entry:
         return None, [f"merge-queue run {run.get('id')} tested {run.get('head_branch')}, not {entry}."]
     if run.get("status") != "completed" or run.get("conclusion") != "success":
